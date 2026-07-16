@@ -1,4 +1,5 @@
 import os
+import tempfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("ADMIN_EMAIL", "admin@test.local")
 os.environ.setdefault("ADMIN_PASSWORD", "admin-test-password")
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="asset-manager-test-"))
 
 from app.db import build_engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402
