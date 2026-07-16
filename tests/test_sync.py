@@ -342,8 +342,9 @@ def test_jumpcloud_apple_mdm_enrichment(monkeypatch):
     assert byod.category_hint == "Mobile Phone"
 
 
-def test_jumpcloud_apple_mdm_denied_degrades_with_warning():
-    connector = JumpCloudConnector(client=jumpcloud_mobile_client(mdms_status=403))
+@pytest.mark.parametrize("status", [403, 406])  # 406: live-tenant content negotiation
+def test_jumpcloud_apple_mdm_denied_degrades_with_warning(status):
+    connector = JumpCloudConnector(client=jumpcloud_mobile_client(mdms_status=status))
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
 
     # Mobiles still sync from the base payload; MDM-only fields are just absent.
@@ -360,7 +361,7 @@ def test_jumpcloud_apple_mdm_denied_degrades_with_warning():
     assert iphone.category_hint == "Mobile Phone"
 
     assert connector.pop_warnings() == [
-        "Apple MDM device details unavailable (HTTP 403) — "
+        f"Apple MDM device details unavailable (HTTP {status}) — "
         "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
         "Grant the API key MDM read access in JumpCloud."
     ]

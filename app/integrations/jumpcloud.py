@@ -65,10 +65,6 @@ _APPLE_OS_HINTS = ("ios", "ipados", "macos", "mac os", "tvos", "watchos")
 #: Pseudo-filesystems in the mounts table that never represent real storage.
 _IGNORED_MOUNT_TYPES = ("devfs", "autofs")
 
-#: Statuses meaning "System Insights not available for this tenant/key" rather
-#: than a transient failure; the device sync proceeds with base fields only.
-_INSIGHTS_DENIED_STATUSES = (401, 402, 403, 404)
-
 _HEX_DIGITS = set("0123456789abcdef")
 
 
@@ -260,7 +256,13 @@ class JumpCloudConnector:
 
     @staticmethod
     def _headers(settings: dict) -> dict[str, str]:
-        return {"x-api-key": settings.get("api_key", "")}
+        # v2 endpoints (Apple MDM in particular) reply 406 unless the Accept
+        # header is explicitly application/json — httpx's default */* is refused.
+        return {
+            "x-api-key": settings.get("api_key", ""),
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
 
     def _paginate(self, settings: dict, path: str) -> Iterator[dict]:
         with self._http() as client:
@@ -301,7 +303,10 @@ class JumpCloudConnector:
                 params={"limit": PAGE_SIZE, "skip": skip},
                 headers=self._headers(settings),
             )
-            if response.status_code in _INSIGHTS_DENIED_STATUSES:
+            # Enrichment endpoints must never fail the whole sync: any 4xx
+            # (denied, unlicensed, 406 content negotiation, ...) degrades to
+            # base-payload data with a warning in the run log.
+            if 400 <= response.status_code < 500:
                 warning = denied_warning(response.status_code)
                 if warning not in self.last_warnings:
                     logger.warning("JumpCloud %s: %s", path, warning)
