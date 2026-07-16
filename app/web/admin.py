@@ -13,7 +13,9 @@ from sqlalchemy import select
 
 from app.errors import problem
 from app.models import ApiToken, Category, Company, Location, User, Vendor
+from app.schemas.webhooks import WebhookCreate, WebhookUpdate
 from app.services import lookups as lookup_service
+from app.services import webhooks as webhook_service
 from app.services.audit import build_diff, list_audit, write_audit
 from app.services.auth import create_api_token, hash_password
 from app.web import templates
@@ -32,12 +34,13 @@ LOOKUP_KINDS: dict[str, dict] = {
     "companies": {"model": Company, "label": "Companies", "singular": "company",
                   "fields": ("name", "notes"), "checkboxes": ()},
 }
-TABS = ("users", "tokens", "lookups", "audit")
+TABS = ("users", "tokens", "webhooks", "lookups", "audit")
 AUDIT_ENTITY_TYPES = (
     "asset", "license", "person", "category", "location", "vendor", "company",
-    "attachment", "integration", "api_token", "user",
+    "attachment", "integration", "api_token", "user", "webhook",
 )
 AUDIT_PER_PAGE = 25
+WEBHOOK_HISTORY_LIMIT = 20
 
 
 @redirect_router.get("/settings")
@@ -67,6 +70,18 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
         context["users"] = list(db.scalars(select(User).order_by(User.email.asc())).all())
     elif tab == "tokens":
         context["tokens"] = list(db.scalars(select(ApiToken).order_by(ApiToken.id.asc())).all())
+    elif tab == "webhooks":
+        webhooks = webhook_service.list_webhooks(db)
+        context.update(
+            webhooks=webhooks,
+            events=webhook_service.EVENTS,
+            deliveries={
+                webhook.id: webhook_service.list_deliveries(
+                    db, webhook.id, limit=WEBHOOK_HISTORY_LIMIT
+                )
+                for webhook in webhooks
+            },
+        )
     elif tab == "audit":
         entity_type = extra.get("entity_type", "")
         page = extra.get("page", 1)
@@ -334,6 +349,140 @@ def user_password_set(
         notice=f"Password for {target.email} updated.",
         headers={"HX-Retarget": "#admin-panel", "HX-Reswap": "innerHTML"},
     )
+
+
+# --- Webhooks --------------------------------------------------------------------
+
+
+def _webhooks_response(
+    request: Request, db: DbSession, user, *, error: str | None = None,
+    notice: str | None = None, close_modal: bool = False, status_code: int = 200,
+    headers: dict[str, str] | None = None,
+) -> Response:
+    context = _tab_context(db, user, "webhooks", error=error, notice=notice,
+                           close_modal=close_modal)
+    return templates.TemplateResponse(
+        request, "partials/admin_tab_webhooks.html", context, status_code=status_code,
+        headers=headers,
+    )
+
+
+def _webhook_modal(
+    request: Request, db: DbSession, user, *, webhook=None, values: dict | None = None,
+    error: str | None = None, status_code: int = 200,
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "partials/admin_webhook_modal.html",
+        {
+            "user": user,
+            "webhook": webhook,
+            "values": values or {},
+            "events": webhook_service.EVENTS,
+            "masked_secret": webhook_service.masked_secret(webhook) if webhook else None,
+            "error": error,
+        },
+        status_code=status_code,
+    )
+
+
+def _webhook_form(form) -> tuple[dict, list[str]]:
+    values = {key: str(value) for key, value in form.items() if isinstance(value, str)}
+    events = [str(event) for event in form.getlist("events")]
+    values["__events"] = events  # keeps checkboxes ticked on validation-error re-render
+    return values, events
+
+
+def _webhook_saved_response(request: Request, db: DbSession, user, notice: str) -> Response:
+    # The modal form targets #modal; retarget the fresh webhooks tab into the
+    # panel and clear the modal via the out-of-band swap in the partial.
+    return _webhooks_response(
+        request, db, user, close_modal=True, notice=notice,
+        headers={"HX-Retarget": "#admin-panel", "HX-Reswap": "innerHTML"},
+    )
+
+
+@router.get("/webhooks/new")
+def webhook_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    return _webhook_modal(request, db, user)
+
+
+@router.post("/webhooks")
+async def webhook_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    values, events = _webhook_form(form)
+    try:
+        payload = WebhookCreate(
+            name=str(form.get("name", "")).strip(),
+            url=str(form.get("url", "")).strip(),
+            secret=str(form.get("secret", "")).strip() or None,
+            events=events,
+            enabled="enabled" in form,
+        )
+        webhook = webhook_service.create_webhook(db, payload, actor_for(user))
+    except HTTPException as exc:
+        return _webhook_modal(request, db, user, values=values, error=str(exc.detail),
+                              status_code=exc.status_code)
+    return _webhook_saved_response(request, db, user, f"Webhook {webhook.name!r} created.")
+
+
+@router.get("/webhooks/{webhook_id}/edit")
+def webhook_edit(request: Request, db: DbSession, user: WebAdmin, webhook_id: int) -> Response:
+    webhook = webhook_service.get_webhook(db, webhook_id)
+    return _webhook_modal(request, db, user, webhook=webhook)
+
+
+@router.post("/webhooks/{webhook_id}/edit")
+async def webhook_update(
+    request: Request, db: DbSession, user: WebAdmin, webhook_id: int
+) -> Response:
+    webhook = webhook_service.get_webhook(db, webhook_id)
+    form = await request.form()
+    values, events = _webhook_form(form)
+    data: dict = {
+        "name": str(form.get("name", "")).strip(),
+        "url": str(form.get("url", "")).strip(),
+        "events": events,
+        "enabled": "enabled" in form,
+    }
+    secret = str(form.get("secret", "")).strip()
+    if secret:  # blank keeps the stored secret; only re-entered values overwrite it
+        data["secret"] = secret
+    try:
+        webhook = webhook_service.update_webhook(
+            db, webhook_id, WebhookUpdate(**data), actor_for(user)
+        )
+    except HTTPException as exc:
+        return _webhook_modal(request, db, user, webhook=webhook, values=values,
+                              error=str(exc.detail), status_code=exc.status_code)
+    return _webhook_saved_response(request, db, user, f"Webhook {webhook.name!r} updated.")
+
+
+@router.post("/webhooks/{webhook_id}/delete")
+def webhook_delete(request: Request, db: DbSession, user: WebAdmin, webhook_id: int) -> Response:
+    try:
+        webhook = webhook_service.get_webhook(db, webhook_id)
+        name = webhook.name
+        webhook_service.delete_webhook(db, webhook_id, actor_for(user))
+    except HTTPException as exc:
+        return _webhooks_response(request, db, user, error=str(exc.detail),
+                                  status_code=exc.status_code)
+    return _webhooks_response(request, db, user, notice=f"Webhook {name!r} deleted.")
+
+
+@router.post("/webhooks/{webhook_id}/test")
+def webhook_test(request: Request, db: DbSession, user: WebAdmin, webhook_id: int) -> Response:
+    try:
+        webhook = webhook_service.get_webhook(db, webhook_id)
+    except HTTPException as exc:
+        return _webhooks_response(request, db, user, error=str(exc.detail),
+                                  status_code=exc.status_code)
+    ok, message = webhook_service.send_test(webhook)
+    if ok:
+        return _webhooks_response(request, db, user,
+                                  notice=f"Test event sent to {webhook.name!r}: {message}")
+    return _webhooks_response(request, db, user,
+                              error=f"Test event to {webhook.name!r} failed: {message}")
 
 
 # --- API tokens ------------------------------------------------------------------

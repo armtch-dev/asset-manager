@@ -19,6 +19,7 @@ from app.services.assets import next_asset_tag
 from app.services.audit import write_audit
 from app.services.auth import Actor
 from app.services.licenses import _computed_total
+from app.services.webhooks import emit
 
 MAX_ROWS = 5000
 
@@ -289,4 +290,5 @@ def import_rows(db: Session, entity: str, rows: list[BaseModel], actor: Actor) -
     except Exception:
         db.rollback()
         raise
+    emit("import.completed", {"entity": entity, "created": len(rows)})
     return len(rows)

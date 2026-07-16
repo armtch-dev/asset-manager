@@ -6,7 +6,8 @@
 
 {% block content %}
 {% set tab_labels = {
-  'users': 'Users', 'tokens': 'API tokens', 'lookups': 'Lookups', 'audit': 'Audit log',
+  'users': 'Users', 'tokens': 'API tokens', 'webhooks': 'Webhooks', 'lookups': 'Lookups',
+  'audit': 'Audit log',
 } %}
 <div x-data="{ tab: '{{ tab }}' }">
   <div class="mb-5 flex flex-wrap items-center gap-1 border-b border-zinc-200 dark:border-zinc-800" role="tablist">

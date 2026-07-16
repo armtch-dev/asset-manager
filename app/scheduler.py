@@ -1,9 +1,11 @@
-"""APScheduler wiring for periodic integration syncs.
+"""APScheduler wiring for periodic integration syncs and webhook reminders.
 
 ``start_scheduler()``/``stop_scheduler()`` are exported for the app lifespan
 (wired by the orchestrator); the scheduler never starts when ENVIRONMENT=test.
 Every minute it checks for enabled integrations that are due (never synced, or
-``last_sync_at`` older than ``sync_interval_minutes``) and runs them.
+``last_sync_at`` older than ``sync_interval_minutes``) and runs them. Once a
+day it emits ``license.renewal_due`` webhook events for licenses renewing
+within 60/30/7 days (see ``app.services.webhooks.check_license_renewals``).
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from app.config import get_settings
 from app.db import get_session_factory
 from app.models import Integration, utcnow
 from app.services.sync import create_run, execute_run
+from app.services.webhooks import check_license_renewals
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,15 @@ def start_scheduler() -> BackgroundScheduler | None:
         "interval",
         minutes=1,
         id="integration-sync",
+        max_instances=1,
+        coalesce=True,
+    )
+    _scheduler.add_job(
+        check_license_renewals,  # never raises
+        "cron",
+        hour=7,
+        minute=0,
+        id="license-renewal-webhooks",
         max_instances=1,
         coalesce=True,
     )

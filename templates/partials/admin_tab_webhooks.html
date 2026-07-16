@@ -1,0 +1,118 @@
+{% from "partials/_macros.html" import icon, soft_badge, error_banner %}
+{% if close_modal %}<div id="modal" hx-swap-oob="true"></div>{% endif %}
+<div class="max-w-5xl">
+  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% if notice %}
+  <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+    {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  <div class="mb-4 flex items-center justify-between gap-3">
+    <p class="text-sm text-zinc-500 dark:text-zinc-400">
+      POST JSON events to n8n (or any endpoint). Deliveries retry 3 times and are
+      signed with <code class="font-mono text-xs">X-AssetManager-Signature</code> when a secret is set.
+    </p>
+    <button type="button" class="btn-primary shrink-0"
+            hx-get="/admin/webhooks/new" hx-target="#modal" hx-swap="innerHTML">
+      {{ icon('plus', 'h-4 w-4') }} Add webhook
+    </button>
+  </div>
+
+  {% if not webhooks %}
+  <div class="card px-4 py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+    No webhooks yet. Add one to notify n8n when assets, people, licenses, syncs, or imports change.
+  </div>
+  {% endif %}
+
+  <div class="space-y-3">
+    {% for w in webhooks %}
+    <div class="card overflow-hidden">
+      <div class="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="inline-block h-2 w-2 shrink-0 rounded-full {{ 'bg-emerald-500' if w.enabled else 'bg-zinc-300 dark:bg-zinc-600' }}"
+                  title="{{ 'Enabled' if w.enabled else 'Disabled' }}"></span>
+            <span class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ w.name }}</span>
+            {% if not w.enabled %}{{ soft_badge('zinc', 'Disabled') }}{% endif %}
+          </div>
+          <p class="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">{{ w.url }}</p>
+          <div class="mt-2 flex flex-wrap gap-1">
+            {% for event in w.events %}
+            <span class="inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">{{ event }}</span>
+            {% else %}
+            <span class="text-xs text-zinc-400">No events subscribed</span>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="flex shrink-0 flex-col items-end gap-2">
+          <p class="text-xs text-zinc-500 dark:text-zinc-400">
+            {% if w.last_delivery_at %}
+              Last delivery:
+              {% if w.last_delivery_status == 'success' %}{{ soft_badge('emerald', 'Success') }}
+              {% else %}{{ soft_badge('red', 'Failed') }}{% endif %}
+              <span class="ml-1">{{ w.last_delivery_at | timeago }}</span>
+            {% else %}
+              No deliveries yet
+            {% endif %}
+          </p>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
+                    hx-post="/admin/webhooks/{{ w.id }}/test"
+                    hx-target="#admin-panel" hx-swap="innerHTML">
+              Send test
+            </button>
+            <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
+                    hx-get="/admin/webhooks/{{ w.id }}/edit"
+                    hx-target="#modal" hx-swap="innerHTML">
+              Edit
+            </button>
+            <button type="button" class="btn-danger !px-2.5 !py-1 text-xs"
+                    hx-post="/admin/webhooks/{{ w.id }}/delete"
+                    hx-target="#admin-panel" hx-swap="innerHTML"
+                    hx-confirm="Delete webhook {{ w.name }}? Its delivery history is removed too.">
+              Delete
+            </button>
+          </span>
+        </div>
+      </div>
+      <details class="border-t border-zinc-100 dark:border-zinc-800/60">
+        <summary class="cursor-pointer px-4 py-2 text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200">
+          Delivery history ({{ deliveries.get(w.id, []) | length }})
+        </summary>
+        {% set rows = deliveries.get(w.id, []) %}
+        {% if rows %}
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="border-b border-zinc-200 dark:border-zinc-800">
+              <th class="th">Event</th>
+              <th class="th">Status</th>
+              <th class="th">Code</th>
+              <th class="th">Attempts</th>
+              <th class="th">Time</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+            {% for d in rows %}
+            <tr>
+              <td class="td font-mono text-xs">{{ d.event }}</td>
+              <td class="td">
+                {% if d.status == 'success' %}{{ soft_badge('emerald', 'Success') }}
+                {% else %}{{ soft_badge('red', 'Failed') }}{% endif %}
+              </td>
+              <td class="td text-zinc-500">{{ d.response_code if d.response_code is not none else '—' }}</td>
+              <td class="td text-zinc-500">{{ d.attempts }}</td>
+              <td class="td text-zinc-500">{{ d.created_at | timeago }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="px-4 pb-3 text-xs text-zinc-400">No deliveries recorded yet.</p>
+        {% endif %}
+      </details>
+    </div>
+    {% endfor %}
+  </div>
+</div>

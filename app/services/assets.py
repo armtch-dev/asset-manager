@@ -3,9 +3,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
 from app.models import Asset, Assignment, AuditLog, Category, ComputerDetail, Person, utcnow
-from app.schemas.assets import AssetCreate, AssetUpdate
+from app.schemas.assets import AssetCreate, AssetRead, AssetUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.webhooks import emit
 
 SORTABLE_COLUMNS = {
     "updated_at": Asset.updated_at,
@@ -127,7 +128,9 @@ def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
     db.flush()
     write_audit(db, actor, "create", "asset", asset.id, build_diff({}, data))
     db.commit()
-    return get_asset(db, asset.id)
+    asset = get_asset(db, asset.id)
+    emit("asset.created", AssetRead.from_model(asset).model_dump(mode="json"))
+    return asset
 
 
 def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor) -> Asset:
@@ -193,7 +196,9 @@ def assign_asset(
         ),
     )
     db.commit()
-    return get_asset(db, asset.id)
+    asset = get_asset(db, asset.id)
+    emit("asset.assigned", AssetRead.from_model(asset).model_dump(mode="json"))
+    return asset
 
 
 def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
@@ -212,7 +217,9 @@ def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
         ),
     )
     db.commit()
-    return get_asset(db, asset.id)
+    asset = get_asset(db, asset.id)
+    emit("asset.returned", AssetRead.from_model(asset).model_dump(mode="json"))
+    return asset
 
 
 def asset_history(db: Session, asset_id: int) -> tuple[list[Assignment], list[AuditLog]]:

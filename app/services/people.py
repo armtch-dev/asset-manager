@@ -3,9 +3,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
 from app.models import Assignment, Person
-from app.schemas.people import PersonCreate, PersonUpdate
+from app.schemas.people import PersonCreate, PersonRead, PersonUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.webhooks import emit
 
 _LOAD_OPTIONS = (selectinload(Person.location),)
 
@@ -60,7 +61,9 @@ def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
     db.flush()
     write_audit(db, actor, "create", "person", person.id, build_diff({}, data))
     db.commit()
-    return get_person(db, person.id)
+    person = get_person(db, person.id)
+    emit("person.created", PersonRead.from_model(person).model_dump(mode="json"))
+    return person
 
 
 def update_person(db: Session, person_id: int, payload: PersonUpdate, actor: Actor) -> Person:

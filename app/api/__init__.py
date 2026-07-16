@@ -11,6 +11,7 @@ from app.api import (
     lookups,
     people,
     stats,
+    webhooks,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -24,3 +25,4 @@ api_router.include_router(export.router, tags=["export"])
 api_router.include_router(imports.router, tags=["import"])
 api_router.include_router(attachments.router, tags=["attachments"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
+api_router.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])

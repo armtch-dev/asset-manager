@@ -1,0 +1,42 @@
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, TimestampMixin, utcnow
+
+
+class Webhook(TimestampMixin, Base):
+    __tablename__ = "webhook"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    url: Mapped[str] = mapped_column(String(500))
+    # Fernet-encrypted {"secret": "..."} blob (app/integrations/base.py helpers);
+    # NULL when the webhook has no signing secret.
+    secret_encrypted: Mapped[str | None] = mapped_column(Text)
+    events: Mapped[list] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_delivery_status: Mapped[str | None] = mapped_column(String(10))  # success|failed
+
+    deliveries: Mapped[list["WebhookDelivery"]] = relationship(
+        back_populates="webhook",
+        cascade="all, delete-orphan",
+        order_by="WebhookDelivery.id.desc()",
+    )
+
+
+class WebhookDelivery(Base):
+    __tablename__ = "webhook_delivery"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    webhook_id: Mapped[int] = mapped_column(ForeignKey("webhook.id"))
+    event: Mapped[str] = mapped_column(String(50))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10))  # success|failed
+    response_code: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    webhook: Mapped[Webhook] = relationship(back_populates="deliveries")

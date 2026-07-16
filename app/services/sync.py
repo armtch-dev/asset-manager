@@ -41,6 +41,7 @@ from app.models import (
 from app.services.assets import next_asset_tag
 from app.services.audit import write_audit
 from app.services.auth import Actor
+from app.services.webhooks import emit
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,20 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         },
     )
     db.commit()
+    emit(
+        "sync.completed" if run.status == "success" else "sync.failed",
+        {
+            "integration_id": integration.id,
+            "integration_name": integration.name,
+            "provider": integration.provider,
+            "sync_run_id": run.id,
+            "status": run.status,
+            "created": run.created_count,
+            "updated": run.updated_count,
+            "skipped": run.skipped_count,
+            "errors": run.error_count,
+        },
+    )
 
 
 # --- People -------------------------------------------------------------------
