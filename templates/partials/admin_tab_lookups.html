@@ -1,10 +1,20 @@
 {% from "partials/_macros.html" import icon, soft_badge, error_banner %}
-{% set is_admin = user.role == 'admin' %}
 <div class="max-w-3xl">
+  <div class="mb-4 flex flex-wrap items-center gap-1.5">
+    {% for k, m in kinds.items() %}
+    <button type="button"
+            hx-get="/admin/tabs/lookups?kind={{ k }}" hx-target="#admin-panel" hx-swap="innerHTML"
+            hx-push-url="/admin?tab=lookups&kind={{ k }}"
+            class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors
+                   {% if kind == k %}border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-400{% else %}border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100{% endif %}">
+      {{ m.label }}
+    </button>
+    {% endfor %}
+  </div>
+
   {% if error %}{{ error_banner(error) }}{% endif %}
 
-  {% if is_admin %}
-  <form hx-post="/settings/lookups/{{ kind }}" hx-target="#settings-panel" hx-swap="innerHTML"
+  <form hx-post="/admin/lookups/{{ kind }}" hx-target="#admin-panel" hx-swap="innerHTML"
         class="mb-4 flex flex-wrap items-end gap-3">
     {% for field in meta.fields %}
     <div class="{{ 'w-56' if loop.first else 'w-44' }}">
@@ -20,7 +30,6 @@
     {% endfor %}
     <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Add</button>
   </form>
-  {% endif %}
 
   <div class="card overflow-hidden">
     <table class="w-full text-sm">
@@ -28,7 +37,7 @@
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
           {% for field in meta.fields %}<th class="th">{{ field | humanize }}</th>{% endfor %}
           {% for box in meta.checkboxes %}<th class="th">Computer type</th>{% endfor %}
-          {% if is_admin %}<th class="th w-24 text-right">Actions</th>{% endif %}
+          <th class="th w-24 text-right">Actions</th>
         </tr>
       </thead>
       {% for item in items %}
@@ -40,24 +49,21 @@
           {% for box in meta.checkboxes %}
           <td class="td">{% if item[box] %}{{ soft_badge('emerald', 'Yes') }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">No</span>{% endif %}</td>
           {% endfor %}
-          {% if is_admin %}
           <td class="td text-right">
             <span class="inline-flex items-center gap-1.5">
               <button type="button" class="text-zinc-400 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100"
                       @click="editing = true" aria-label="Edit {{ item.name }}">{{ icon('pencil', 'h-4 w-4') }}</button>
               <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
-                      hx-post="/settings/lookups/{{ kind }}/{{ item.id }}/delete"
-                      hx-target="#settings-panel" hx-swap="innerHTML"
+                      hx-post="/admin/lookups/{{ kind }}/{{ item.id }}/delete"
+                      hx-target="#admin-panel" hx-swap="innerHTML"
                       hx-confirm="Delete {{ meta.singular }} {{ item.name }}?" aria-label="Delete {{ item.name }}">{{ icon('trash', 'h-4 w-4') }}</button>
             </span>
           </td>
-          {% endif %}
         </tr>
-        {% if is_admin %}
         <tr x-show="editing" x-cloak>
           <td colspan="{{ meta.fields | length + meta.checkboxes | length + 1 }}" class="px-4 py-3">
-            <form hx-post="/settings/lookups/{{ kind }}/{{ item.id }}/edit"
-                  hx-target="#settings-panel" hx-swap="innerHTML"
+            <form hx-post="/admin/lookups/{{ kind }}/{{ item.id }}/edit"
+                  hx-target="#admin-panel" hx-swap="innerHTML"
                   class="flex flex-wrap items-center gap-3">
               {% for field in meta.fields %}
               <input name="{{ field }}" value="{{ item[field] or '' }}" {% if loop.first %}required{% endif %}
@@ -75,7 +81,6 @@
             </form>
           </td>
         </tr>
-        {% endif %}
       </tbody>
       {% else %}
       <tbody>

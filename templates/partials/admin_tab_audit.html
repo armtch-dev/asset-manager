@@ -2,8 +2,8 @@
 <div id="audit-wrap">
   <div class="mb-4 flex items-center gap-3">
     <select name="entity_type" class="input w-48"
-            hx-get="/settings/tabs/audit" hx-trigger="change"
-            hx-target="#settings-panel" hx-swap="innerHTML"
+            hx-get="/admin/tabs/audit" hx-trigger="change"
+            hx-target="#admin-panel" hx-swap="innerHTML"
             hx-push-url="false">
       <option value="">All entity types</option>
       {% for et in entity_types %}
@@ -41,7 +41,7 @@
         </tbody>
       </table>
     </div>
-    {{ pagination(page, per_page, total, '/settings/tabs/audit',
+    {{ pagination(page, per_page, total, '/admin/tabs/audit',
                   ('entity_type=' ~ entity_type if entity_type else ''), 'audit-wrap') }}
   </div>
 </div>

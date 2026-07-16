@@ -19,7 +19,7 @@
   </div>
   {% endif %}
 
-  <form hx-post="/settings/tokens" hx-target="#settings-panel" hx-swap="innerHTML"
+  <form hx-post="/admin/tokens" hx-target="#admin-panel" hx-swap="innerHTML"
         class="mb-4 flex flex-wrap items-end gap-3">
     <div class="w-64">
       <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Token name <span class="text-red-500">*</span></label>
@@ -54,8 +54,8 @@
           <td class="td text-zinc-500">{{ token.created_at | dateformat }}</td>
           <td class="td text-right">
             <button type="button" class="btn-danger !px-2.5 !py-1 text-xs"
-                    hx-post="/settings/tokens/{{ token.id }}/revoke"
-                    hx-target="#settings-panel" hx-swap="innerHTML"
+                    hx-post="/admin/tokens/{{ token.id }}/revoke"
+                    hx-target="#admin-panel" hx-swap="innerHTML"
                     hx-confirm="Revoke token {{ token.name }}? Clients using it will lose access immediately.">
               Revoke
             </button>

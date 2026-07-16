@@ -1,0 +1,88 @@
+{% from "partials/_macros.html" import icon, role_badge, soft_badge, error_banner %}
+{% if close_modal %}<div id="modal" hx-swap-oob="true"></div>{% endif %}
+<div class="max-w-4xl">
+  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% if notice %}
+  <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+    {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  <form hx-post="/admin/users" hx-target="#admin-panel" hx-swap="innerHTML"
+        class="mb-4 flex flex-wrap items-end gap-3">
+    <div class="w-64">
+      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email <span class="text-red-500">*</span></label>
+      <input name="email" type="email" required class="input" placeholder="teammate@company.com">
+    </div>
+    <div class="w-48">
+      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Password <span class="text-red-500">*</span></label>
+      <input name="password" type="password" required minlength="8" autocomplete="new-password" class="input" placeholder="Min. 8 characters">
+    </div>
+    <div class="w-32">
+      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Role</label>
+      <select name="role" class="input">
+        {% for r in ROLES %}<option value="{{ r }}">{{ r | humanize }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Create user</button>
+  </form>
+
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th class="th">Email</th>
+          <th class="th">Role</th>
+          <th class="th">Status</th>
+          <th class="th">Created</th>
+          <th class="th text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+        {% for u in users %}
+        <tr>
+          <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ u.email }}{% if u.id == user.id %} <span class="text-xs text-zinc-400">(you)</span>{% endif %}</td>
+          <td class="td">{{ role_badge(u.role) }}</td>
+          <td class="td">{% if u.is_active %}{{ soft_badge('emerald', 'Active') }}{% else %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}</td>
+          <td class="td text-zinc-500">{{ u.created_at | dateformat }}</td>
+          <td class="td text-right">
+            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              {% if u.id != user.id %}
+              <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
+                      hx-post="/admin/users/{{ u.id }}/role"
+                      hx-vals='{"role": "{{ 'viewer' if u.role == 'admin' else 'admin' }}"}'
+                      hx-target="#admin-panel" hx-swap="innerHTML"
+                      hx-confirm="Change role of {{ u.email }} to {{ 'viewer' if u.role == 'admin' else 'admin' }}?">
+                {{ 'Make viewer' if u.role == 'admin' else 'Make admin' }}
+              </button>
+              {% endif %}
+              <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
+                      hx-get="/admin/users/{{ u.id }}/password"
+                      hx-target="#modal" hx-swap="innerHTML">
+                Set password
+              </button>
+              {% if u.id != user.id %}
+              {% if u.is_active %}
+              <button type="button" class="btn-danger !px-2.5 !py-1 text-xs"
+                      hx-post="/admin/users/{{ u.id }}/deactivate"
+                      hx-target="#admin-panel" hx-swap="innerHTML"
+                      hx-confirm="Deactivate {{ u.email }}? They will no longer be able to sign in.">
+                Deactivate
+              </button>
+              {% else %}
+              <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
+                      hx-post="/admin/users/{{ u.id }}/reactivate"
+                      hx-target="#admin-panel" hx-swap="innerHTML">
+                Reactivate
+              </button>
+              {% endif %}
+              {% endif %}
+            </span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>

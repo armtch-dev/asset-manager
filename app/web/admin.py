@@ -1,8 +1,14 @@
+"""Admin portal: users, API tokens, lookups, and the audit-log viewer.
+
+Every route here requires the admin role — viewers get the HTML 403 page
+even on GETs. The old /settings URLs permanently redirect into /admin.
+"""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.exceptions import HTTPException
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
 from app.errors import problem
@@ -11,9 +17,10 @@ from app.services import lookups as lookup_service
 from app.services.audit import build_diff, list_audit, write_audit
 from app.services.auth import create_api_token, hash_password
 from app.web import templates
-from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
+from app.web.deps import DbSession, WebAdmin, actor_for
 
-router = APIRouter(prefix="/settings")
+router = APIRouter(prefix="/admin")
+redirect_router = APIRouter()
 
 LOOKUP_KINDS: dict[str, dict] = {
     "categories": {"model": Category, "label": "Categories", "singular": "category",
@@ -25,8 +32,7 @@ LOOKUP_KINDS: dict[str, dict] = {
     "companies": {"model": Company, "label": "Companies", "singular": "company",
                   "fields": ("name", "notes"), "checkboxes": ()},
 }
-TABS = (*LOOKUP_KINDS, "users", "tokens", "audit")
-ADMIN_TABS = ("users", "tokens")
+TABS = ("users", "tokens", "lookups", "audit")
 AUDIT_ENTITY_TYPES = (
     "asset", "license", "person", "category", "location", "vendor", "company",
     "attachment", "integration", "api_token", "user",
@@ -34,13 +40,29 @@ AUDIT_ENTITY_TYPES = (
 AUDIT_PER_PAGE = 25
 
 
-def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
-    context: dict = {"user": user, "tab": tab, "tabs": TABS, "admin_tabs": ADMIN_TABS, **extra}
+@redirect_router.get("/settings")
+def settings_redirect(tab: str = "") -> RedirectResponse:
+    """The pre-admin-portal /settings URLs redirect permanently into /admin."""
     if tab in LOOKUP_KINDS:
-        meta = LOOKUP_KINDS[tab]
-        context.update(
-            kind=tab, meta=meta, items=lookup_service.list_items(db, meta["model"])
-        )
+        target = f"/admin?tab=lookups&kind={tab}"
+    elif tab in TABS:
+        target = f"/admin?tab={tab}"
+    else:
+        target = "/admin"
+    return RedirectResponse(target, status_code=301)
+
+
+def _normalize_kind(kind: str) -> str:
+    return kind if kind in LOOKUP_KINDS else "categories"
+
+
+def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
+    context: dict = {"user": user, "tab": tab, "tabs": TABS, **extra}
+    if tab == "lookups":
+        kind = _normalize_kind(extra.get("kind", ""))
+        meta = LOOKUP_KINDS[kind]
+        context.update(kind=kind, meta=meta, kinds=LOOKUP_KINDS,
+                       items=lookup_service.list_items(db, meta["model"]))
     elif tab == "users":
         context["users"] = list(db.scalars(select(User).order_by(User.email.asc())).all())
     elif tab == "tokens":
@@ -55,46 +77,40 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
     return context
 
 
-def _guard_tab(tab: str, user) -> str:
-    if tab not in TABS:
-        tab = "categories"
-    if tab in ADMIN_TABS and user.role != "admin":
-        problem(403, "Admin role required for this page.")
-    return tab
-
-
 def _tab_template(tab: str) -> str:
-    if tab in LOOKUP_KINDS:
-        return "partials/settings_tab_lookups.html"
-    return f"partials/settings_tab_{tab}.html"
+    return f"partials/admin_tab_{tab}.html"
 
 
 @router.get("")
-def settings_page(
+def admin_page(
     request: Request,
     db: DbSession,
-    user: WebUser,
-    tab: str = "categories",
+    user: WebAdmin,
+    tab: str = "users",
+    kind: str = "",
     entity_type: str = "",
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
-    tab = _guard_tab(tab, user)
-    context = _tab_context(db, user, tab, entity_type=entity_type, page=page)
-    context.update(active_nav="settings", tab_template=_tab_template(tab))
-    return templates.TemplateResponse(request, "settings.html", context)
+    if tab not in TABS:
+        tab = "users"
+    context = _tab_context(db, user, tab, kind=kind, entity_type=entity_type, page=page)
+    context.update(active_nav="admin", tab_template=_tab_template(tab))
+    return templates.TemplateResponse(request, "admin.html", context)
 
 
 @router.get("/tabs/{tab}")
-def settings_tab(
+def admin_tab(
     request: Request,
     db: DbSession,
-    user: WebUser,
+    user: WebAdmin,
     tab: str,
+    kind: str = "",
     entity_type: str = "",
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
-    tab = _guard_tab(tab, user)
-    context = _tab_context(db, user, tab, entity_type=entity_type, page=page)
+    if tab not in TABS:
+        tab = "users"
+    context = _tab_context(db, user, tab, kind=kind, entity_type=entity_type, page=page)
     return templates.TemplateResponse(request, _tab_template(tab), context)
 
 
@@ -115,9 +131,9 @@ def _lookup_response(
     request: Request, db: DbSession, user, kind: str, *, error: str | None = None,
     status_code: int = 200,
 ) -> Response:
-    context = _tab_context(db, user, kind, error=error)
+    context = _tab_context(db, user, "lookups", kind=kind, error=error)
     return templates.TemplateResponse(
-        request, "partials/settings_tab_lookups.html", context, status_code=status_code
+        request, "partials/admin_tab_lookups.html", context, status_code=status_code
     )
 
 
@@ -125,7 +141,7 @@ def _lookup_response(
 async def lookup_create(request: Request, db: DbSession, user: WebAdmin, kind: str) -> Response:
     meta = LOOKUP_KINDS.get(kind)
     if meta is None:
-        problem(404, f"Unknown settings section {kind!r}.")
+        problem(404, f"Unknown admin section {kind!r}.")
     form = await request.form()
     data = _lookup_form_data(form, meta)
     if not data.get("name"):
@@ -145,7 +161,7 @@ async def lookup_update(
 ) -> Response:
     meta = LOOKUP_KINDS.get(kind)
     if meta is None:
-        problem(404, f"Unknown settings section {kind!r}.")
+        problem(404, f"Unknown admin section {kind!r}.")
     form = await request.form()
     data = _lookup_form_data(form, meta)
     if not data.get("name"):
@@ -165,7 +181,7 @@ def lookup_delete(
 ) -> Response:
     meta = LOOKUP_KINDS.get(kind)
     if meta is None:
-        problem(404, f"Unknown settings section {kind!r}.")
+        problem(404, f"Unknown admin section {kind!r}.")
     try:
         lookup_service.delete_item(db, meta["model"], item_id, actor_for(user))
     except HTTPException as exc:
@@ -178,11 +194,15 @@ def lookup_delete(
 
 
 def _users_response(
-    request: Request, db: DbSession, user, *, error: str | None = None, status_code: int = 200
+    request: Request, db: DbSession, user, *, error: str | None = None,
+    notice: str | None = None, close_modal: bool = False, status_code: int = 200,
+    headers: dict[str, str] | None = None,
 ) -> Response:
-    context = _tab_context(db, user, "users", error=error)
+    context = _tab_context(db, user, "users", error=error, notice=notice,
+                           close_modal=close_modal)
     return templates.TemplateResponse(
-        request, "partials/settings_tab_users.html", context, status_code=status_code
+        request, "partials/admin_tab_users.html", context, status_code=status_code,
+        headers=headers,
     )
 
 
@@ -217,6 +237,105 @@ def user_create(
     return _users_response(request, db, user)
 
 
+@router.post("/users/{user_id}/role")
+def user_change_role(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    user_id: int,
+    role: Annotated[str, Form()] = "",
+) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        return _users_response(request, db, user, error=f"User {user_id} not found.",
+                               status_code=404)
+    if role not in ("admin", "viewer"):
+        return _users_response(request, db, user, error="Choose a valid role.",
+                               status_code=422)
+    if target.id == user.id:
+        return _users_response(request, db, user,
+                               error="You cannot change your own role.", status_code=409)
+    if target.role != role:
+        write_audit(db, actor_for(user), "update", "user", target.id,
+                    build_diff({"role": target.role}, {"role": role}))
+        target.role = role
+        db.commit()
+    return _users_response(request, db, user,
+                           notice=f"{target.email} is now {'an admin' if role == 'admin' else 'a viewer'}.")
+
+
+@router.post("/users/{user_id}/deactivate")
+def user_deactivate(request: Request, db: DbSession, user: WebAdmin, user_id: int) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        return _users_response(request, db, user, error=f"User {user_id} not found.",
+                               status_code=404)
+    if target.id == user.id:
+        return _users_response(request, db, user,
+                               error="You cannot deactivate your own account.", status_code=409)
+    if target.is_active:
+        write_audit(db, actor_for(user), "update", "user", target.id,
+                    build_diff({"is_active": True}, {"is_active": False}))
+        target.is_active = False
+        db.commit()
+    return _users_response(request, db, user, notice=f"{target.email} deactivated.")
+
+
+@router.post("/users/{user_id}/reactivate")
+def user_reactivate(request: Request, db: DbSession, user: WebAdmin, user_id: int) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        return _users_response(request, db, user, error=f"User {user_id} not found.",
+                               status_code=404)
+    if not target.is_active:
+        write_audit(db, actor_for(user), "update", "user", target.id,
+                    build_diff({"is_active": False}, {"is_active": True}))
+        target.is_active = True
+        db.commit()
+    return _users_response(request, db, user, notice=f"{target.email} reactivated.")
+
+
+@router.get("/users/{user_id}/password")
+def user_password_form(request: Request, db: DbSession, user: WebAdmin, user_id: int) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        problem(404, f"User {user_id} not found.")
+    return templates.TemplateResponse(
+        request, "partials/admin_user_password_modal.html", {"user": user, "target": target}
+    )
+
+
+@router.post("/users/{user_id}/password")
+def user_password_set(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    user_id: int,
+    password: Annotated[str, Form()] = "",
+) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        problem(404, f"User {user_id} not found.")
+    if len(password) < 8:
+        return templates.TemplateResponse(
+            request, "partials/admin_user_password_modal.html",
+            {"user": user, "target": target,
+             "error": "Password must be at least 8 characters."},
+            status_code=422,
+        )
+    target.password_hash = hash_password(password)
+    write_audit(db, actor_for(user), "update", "user", target.id,
+                build_diff({}, {"password_set": True}))
+    db.commit()
+    # The modal form targets #modal; retarget the fresh users tab into the panel
+    # and clear the modal via the out-of-band swap in the partial.
+    return _users_response(
+        request, db, user, close_modal=True,
+        notice=f"Password for {target.email} updated.",
+        headers={"HX-Retarget": "#admin-panel", "HX-Reswap": "innerHTML"},
+    )
+
+
 # --- API tokens ------------------------------------------------------------------
 
 
@@ -227,7 +346,7 @@ def _tokens_response(
     context = _tab_context(db, user, "tokens", error=error, new_token=new_token,
                            new_token_name=new_token_name)
     return templates.TemplateResponse(
-        request, "partials/settings_tab_tokens.html", context, status_code=status_code
+        request, "partials/admin_tab_tokens.html", context, status_code=status_code
     )
 
 

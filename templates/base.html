@@ -39,9 +39,20 @@
     ('assets', '/assets', 'laptop', 'Assets'),
     ('people', '/people', 'users', 'People'),
     ('licenses', '/licenses', 'key', 'Software'),
-    ('integrations', '/integrations', 'plug', 'Integrations'),
-    ('settings', '/settings', 'settings', 'Settings'),
   ] %}
+  {% set admin_nav_items = [
+    ('integrations', '/integrations', 'plug', 'Integrations'),
+    ('admin', '/admin', 'shield', 'Admin'),
+  ] %}
+  {% macro nav_link(key, href, icon_name, label) %}
+      <a href="{{ href }}"
+         class="mx-2 flex items-center gap-3 rounded-lg border-l-2 px-3 py-2 text-sm font-medium transition-colors
+                {% if active_nav == key %}border-emerald-500 bg-emerald-50/70 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400{% else %}border-transparent text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100{% endif %}"
+         {% if active_nav == key %}aria-current="page"{% endif %} title="{{ label }}">
+        {{ icon(icon_name, 'h-[18px] w-[18px] shrink-0') }}
+        <span class="hidden lg:block">{{ label }}</span>
+      </a>
+  {% endmacro %}
 
   <aside class="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[230px]">
     <a href="/" class="flex h-14 items-center gap-2.5 border-b border-zinc-200 px-4 dark:border-zinc-800 lg:px-5">
@@ -53,14 +64,15 @@
 
     <nav class="flex-1 space-y-0.5 overflow-y-auto py-3">
       {% for key, href, icon_name, label in nav_items %}
-      <a href="{{ href }}"
-         class="mx-2 flex items-center gap-3 rounded-lg border-l-2 px-3 py-2 text-sm font-medium transition-colors
-                {% if active_nav == key %}border-emerald-500 bg-emerald-50/70 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400{% else %}border-transparent text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100{% endif %}"
-         {% if active_nav == key %}aria-current="page"{% endif %} title="{{ label }}">
-        {{ icon(icon_name, 'h-[18px] w-[18px] shrink-0') }}
-        <span class="hidden lg:block">{{ label }}</span>
-      </a>
+      {{ nav_link(key, href, icon_name, label) }}
       {% endfor %}
+      {% if user and user.role == 'admin' %}
+      <p class="mt-5 mb-1 hidden px-5 text-xs font-medium uppercase tracking-wider text-zinc-500 lg:block">Admin</p>
+      <div class="mt-5 border-t border-zinc-200 pt-3 dark:border-zinc-800 lg:mt-0 lg:border-0 lg:pt-0"></div>
+      {% for key, href, icon_name, label in admin_nav_items %}
+      {{ nav_link(key, href, icon_name, label) }}
+      {% endfor %}
+      {% endif %}
     </nav>
 
     <div class="border-t border-zinc-200 p-3 dark:border-zinc-800">

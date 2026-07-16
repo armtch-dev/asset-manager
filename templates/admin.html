@@ -1,30 +1,27 @@
 {% extends "base.html" %}
 {% from "partials/_macros.html" import icon %}
 
-{% block title %}Settings · Asset Manager{% endblock %}
-{% block page_title %}Settings{% endblock %}
+{% block title %}Admin · Asset Manager{% endblock %}
+{% block page_title %}Admin{% endblock %}
 
 {% block content %}
 {% set tab_labels = {
-  'categories': 'Categories', 'locations': 'Locations', 'vendors': 'Vendors',
-  'companies': 'Companies', 'users': 'Users', 'tokens': 'API tokens', 'audit': 'Audit log',
+  'users': 'Users', 'tokens': 'API tokens', 'lookups': 'Lookups', 'audit': 'Audit log',
 } %}
 <div x-data="{ tab: '{{ tab }}' }">
   <div class="mb-5 flex flex-wrap items-center gap-1 border-b border-zinc-200 dark:border-zinc-800" role="tablist">
     {% for t in tabs %}
-    {% if t not in admin_tabs or user.role == 'admin' %}
     <button type="button" role="tab"
-            hx-get="/settings/tabs/{{ t }}" hx-target="#settings-panel" hx-swap="innerHTML"
-            hx-push-url="/settings?tab={{ t }}"
+            hx-get="/admin/tabs/{{ t }}" hx-target="#admin-panel" hx-swap="innerHTML"
+            hx-push-url="/admin?tab={{ t }}"
             @click="tab = '{{ t }}'"
             :class="tab === '{{ t }}' ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
             class="-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors">
       {{ tab_labels.get(t, t | humanize) }}
     </button>
-    {% endif %}
     {% endfor %}
   </div>
-  <div id="settings-panel">
+  <div id="admin-panel">
     {% include tab_template %}
   </div>
 </div>

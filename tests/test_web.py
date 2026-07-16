@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.main import app
-from app.models import Category, User
+from app.models import AuditLog, Category, User
 from app.services.auth import hash_password
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 
@@ -63,7 +63,7 @@ def test_login_flow_reaches_dashboard(web_admin):
 
 
 @pytest.mark.parametrize("path", ["/assets", "/people", "/licenses", "/integrations",
-                                  "/settings"])
+                                  "/admin"])
 def test_pages_render_for_admin(web_admin, path):
     response = web_admin.get(path)
     assert response.status_code == 200
@@ -132,9 +132,9 @@ def test_htmx_search_tolerates_empty_filter_params(web_admin):
     assert "Unprocessable" not in response.text
 
 
-def test_viewer_settings_mutation_forbidden(web_viewer):
+def test_viewer_admin_mutation_forbidden(web_viewer):
     response = web_viewer.post(
-        "/settings/users",
+        "/admin/users",
         data={"email": "sneaky@test.local", "password": "password123", "role": "admin"},
     )
     assert response.status_code == 403
@@ -150,9 +150,142 @@ def test_viewer_can_browse_read_only(web_viewer):
     assert "New asset" not in response.text  # mutation button hidden
 
 
-def test_settings_users_tab_hidden_from_viewer(web_viewer):
-    response = web_viewer.get("/settings/tabs/users")
+def test_admin_tabs_forbidden_for_viewer(web_viewer):
+    response = web_viewer.get("/admin/tabs/users")
     assert response.status_code == 403
+
+
+# --- Admin portal ------------------------------------------------------------------
+
+
+def create_web_user(admin_client: TestClient, db, email: str, password: str,
+                    role: str = "viewer") -> int:
+    response = admin_client.post(
+        "/admin/users", data={"email": email, "password": password, "role": role}
+    )
+    assert response.status_code == 200, response.text
+    user_id = db.scalar(select(User.id).where(User.email == email))
+    assert user_id is not None
+    return user_id
+
+
+def latest_user_audit(db, user_id: int):
+    return db.scalars(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "user", AuditLog.entity_id == user_id)
+        .order_by(AuditLog.id.desc())
+    ).first()
+
+
+def admin_user_id(db) -> int:
+    return db.scalar(select(User.id).where(User.email == ADMIN_EMAIL))
+
+
+def test_settings_redirects_to_admin(web_admin):
+    response = web_admin.get("/settings", follow_redirects=False)
+    assert response.status_code == 301
+    assert response.headers["location"] == "/admin"
+
+    response = web_admin.get("/settings", params={"tab": "users"}, follow_redirects=False)
+    assert response.status_code == 301
+    assert response.headers["location"] == "/admin?tab=users"
+
+    # Old per-kind lookup tabs land on the consolidated Lookups tab.
+    response = web_admin.get("/settings", params={"tab": "vendors"}, follow_redirects=False)
+    assert response.status_code == 301
+    assert response.headers["location"] == "/admin?tab=lookups&kind=vendors"
+
+
+def test_viewer_gets_403_page_on_admin_get(web_viewer):
+    response = web_viewer.get("/admin")
+    assert response.status_code == 403
+    assert "Error 403" in response.text
+
+
+def test_sidebar_admin_group_only_for_admins(web_admin, web_viewer):
+    admin_home = web_admin.get("/")
+    assert 'href="/admin"' in admin_home.text
+    assert ">Admin<" in admin_home.text
+
+    viewer_home = web_viewer.get("/")
+    assert viewer_home.status_code == 200
+    assert 'href="/admin"' not in viewer_home.text
+
+
+def test_role_change_works_and_is_audited(web_admin, db):
+    user_id = create_web_user(web_admin, db, "promote@test.local", "password123")
+
+    response = web_admin.post(f"/admin/users/{user_id}/role", data={"role": "admin"})
+    assert response.status_code == 200
+    assert "promote@test.local is now an admin." in response.text
+
+    db.expire_all()
+    assert db.get(User, user_id).role == "admin"
+    entry = latest_user_audit(db, user_id)
+    assert entry is not None and entry.action == "update"
+    assert entry.diff["after"] == {"role": "admin"}
+
+
+def test_admin_cannot_change_own_role(web_admin, db):
+    response = web_admin.post(f"/admin/users/{admin_user_id(db)}/role",
+                              data={"role": "viewer"})
+    assert response.status_code == 409
+    assert "You cannot change your own role." in response.text
+    db.expire_all()
+    assert db.scalar(select(User.role).where(User.email == ADMIN_EMAIL)) == "admin"
+
+
+def test_admin_cannot_deactivate_self(web_admin, db):
+    response = web_admin.post(f"/admin/users/{admin_user_id(db)}/deactivate")
+    assert response.status_code == 409
+    assert "You cannot deactivate your own account." in response.text
+    db.expire_all()
+    assert db.scalar(select(User.is_active).where(User.email == ADMIN_EMAIL)) is True
+
+
+def test_deactivated_user_cannot_log_in_until_reactivated(web_admin, db):
+    email, password = "benched@test.local", "password123"
+    user_id = create_web_user(web_admin, db, email, password)
+
+    response = web_admin.post(f"/admin/users/{user_id}/deactivate")
+    assert response.status_code == 200
+    assert f"{email} deactivated." in response.text
+    entry = latest_user_audit(db, user_id)
+    assert entry.diff["after"] == {"is_active": False}
+
+    blocked = TestClient(app)
+    assert web_login(blocked, email, password).status_code == 401
+
+    response = web_admin.post(f"/admin/users/{user_id}/reactivate")
+    assert response.status_code == 200
+    restored = TestClient(app)
+    assert web_login(restored, email, password).status_code == 303
+
+
+def test_admin_set_password_flow(web_admin, db):
+    email, old_password, new_password = "rotate@test.local", "old-password-1", "new-password-2"
+    user_id = create_web_user(web_admin, db, email, old_password)
+
+    response = web_admin.post(f"/admin/users/{user_id}/password",
+                              data={"password": new_password})
+    assert response.status_code == 200
+    assert f"Password for {email} updated." in response.text
+    assert new_password not in response.text  # never echoed back
+    entry = latest_user_audit(db, user_id)
+    assert entry.action == "update"
+    assert entry.diff["after"] == {"password_set": True}
+
+    stale = TestClient(app)
+    assert web_login(stale, email, old_password).status_code == 401
+    fresh = TestClient(app)
+    assert web_login(fresh, email, new_password).status_code == 303
+
+
+def test_admin_set_password_rejects_short_password(web_admin, db):
+    user_id = create_web_user(web_admin, db, "shortpw@test.local", "password123")
+    response = web_admin.post(f"/admin/users/{user_id}/password", data={"password": "tiny"})
+    assert response.status_code == 422
+    assert "at least 8 characters" in response.text
 
 
 def test_unknown_asset_renders_html_404(web_admin):
