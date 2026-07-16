@@ -102,6 +102,13 @@
 </div>
 {%- endmacro %}
 
+{% macro success_banner(message) -%}
+<div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-400">
+  {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
+  <span>{{ message }}</span>
+</div>
+{%- endmacro %}
+
 {% macro pagination(page, per_page, total, url, qs, target) %}
 {% set pages = (((total - 1) // per_page) + 1) if total > 0 else 1 %}
 {% set prefix = url ~ '?' ~ (qs ~ '&' if qs else '') %}

@@ -425,6 +425,48 @@ def bulk_soft_delete(db: Session, ids: list[int], actor: Actor) -> dict[str, int
     return {"deleted": deleted}
 
 
+def bulk_assign(db: Session, ids: list[int], person_id: int, actor: Actor) -> dict[str, int]:
+    """Assign many assets to one person at once, with per-asset audit + status flip.
+
+    Rules (all surfaced as problem+json, mirroring bulk_update's tag-listing style):
+      * missing / soft-deleted target ids            -> 404
+      * person must exist                            -> 404
+      * person must be active                        -> 409
+      * every target must have no open assignment and
+        not be retired/disposed -> 409 listing the blocking tags
+
+    Atomic: all rules are checked before any assignment is created, so a single
+    blocking target means nothing is assigned. Reuses :func:`apply_assignment`, so
+    the per-asset assign rules (status flip, audit) live in exactly one place. Like
+    the sync engine's binding step (and the other bulk actions), it emits no
+    per-asset webhook to avoid flooding subscribers on a batch operation.
+    """
+    assets = _load_bulk_targets(db, ids, include_deleted=False)
+
+    person = db.get(Person, person_id)
+    if person is None:
+        problem(404, f"Person {person_id} not found.")
+    if not person.is_active:
+        problem(409, f"Person {person.full_name!r} is inactive and cannot receive assignments.")
+
+    blocked = [
+        asset.asset_tag
+        for asset in assets
+        if asset.open_assignment is not None or asset.status in UNASSIGNABLE_STATUSES
+    ]
+    if blocked:
+        problem(
+            409,
+            f"Cannot assign asset(s) that are already assigned or retired/disposed: "
+            f"{', '.join(blocked)}. Return or restore them first.",
+        )
+
+    for asset in assets:
+        apply_assignment(db, asset, person, None, actor)
+    db.commit()
+    return {"assigned": len(assets)}
+
+
 def asset_history(db: Session, asset_id: int) -> tuple[list[Assignment], list[AuditLog]]:
     asset = get_asset(db, asset_id)
     audit = list(

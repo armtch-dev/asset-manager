@@ -118,6 +118,7 @@ def assets_list(
             per_page=per_page_value,
         ),
         "sources": SOURCES,
+        "people": _active_people(db),
         **_select_options(db),
     }
     template = (
@@ -148,6 +149,7 @@ def _bulk_table_context(db: DbSession, user) -> dict:
         "brand": "",
         "base_qs": "",
         "sources": SOURCES,
+        "people": _active_people(db),
         "bulk_cleared": True,
         **_select_options(db),
     }
@@ -199,6 +201,29 @@ async def assets_bulk_delete(request: Request, db: DbSession, user: WebAdmin) ->
     return templates.TemplateResponse(
         request, "partials/assets_table.html", _bulk_table_context(db, user)
     )
+
+
+@router.post("/bulk-assign")
+async def assets_bulk_assign(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    ids = _bulk_ids(form)
+    person_id = _int_or_none(form.get("person_id", ""))
+    if person_id is None:
+        return _bulk_error(
+            request,
+            HTTPException(400, "Choose a person to assign the selected assets to."),
+        )
+    try:
+        result = service.bulk_assign(db, ids, person_id, actor_for(user))
+    except HTTPException as exc:
+        return _bulk_error(request, exc)
+    person = db.get(Person, person_id)
+    count = result["assigned"]
+    context = _bulk_table_context(db, user)
+    context["bulk_message"] = (
+        f"{count} asset{'' if count == 1 else 's'} assigned to {person.full_name}."
+    )
+    return templates.TemplateResponse(request, "partials/assets_table.html", context)
 
 
 def _form_page(

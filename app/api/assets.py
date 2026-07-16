@@ -10,6 +10,8 @@ from app.schemas.assets import (
     AssetUpdate,
     AssignmentRead,
     AssignRequest,
+    BulkAssignRequest,
+    BulkAssignResult,
     BulkDeleteRequest,
     BulkDeleteResult,
     BulkUpdateRequest,
@@ -89,6 +91,15 @@ def bulk_delete_assets(
     payload: BulkDeleteRequest, db: DbSession, actor: AdminActor
 ) -> BulkDeleteResult:
     return BulkDeleteResult(**service.bulk_soft_delete(db, payload.ids, actor))
+
+
+@router.post("/bulk-assign", response_model=BulkAssignResult)
+def bulk_assign_assets(
+    payload: BulkAssignRequest, db: DbSession, actor: AdminActor
+) -> BulkAssignResult:
+    return BulkAssignResult(
+        **service.bulk_assign(db, payload.ids, payload.person_id, actor)
+    )
 
 
 @router.get("/{asset_id}", response_model=AssetRead)

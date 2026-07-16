@@ -42,16 +42,28 @@ def _assign(db, asset: Asset) -> None:
     service.assign_asset(db, asset.id, person.id, None, ACTOR)
 
 
-def _audit_updates(db, asset_id: int) -> list[AuditLog]:
+def _audit_action(db, asset_id: int, action: str) -> list[AuditLog]:
     return list(
         db.scalars(
             select(AuditLog).where(
                 AuditLog.entity_type == "asset",
                 AuditLog.entity_id == asset_id,
-                AuditLog.action == "update",
+                AuditLog.action == action,
             )
         )
     )
+
+
+def _audit_updates(db, asset_id: int) -> list[AuditLog]:
+    return _audit_action(db, asset_id, "update")
+
+
+def _make_person(db, name: str = "Grace Hopper", email: str = "grace@x.io",
+                 is_active: bool = True) -> Person:
+    person = Person(full_name=name, email=email, is_active=is_active)
+    db.add(person)
+    db.commit()
+    return person
 
 
 # --- Service: bulk_update --------------------------------------------------------
@@ -277,6 +289,69 @@ def test_bulk_category_clears_hint_and_sync_no_longer_reverts(db):
     assert db.get(Category, fresh.category_id).name == "Monitor"
 
 
+# --- Service: bulk_assign --------------------------------------------------------
+
+
+def test_bulk_assign_happy(db):
+    a, b = _make_asset(db, "A"), _make_asset(db, "B")
+    person = _make_person(db)
+    result = service.bulk_assign(db, [a.id, b.id], person.id, ACTOR)
+    assert result == {"assigned": 2}
+    for asset in (a, b):
+        fresh = db.get(Asset, asset.id)
+        assert fresh.status == "assigned"
+        assert fresh.open_assignment is not None
+        assert fresh.open_assignment.person_id == person.id
+    # One "assign" audit entry per asset.
+    assert len(_audit_action(db, a.id, "assign")) == 1
+    assert len(_audit_action(db, b.id, "assign")) == 1
+
+
+def test_bulk_assign_one_already_assigned_409_lists_tag_and_nothing_assigned(db):
+    a, b = _make_asset(db, "A"), _make_asset(db, "B")
+    _assign(db, a)  # a already has an open assignment
+    person = _make_person(db)
+    with pytest.raises(Exception) as exc:
+        service.bulk_assign(db, [a.id, b.id], person.id, ACTOR)
+    assert exc.value.status_code == 409
+    assert a.asset_tag in str(exc.value.detail)
+    # Atomic: the clean target b must NOT have been assigned.
+    fresh_b = db.get(Asset, b.id)
+    assert fresh_b.status == "in_stock"
+    assert fresh_b.open_assignment is None
+
+
+def test_bulk_assign_inactive_person_409(db):
+    a = _make_asset(db, "A")
+    person = _make_person(db, is_active=False)
+    with pytest.raises(Exception) as exc:
+        service.bulk_assign(db, [a.id], person.id, ACTOR)
+    assert exc.value.status_code == 409
+
+
+def test_bulk_assign_missing_person_404(db):
+    a = _make_asset(db, "A")
+    with pytest.raises(Exception) as exc:
+        service.bulk_assign(db, [a.id], 999999, ACTOR)
+    assert exc.value.status_code == 404
+
+
+def test_bulk_assign_retired_target_409_lists_tag(db):
+    a = _make_asset(db, "A", status="retired")
+    person = _make_person(db)
+    with pytest.raises(Exception) as exc:
+        service.bulk_assign(db, [a.id], person.id, ACTOR)
+    assert exc.value.status_code == 409
+    assert a.asset_tag in str(exc.value.detail)
+
+
+def test_bulk_assign_missing_id_404(db):
+    person = _make_person(db)
+    with pytest.raises(Exception) as exc:
+        service.bulk_assign(db, [999999], person.id, ACTOR)
+    assert exc.value.status_code == 404
+
+
 # --- API -------------------------------------------------------------------------
 
 
@@ -344,6 +419,43 @@ def test_api_bulk_empty_ids_422(admin_client):
         == 422
     )
     assert admin_client.post("/api/v1/assets/bulk-delete", json={"ids": []}).status_code == 422
+
+
+def test_api_bulk_assign_happy(admin_client):
+    a = create_asset(admin_client, name="A")
+    b = create_asset(admin_client, name="B")
+    person = create_person(admin_client)
+    response = admin_client.post(
+        "/api/v1/assets/bulk-assign",
+        json={"ids": [a["id"], b["id"]], "person_id": person["id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"assigned": 2}
+    detail = admin_client.get(f"/api/v1/assets/{a['id']}").json()
+    assert detail["status"] == "assigned"
+    assert detail["assigned_to"] == person["id"]
+
+
+def test_api_bulk_assign_viewer_403(admin_client, viewer_client):
+    a = create_asset(admin_client, name="A")
+    person = create_person(admin_client)
+    assert (
+        viewer_client.post(
+            "/api/v1/assets/bulk-assign",
+            json={"ids": [a["id"]], "person_id": person["id"]},
+        ).status_code
+        == 403
+    )
+
+
+def test_api_bulk_assign_empty_ids_422(admin_client):
+    person = create_person(admin_client)
+    assert (
+        admin_client.post(
+            "/api/v1/assets/bulk-assign", json={"ids": [], "person_id": person["id"]}
+        ).status_code
+        == 422
+    )
 
 
 # --- Web -------------------------------------------------------------------------
@@ -420,3 +532,67 @@ def test_web_bulk_409_shows_banner_with_tag(web_admin):
     assert response.status_code == 409
     assert a["asset_tag"] in response.text
     assert response.headers.get("HX-Retarget") == "#bulk-banner"
+
+
+def test_web_bulk_bar_hidden_at_zero_selected(web_admin):
+    create_asset(web_admin, name="Selectable")
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    # The bulk bar is gated on a positive selection count, so it never renders at 0.
+    assert 'x-show="selected.length > 0"' in response.text
+
+
+def test_web_bulk_bar_has_assign_control(web_admin):
+    create_asset(web_admin, name="Selectable")
+    person = create_person(web_admin)
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    assert 'hx-post="/assets/bulk-assign"' in response.text
+    assert 'name="person_id"' in response.text
+    # Active person appears as an option in the bulk assign select.
+    assert person["full_name"] in response.text
+
+
+def test_web_bulk_assign_updates_rows_to_assigned_badge(web_admin):
+    a = create_asset(web_admin, name="Newbie")
+    person = create_person(web_admin)
+    response = web_admin.post(
+        "/assets/bulk-assign", data={"ids": [a["id"]], "person_id": person["id"]}
+    )
+    assert response.status_code == 200, response.text
+    assert "Assigned" in response.text  # status badge on the re-rendered row
+    assert f"assigned to {person['full_name']}" in response.text  # success banner
+
+
+def test_web_bulk_assign_409_preserves_selection(web_admin):
+    a = create_asset(web_admin, name="Taken")
+    person = create_person(web_admin)
+    # Assign once so a second bulk-assign hits the "already assigned" 409.
+    web_admin.post(f"/api/v1/assets/{a['id']}/assign", json={"person_id": person["id"]})
+    other = create_person(web_admin, full_name="Grace Hopper", email="grace@example.com")
+    response = web_admin.post(
+        "/assets/bulk-assign", data={"ids": [a["id"]], "person_id": other["id"]}
+    )
+    assert response.status_code == 409
+    assert a["asset_tag"] in response.text
+    # Retarget to the banner (no table swap) so the client selection is preserved.
+    assert response.headers.get("HX-Retarget") == "#bulk-banner"
+
+
+def test_web_bulk_assign_no_person_selected_errors(web_admin):
+    a = create_asset(web_admin, name="Orphan")
+    response = web_admin.post("/assets/bulk-assign", data={"ids": [a["id"]]})
+    assert response.status_code == 400
+    assert response.headers.get("HX-Retarget") == "#bulk-banner"
+
+
+def test_web_row_click_navigation_affordance_not_on_checkbox(web_admin):
+    a = create_asset(web_admin, name="Clickable")
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    # The whole row navigates to the asset detail...
+    assert f"window.location='/assets/{a['id']}'" in response.text
+    # ...and the name is a real link, giving the affordance the tag alone lacked.
+    assert f'href="/assets/{a["id"]}"' in response.text
+    # The checkbox cell only toggles selection: it stops propagation, no navigation.
+    assert 'class="td w-10" @click.stop' in response.text

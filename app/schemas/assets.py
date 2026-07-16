@@ -122,6 +122,15 @@ class BulkDeleteResult(BaseModel):
     deleted: int
 
 
+class BulkAssignRequest(BaseModel):
+    ids: list[int] = Field(min_length=1)
+    person_id: int
+
+
+class BulkAssignResult(BaseModel):
+    assigned: int
+
+
 class AssignRequest(BaseModel):
     person_id: int
     note: str | None = None
