@@ -2,8 +2,8 @@
 {% from "partials/_macros.html" import icon, error_banner, field_error %}
 
 {% set editing = license is not none %}
-{% block title %}{{ 'Edit license' if editing else 'New license' }} · Asset Manager{% endblock %}
-{% block page_title %}{{ 'Edit ' ~ license.software_name if editing else 'New license' }}{% endblock %}
+{% block title %}{{ 'Edit software' if editing else 'New software' }} · Asset Manager{% endblock %}
+{% block page_title %}{{ 'Edit ' ~ license.software_name if editing else 'New software' }}{% endblock %}
 
 {% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
 {% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
@@ -132,7 +132,7 @@
 
   <div class="flex items-center justify-end gap-3">
     <a href="{{ '/licenses/' ~ license.id if editing else '/licenses' }}" class="btn-secondary">Cancel</a>
-    <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Create license' }}</button>
+    <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Add software' }}</button>
   </div>
 </form>
 {% endblock %}
