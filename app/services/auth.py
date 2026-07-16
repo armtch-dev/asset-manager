@@ -71,6 +71,41 @@ def resolve_session(db: Session, cookie_value: str) -> User | None:
     return user
 
 
+def user_actor(user: User) -> Actor:
+    """Audit actor for a user account: full name when set, email otherwise."""
+    return Actor(kind="user", id=user.id, label=user.full_name or user.email, role=user.role)
+
+
+def change_password(db: Session, user: User, current_password: str, new_password: str) -> None:
+    """Self-service password change: verify the current password, re-hash, audit.
+
+    The session cookie only stores the user id, so existing sessions stay valid.
+    """
+    # Imported here: app.services.audit imports Actor from this module.
+    from app.services.audit import build_diff, write_audit
+
+    if not verify_password(user.password_hash, current_password):
+        problem(400, "Current password is incorrect.")
+    user.password_hash = hash_password(new_password)
+    # Never log password material — only the fact that it changed.
+    write_audit(db, user_actor(user), "update", "user", user.id,
+                build_diff({}, {"password_changed": True}))
+    db.commit()
+
+
+def update_profile(db: Session, user: User, full_name: str | None) -> User:
+    """Self-service profile update (full name only), audited when it changes."""
+    from app.services.audit import build_diff, write_audit
+
+    full_name = (full_name or "").strip() or None
+    if full_name != user.full_name:
+        diff = build_diff({"full_name": user.full_name}, {"full_name": full_name})
+        user.full_name = full_name
+        write_audit(db, user_actor(user), "update", "user", user.id, diff)
+    db.commit()
+    return user
+
+
 def _token_hash(plaintext: str) -> str:
     return hashlib.sha256(plaintext.encode()).hexdigest()
 

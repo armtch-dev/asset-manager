@@ -10,6 +10,7 @@ from app.services.auth import (
     Actor,
     resolve_api_token,
     resolve_session,
+    user_actor,
 )
 
 __all__ = ["Actor", "AdminActor", "CurrentActor", "DbSession", "current_actor", "get_db",
@@ -27,7 +28,7 @@ def current_actor(request: Request, db: Annotated[Session, Depends(get_db)]) -> 
     if cookie:
         user = resolve_session(db, cookie)
         if user is not None:
-            return Actor(kind="user", id=user.id, label=user.email, role=user.role)
+            return user_actor(user)
     problem(401, "Authentication required.", headers={"WWW-Authenticate": "Bearer"})
 
 

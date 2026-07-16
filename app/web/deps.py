@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.errors import LoginRequiredError, problem
 from app.models import User
-from app.services.auth import SESSION_COOKIE, Actor, resolve_session
+from app.services.auth import SESSION_COOKIE, Actor, resolve_session, user_actor
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -34,4 +34,4 @@ WebAdmin = Annotated[User, Depends(get_web_admin)]
 
 
 def actor_for(user: User) -> Actor:
-    return Actor(kind="user", id=user.id, label=user.email, role=user.role)
+    return user_actor(user)

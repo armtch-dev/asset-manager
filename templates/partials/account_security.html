@@ -1,0 +1,24 @@
+{% from "partials/_macros.html" import icon, soft_badge %}
+{# Placeholder card — feature 13.4 (TOTP 2FA) replaces the two-factor section in place. #}
+<div class="card p-5">
+  <h2 class="mb-4 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Security</h2>
+
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-800">
+    <div class="min-w-0">
+      <p class="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+        {{ icon('shield', 'h-4 w-4 shrink-0 text-zinc-400') }}
+        Two-factor authentication
+        {{ soft_badge('zinc', 'Not configured') }}
+      </p>
+      <p class="mt-1 text-xs text-zinc-500">Coming in this release.</p>
+    </div>
+    <button type="button" class="btn-secondary disabled:cursor-not-allowed disabled:opacity-50" disabled>
+      Set up 2FA
+    </button>
+  </div>
+
+  <p class="mt-4 text-xs text-zinc-500">
+    You are signed in on this device. Sessions expire {{ session_ttl_hours }} hours after
+    sign-in; changing your password does not end other active sessions.
+  </p>
+</div>
