@@ -43,7 +43,9 @@
     outline-offset: 2px;
     box-shadow:
       0 0 0 2px #fff,
-      0 0 0 4px theme(colors.brand.500); /* 3.23:1 vs the white gap — clears WCAG 1.4.11 */
+      0 0 0 4px theme(colors.brand.500); /* 5.52:1 vs the white gap — clears WCAG 1.4.11.
+        Heavier than the old palette's ring (slate vs mid-blue); intentional, per
+        the gunmetal retheme. */
   }
   .dark a:focus-visible,
   .dark button:focus-visible,

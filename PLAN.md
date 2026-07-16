@@ -445,18 +445,26 @@ All features land as individual commits with tests; VERSION → 0.2.0 on the fin
 README updated (2FA, imports, webhooks, admin portal).
 
 ### 13.8 Retheme to the approved color palette (runs LAST, before release)
-Palette (colorhunt.co/palette/82aae391d8e4bfeaf5eafdfc):
-`#82AAE3` (brand blue) · `#91D8E4` (cyan) · `#BFEAF5` (pale cyan) · `#EAFDFC` (mist).
-- Tailwind config gains a `brand` scale: 50 `#EAFDFC`, 100 `#BFEAF5`, 300 `#91D8E4`,
-  400 `#82AAE3`, plus **derived darker steps** (500/600/700, same hue family) because the
-  given colors are too light for accessible text/buttons — primary buttons and links use
-  the derived 600/700 with white text meeting WCAG AA; the raw palette colors are used
-  for fills, tints, active-nav backgrounds, focus rings, stat accents, and badges.
+Palette (owner-approved, replaces the earlier blue-cyan set):
+`#E0FBFC` (pale cyan) · `#C2DFE3` (light blue-gray) · `#9DB4C0` (cool gray-blue) ·
+`#5C6B73` (slate) · `#253237` (gunmetal).
+- Tailwind config gains a `brand` scale: 50 `#E0FBFC`, 100 `#C2DFE3`, 300 `#9DB4C0`,
+  500 `#5C6B73`, 700 `#253237` are the raw palette hexes, plus **derived gap steps**
+  (200/400/600, plain OKLCH midpoints of their neighbors, hue via shortest arc) — this
+  palette already spans light→dark, so nothing darker needs inventing. The family is
+  deliberately low-chroma (okC ≈ 0.02–0.03); derived steps stay inside that chroma
+  envelope instead of saturating. Primary buttons and links use 600/700 with white text
+  meeting WCAG AA (white on 600 = 8.62:1, white on 700 = 13.21:1); the light raw colors
+  (50/100/300) are used for fills, tints, active-nav backgrounds, stat accents, and
+  badges; 500 draws the light-mode focus ring (5.52:1 vs the white gap, ≥ 3:1 non-text).
+- AA gates, all verified: 600 on white = 8.62:1, 700 on 50 = 12.18:1, 700 on 100
+  = 9.41:1 (active nav text/bg), 300 on zinc-900 = 8.20:1 and 400 on zinc-900 = 5.27:1
+  (dark-mode accents) — all ≥ 4.5:1; luminance strictly monotone 50→700.
 - Light mode: page bg `brand-50` instead of zinc-50; cards stay white; borders take a
   subtle brand tint where zinc-200 is used today. Dark mode: keep zinc-900/950 surfaces,
-  swap emerald accents for brand-300/400.
-- Replace ALL emerald chrome (buttons, active nav, focus, toggles, login, "current"
-  chips) app-wide including screens added in 13.2–13.6. **Semantic colors stay
+  brand accents are brand-300/400 with brand-500/10 tint fills.
+- All chrome (buttons, active nav, focus, toggles, login, "current" chips) app-wide
+  including screens added in 13.2–13.6 uses the brand scale. **Semantic colors stay
   semantic:** status badges (assigned=blue, in_stock=emerald, in_repair=amber,
   retired=zinc, disposed/lost=red), contract badges, error/success banners keep their
   hues so meaning isn't lost.
