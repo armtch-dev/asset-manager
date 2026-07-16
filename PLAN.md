@@ -349,3 +349,95 @@ password to stdout.
 - Every mutation writes an audit entry — treat a missing audit write as a bug.
 - No secrets in logs, API responses, or templates. Integration secrets masked everywhere.
 - All timestamps stored UTC (ISO 8601 in API), rendered in browser-local time in the UI.
+
+---
+
+## 13. v0.2 feature plan (approved 2026-07-16)
+
+Six features, implemented and committed individually in this order. Rules from §1–§12 still
+bind (service-layer logic, audit every mutation, problem+json, both themes, tests per
+endpoint). Every schema change ships with an Alembic revision (production images exist).
+New runtime deps this cycle: `pyotp` (TOTP), `qrcode` (enrollment QR) — flagged additions
+to requirements.txt.
+
+### 13.1 Rename "Licenses" → "Software" (UI label only)
+Left-nav item, page titles, headings, buttons say **Software** (e.g. "New software",
+"software licenses" in empty states). Routes (`/licenses`), API paths (`/api/v1/licenses`),
+table names, and CSV export names stay unchanged — no data migration, no API break.
+
+### 13.2 Admin portal
+Replace the current Settings IA with two areas:
+- **Account** (`/account`) — self-service, any role (see 13.3).
+- **Admin** (`/admin`) — admin-only section in the sidebar (shown only to admins; all
+  routes server-side guarded): tabs **Users**, **API tokens**, **Lookups**
+  (categories/locations/vendors/companies), **Audit log**. `/settings` redirects to
+  `/admin`. Integrations page stays at `/integrations` but its nav item moves under the
+  Admin group visually.
+- Users tab gains: create user (email, role, temp password), change role, deactivate/
+  reactivate, **set new password** (admin enters a new temp password, shown once),
+  **reset 2FA** (clears totp fields; becomes functional in 13.4). Admins cannot
+  deactivate/demote themselves (409). All actions audited.
+
+### 13.3 Account settings page
+- `User.full_name` (nullable string, migration). Shown in sidebar user block and audit
+  entries fall back to email.
+- `/account`: update full name; change password (requires current password, argon2
+  re-hash, audit entry, keep session); Security section shows 2FA status with
+  enable/disable (13.4) and active session note. Viewer role has full access to
+  their own account page.
+
+### 13.4 TOTP 2FA
+- Model: `User.totp_secret_encrypted` (Fernet via existing base helpers), `totp_enabled`
+  bool default false, `totp_confirmed_at`. Migration.
+- Enrollment (on /account): generate secret (pyotp.random_base32), render QR
+  (otpauth:// URI, issuer "Asset Manager", account = email) as inline base64 PNG +
+  manual-entry secret; user confirms with a valid 6-digit code → enabled (audit).
+  Disable requires current password + valid code.
+- Web login: password ok + totp_enabled → NO session; set signed, httponly "preauth"
+  cookie (user id, purpose=totp, 5-min expiry) → redirect `/login/2fa` (code form).
+  Valid code (pyotp verify, valid_window=1) → clear preauth, set session. Invalid → error
+  banner, 3+ failures on one preauth cookie invalidates it (back to password step).
+- API login: `POST /api/v1/auth/login` accepts optional `totp_code`; totp-enabled user
+  without/with wrong code → 401 problem with detail "totp_required" / "totp_invalid".
+  Bearer API tokens are unaffected by 2FA.
+- Admin "reset 2FA" (13.2) clears the fields so a locked-out user can re-enroll after
+  password login. Recovery codes: out of scope v0.2 (documented in README).
+
+### 13.5 CSV imports (assets, people, software licenses)
+- `GET /api/v1/import/{assets|people|licenses}/template.csv` — header row + one example
+  row (comment-free, importable as-is after edit).
+- `POST /api/v1/import/{assets|people|licenses}` — multipart CSV upload, admin-only.
+  All-or-nothing: parse + validate every row via existing service/schema paths; any error
+  → 422 problem with `errors: [{row, field, message}]`, nothing written; all valid → bulk
+  create in one transaction, response `{created: N}`, single audit entry with count.
+- Lookup columns accept **names** (category, location, vendor, company; person email for
+  license nothing — licenses use company/provider names). Unknown lookup name → row error
+  (no auto-create). Duplicate detection: asset_tag/serial/email conflicts → row error.
+  Empty optional cells → NULL. Dates ISO (YYYY-MM-DD), cost plain decimal.
+- Web UI: "Import CSV" button beside Export on Assets, People, Software list pages →
+  modal with template download link, file input, and per-row error table on failure.
+- Size cap: reuse MAX_UPLOAD_MB; row cap 5,000 per file (413/422 problem beyond).
+
+### 13.6 Webhook notifications (n8n) + MS365 email scoping
+- Model `webhook`: name, url (https required), `secret_encrypted` (optional; when set,
+  deliveries signed `X-AssetManager-Signature: sha256=<HMAC-SHA256(secret, body)>`),
+  `events` (JSON list), enabled, last_delivery_at, last_delivery_status. Model
+  `webhook_delivery`: webhook_id, event, payload (JSON), attempts, status
+  (success/failed), response_code, created_at. Keep last 200 per webhook (prune on write).
+- Event catalog (start small): `asset.created`, `asset.assigned`, `asset.returned`,
+  `person.created`, `license.renewal_due` (daily scheduler check, fires once per license
+  per 60/30/7-day threshold), `sync.completed`, `sync.failed`, `import.completed`.
+- Payload: `{event, timestamp, data: {…entity snapshot…}, app: "asset-manager",
+  version}` — flat JSON n8n can consume directly.
+- Delivery: emitted from service layer post-commit; executed in a daemon thread pool
+  (no new infra), httpx POST, 10s timeout, 3 attempts with 5s/25s backoff, log to
+  webhook_delivery. Failures never affect the originating request.
+- Admin UI: Webhooks tab in /admin — CRUD, event checkboxes, "Send test event" button,
+  delivery history (expandable rows). Secrets masked like integration settings.
+- **MS365 SMTP OAuth**: scoping document only this cycle → `docs/ms365-email-scoping.md`
+  (app-registration steps, Graph sendMail vs SMTP AUTH XOAUTH2 comparison, effort
+  estimate, recommendation). No SMTP implementation in v0.2.
+
+### 13.7 Release
+All features land as individual commits with tests; VERSION → 0.2.0 on the final commit;
+README updated (2FA, imports, webhooks, admin portal).
