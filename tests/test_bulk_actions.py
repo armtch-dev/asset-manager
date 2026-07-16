@@ -540,6 +540,10 @@ def test_web_bulk_bar_hidden_at_zero_selected(web_admin):
     assert response.status_code == 200
     # The bulk bar is gated on a positive selection count, so it never renders at 0.
     assert 'x-show="selected.length > 0"' in response.text
+    # Fail-closed against the htmx-settle/Alpine-init race: the bar ships hidden
+    # server-side so an unbound x-show after a swap can never leave it open.
+    bar_tag = response.text.split('id="bulk-bar"', 1)[1].split(">", 1)[0]
+    assert 'style="display: none"' in bar_tag
 
 
 def test_web_bulk_bar_has_assign_control(web_admin):
