@@ -158,13 +158,22 @@ def _check_unique(
             problem(409, f"Serial number {serial_number!r} is already in use.")
 
 
+TAG_PREFIX = "IT-"
+
+
 def next_asset_tag(db: Session) -> str:
-    n = (db.scalar(select(func.max(Asset.id))) or 0) + 1
-    while True:
-        tag = f"IT-{n:04d}"
-        if db.scalar(select(Asset.id).where(Asset.asset_tag == tag)) is None:
-            return tag
-        n += 1
+    # Derive from existing tag numbers, not the id sequence: Postgres sequences
+    # advance past deleted rows, which would leave gaps (and broke tag
+    # expectations under test churn).
+    tags = db.scalars(
+        select(Asset.asset_tag).where(Asset.asset_tag.like(f"{TAG_PREFIX}%"))
+    ).all()
+    highest = 0
+    for tag in tags:
+        suffix = tag.removeprefix(TAG_PREFIX)
+        if suffix.isdigit():
+            highest = max(highest, int(suffix))
+    return f"{TAG_PREFIX}{highest + 1:04d}"
 
 
 # Backwards-compatible alias (previously private; also used by the sync engine).

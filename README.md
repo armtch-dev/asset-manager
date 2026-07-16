@@ -8,33 +8,33 @@ available through a clean REST API. Ships as a single Docker container with SQLi
 default (Postgres optional) — one image, one volume, trivial backups. UI and API are served
 by the same process on a single port (8080); there is no separate frontend service.
 
-Since v0.3.0:
+## Features
 
-- **Bulk actions** — multi-select assets to change status, category, or location, or
-  soft-delete them, with guardrails around actively assigned assets.
-- **Richer filtering** — filter assets by location, company, vendor, condition, source,
-  and brand; CSV exports honor the active filters; choose 25/50/100 rows per page.
-- **Mobile device sync** — JumpCloud Apple MDM enrichment supplies model names,
-  capacity, and Wi-Fi MACs for phones/tablets (requires MDM read scope on the API key).
-- **Performance** — query indexes, an efficient sync engine, and multi-worker-safe
-  scheduling.
+- **Asset lifecycle tracking** — statuses from in-stock through assigned, repair,
+  retirement, and disposal; assignment history per person; auto-generated asset tags;
+  bulk multi-select actions (status, category, location, delete) with guardrails around
+  actively assigned assets.
+- **Search, filters, exports** — filter assets by status, category, location, company,
+  vendor, condition, source, brand, and assignee; CSV exports honor the active filters;
+  25/50/100 rows per page.
+- **Software license tracking** — per-user or per-license billing with computed totals,
+  renewal-date warnings, agreement and invoice attachments.
+- **People directory** — contract types, departments, locations, current and past assets.
+- **File attachments** — photos, invoices, and agreements (magic-byte validated, with
+  thumbnails).
+- **Directory & MDM sync** — pull devices and users from JumpCloud (including Apple MDM
+  enrichment for phones/tablets) and Microsoft Intune. One-way and non-destructive:
+  manual data is never overwritten and nothing is auto-deleted.
+- **CSV imports** — bulk-import assets, people, and software licenses with all-or-nothing
+  validation and per-row error reports.
+- **Webhook notifications** — JSON events for n8n or any endpoint (assets, people,
+  renewals due, syncs, imports), optionally HMAC-signed, with retries and delivery
+  history.
+- **Security** — TOTP two-factor authentication, admin/viewer roles, self-service account
+  page, admin portal (users, API tokens, lookups, audit log), full audit trail on every
+  mutation.
 
-Since v0.2.0:
-
-- **TOTP two-factor authentication** — users enroll from their account page (QR or manual
-  key); login becomes a two-step flow. Admins can reset 2FA for locked-out users from the
-  admin portal. API logins send `totp_code` alongside credentials; bearer tokens are
-  unaffected.
-- **Account page** (`/account`) — display name, self-service password change, 2FA setup.
-- **Admin portal** (`/admin`) — user management (roles, deactivation, password set,
-  2FA reset), API tokens, lookup tables, audit log, and webhooks.
-- **CSV imports** — bulk-import assets, people, and software licenses. Download a template
-  from the import dialog on each list page; imports are all-or-nothing with per-row
-  validation errors. Also via `POST /api/v1/import/{assets|people|licenses}`.
-- **Webhook notifications** — point them at n8n (or anything that accepts JSON). Events:
-  asset created/assigned/returned, person created, license renewals due (60/30/7 days),
-  sync completed/failed, import completed. Optional HMAC-SHA256 signing via the
-  `X-AssetManager-Signature` header; deliveries retry 3× and keep a per-webhook history.
+Per-version changes live in the [GitHub releases](https://github.com/armtch-dev/asset-manager/releases).
 
 ## Quickstart (Docker Compose)
 
