@@ -10,6 +10,10 @@ from app.schemas.assets import (
     AssetUpdate,
     AssignmentRead,
     AssignRequest,
+    BulkDeleteRequest,
+    BulkDeleteResult,
+    BulkUpdateRequest,
+    BulkUpdateResult,
     Source,
 )
 from app.schemas.common import AuditEntryRead, Page
@@ -62,6 +66,29 @@ def list_assets(
 @router.post("", response_model=AssetRead, status_code=201)
 def create_asset(payload: AssetCreate, db: DbSession, actor: AdminActor) -> AssetRead:
     return AssetRead.from_model(service.create_asset(db, payload, actor))
+
+
+@router.post("/bulk", response_model=BulkUpdateResult)
+def bulk_update_assets(
+    payload: BulkUpdateRequest, db: DbSession, actor: AdminActor
+) -> BulkUpdateResult:
+    return BulkUpdateResult(
+        **service.bulk_update(
+            db,
+            payload.ids,
+            actor,
+            status=payload.status,
+            category_id=payload.category_id,
+            location_id=payload.location_id,
+        )
+    )
+
+
+@router.post("/bulk-delete", response_model=BulkDeleteResult)
+def bulk_delete_assets(
+    payload: BulkDeleteRequest, db: DbSession, actor: AdminActor
+) -> BulkDeleteResult:
+    return BulkDeleteResult(**service.bulk_soft_delete(db, payload.ids, actor))
 
 
 @router.get("/{asset_id}", response_model=AssetRead)

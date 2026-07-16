@@ -1,5 +1,10 @@
 {% from "partials/_macros.html" import status_badge, pagination, icon %}
-<div id="assets-table" class="card overflow-hidden">
+{% if bulk_cleared is defined and bulk_cleared %}
+{# On a successful bulk action, clear any stale error banner left above the table. #}
+<div id="bulk-banner" hx-swap-oob="true"></div>
+{% endif %}
+<div id="assets-table" class="card overflow-hidden"
+     {% if user.role == 'admin' %}x-data="{ selected: [], pageIds: {{ assets | map(attribute='id') | list | tojson }} }"{% endif %}>
   <div class="flex items-center justify-end border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
     <a href="/api/v1/export/assets.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">
       {{ icon('download', 'h-4 w-4') }} Export CSV
@@ -9,6 +14,15 @@
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          {% if user.role == 'admin' %}
+          <th class="th w-10">
+            <input type="checkbox" aria-label="Select all"
+                   class="h-4 w-4 rounded border-zinc-300 accent-brand-600 dark:border-zinc-700"
+                   :checked="pageIds.length > 0 && selected.length === pageIds.length"
+                   :indeterminate="selected.length > 0 && selected.length < pageIds.length"
+                   @change="selected = $event.target.checked ? [...pageIds] : []">
+          </th>
+          {% endif %}
           <th class="th">Tag</th>
           <th class="th">Name</th>
           <th class="th">Type</th>
@@ -21,9 +35,17 @@
       <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
         {% for asset in assets %}
         <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+            {% if user.role == 'admin' %}:class="selected.includes({{ asset.id }}) ? 'bg-brand-50 dark:bg-brand-500/10' : ''"{% endif %}
             onclick="window.location='/assets/{{ asset.id }}'">
+          {% if user.role == 'admin' %}
+          <td class="td w-10" @click.stop>
+            <input type="checkbox" name="ids" value="{{ asset.id }}" x-model.number="selected"
+                   aria-label="Select {{ asset.asset_tag }}"
+                   class="h-4 w-4 rounded border-zinc-300 accent-brand-600 dark:border-zinc-700">
+          </td>
+          {% endif %}
           <td class="td whitespace-nowrap font-mono text-xs">
-            <a href="/assets/{{ asset.id }}" class="text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300">{{ asset.asset_tag }}</a>
+            <a href="/assets/{{ asset.id }}" class="text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300" @click.stop>{{ asset.asset_tag }}</a>
           </td>
           <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ asset.name }}</td>
           <td class="td text-zinc-500">{{ asset.category.name if asset.category }}</td>
@@ -36,7 +58,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="7" class="px-4 py-14 text-center">
+          <td colspan="{{ 8 if user.role == 'admin' else 7 }}" class="px-4 py-14 text-center">
             <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('laptop', 'h-5 w-5') }}</span>
             <p class="text-sm text-zinc-500">No assets found.</p>
           </td>
@@ -56,4 +78,49 @@
     </select>
   </div>
   {{ pagination(page, per_page, total, '/assets', base_qs, 'assets-table') }}
+
+  {% if user.role == 'admin' %}
+  {# Floating bulk-action bar: appears only while rows are selected. Selection is
+     client-side Alpine state; an HTMX swap of #assets-table cleanly resets it. #}
+  <div id="bulk-bar" x-show="selected.length > 0" x-cloak
+       class="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-brand-300 bg-white px-4 py-3 shadow-lg dark:border-brand-500/40 dark:bg-zinc-900">
+    <span class="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+      <span x-text="selected.length"></span> selected
+    </span>
+    <span class="h-5 w-px bg-zinc-200 dark:bg-zinc-700"></span>
+    <select name="status" aria-label="Set status" class="input h-9 w-36 py-0 text-sm">
+      <option value="">Status…</option>
+      {% for s in ASSET_STATUSES if s != 'assigned' %}
+      <option value="{{ s }}">{{ s | humanize }}</option>
+      {% endfor %}
+    </select>
+    <select name="category_id" aria-label="Set category" class="input h-9 w-40 py-0 text-sm">
+      <option value="">Category…</option>
+      {% for cat in categories %}
+      <option value="{{ cat.id }}">{{ cat.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="location_id" aria-label="Set location" class="input h-9 w-40 py-0 text-sm">
+      <option value="">Location…</option>
+      {% for loc in locations %}
+      <option value="{{ loc.id }}">{{ loc.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="button" class="btn-primary"
+            hx-post="/assets/bulk" hx-target="#assets-table" hx-swap="outerHTML"
+            hx-include="input[name='ids']:checked, #bulk-bar select">
+      {{ icon('check', 'h-4 w-4') }} Apply
+    </button>
+    <button type="button" class="btn-danger"
+            hx-post="/assets/bulk-delete" hx-target="#assets-table" hx-swap="outerHTML"
+            hx-include="input[name='ids']:checked"
+            :hx-confirm="'Delete ' + selected.length + ' selected asset(s)? This cannot be undone.'">
+      {{ icon('trash', 'h-4 w-4') }} Delete
+    </button>
+    <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+            @click="selected = []" aria-label="Clear selection">
+      {{ icon('x', 'h-4 w-4') }}
+    </button>
+  </div>
+  {% endif %}
 </div>

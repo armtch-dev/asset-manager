@@ -1,12 +1,28 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.constants import ASSET_STATUSES
 from app.errors import problem
-from app.models import Asset, Assignment, AuditLog, Category, ComputerDetail, Person, utcnow
+from app.models import (
+    Asset,
+    Assignment,
+    AuditLog,
+    Category,
+    ComputerDetail,
+    Location,
+    Person,
+    utcnow,
+)
 from app.schemas.assets import AssetCreate, AssetRead, AssetUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
 from app.services.webhooks import emit
+
+# Mirror of app.services.sync.SYNCED_HINT_FIELD; duplicated here (as a plain string)
+# to avoid a circular import between the sync engine and this module. When the user
+# picks a category via bulk edit we clear this key so the sync engine treats the new
+# category as a user override and never auto-reverts it (see sync._maybe_correct_category).
+SYNCED_CATEGORY_HINT = "synced_category_hint"
 
 SORTABLE_COLUMNS = {
     "updated_at": Asset.updated_at,
@@ -258,6 +274,126 @@ def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
     asset = get_asset(db, asset.id)
     emit("asset.returned", AssetRead.from_model(asset).model_dump(mode="json"))
     return asset
+
+
+# --- Bulk actions ----------------------------------------------------------------
+
+#: Statuses that are incompatible with an open assignment. Setting any of these on
+#: an actively-assigned asset via bulk is refused (409); "in_repair" is allowed and
+#: keeps the assignment, "assigned" is refused outright (must use the assign flow).
+_ASSIGNMENT_BLOCKING_STATUSES = ("in_stock", "retired", "disposed", "lost")
+
+
+def _load_bulk_targets(db: Session, ids: list[int], *, include_deleted: bool) -> list[Asset]:
+    """Load every requested asset (dedup, order-preserving); 404 listing any that are
+    missing (and, unless ``include_deleted``, soft-deleted)."""
+    unique_ids = list(dict.fromkeys(ids))
+    stmt = select(Asset).where(Asset.id.in_(unique_ids)).options(*_LOAD_OPTIONS)
+    if not include_deleted:
+        stmt = stmt.where(Asset.deleted_at.is_(None))
+    by_id = {asset.id: asset for asset in db.scalars(stmt).all()}
+    missing = [asset_id for asset_id in unique_ids if asset_id not in by_id]
+    if missing:
+        joined = ", ".join(str(asset_id) for asset_id in missing)
+        problem(404, f"Asset(s) not found: {joined}.")
+    return [by_id[asset_id] for asset_id in unique_ids]
+
+
+def bulk_update(
+    db: Session,
+    ids: list[int],
+    actor: Actor,
+    *,
+    status: str | None = None,
+    category_id: int | None = None,
+    location_id: int | None = None,
+) -> dict[str, int]:
+    """Apply status/category/location to many assets at once, with per-asset audit.
+
+    Rules (all surfaced as problem+json):
+      * at least one field required                              -> 400
+      * missing / soft-deleted target ids                        -> 404
+      * category_id / location_id must exist                     -> 404
+      * status must be a known asset status                      -> 422
+      * status == "assigned" (assign flow only)                  -> 409
+      * in_stock/retired/disposed/lost on an actively-assigned
+        asset (must be returned first) -> 409 listing the tags
+    """
+    if status is None and category_id is None and location_id is None:
+        problem(400, "Provide at least one of status, category_id, or location_id.")
+    if status is not None and status not in ASSET_STATUSES:
+        problem(422, f"Unknown status {status!r}.")
+    if status == "assigned":
+        problem(409, "Bulk status change to 'assigned' is not allowed; use the assign flow.")
+    if category_id is not None and db.get(Category, category_id) is None:
+        problem(404, f"Category {category_id} not found.")
+    if location_id is not None and db.get(Location, location_id) is None:
+        problem(404, f"Location {location_id} not found.")
+
+    assets = _load_bulk_targets(db, ids, include_deleted=False)
+
+    if status in _ASSIGNMENT_BLOCKING_STATUSES:
+        blocked = [asset.asset_tag for asset in assets if asset.open_assignment is not None]
+        if blocked:
+            problem(
+                409,
+                f"Cannot set status to '{status}' on actively-assigned asset(s): "
+                f"{', '.join(blocked)}. Return them first.",
+            )
+
+    updated = 0
+    skipped = 0
+    for asset in assets:
+        data: dict = {}
+        if status is not None:
+            data["status"] = status
+        if category_id is not None:
+            data["category_id"] = category_id
+            # A user-chosen category is an override: drop the sync hint so the sync
+            # engine won't auto-revert it (see sync._maybe_correct_category).
+            if SYNCED_CATEGORY_HINT in (asset.custom_fields or {}):
+                data["custom_fields"] = {
+                    key: value
+                    for key, value in asset.custom_fields.items()
+                    if key != SYNCED_CATEGORY_HINT
+                }
+        if location_id is not None:
+            data["location_id"] = location_id
+
+        before = {key: getattr(asset, key) for key in data}
+        diff = build_diff(before, data)
+        if not diff["after"]:  # nothing actually changes on this asset
+            skipped += 1
+            continue
+        for key, value in data.items():
+            setattr(asset, key, value)
+        write_audit(db, actor, "update", "asset", asset.id, diff)
+        updated += 1
+
+    db.commit()
+    return {"updated": updated, "skipped": skipped}
+
+
+def bulk_soft_delete(db: Session, ids: list[int], actor: Actor) -> dict[str, int]:
+    """Soft-delete many assets, mirroring single soft_delete_asset exactly.
+
+    The single delete does not block on (nor auto-return) open assignments; it simply
+    stamps ``deleted_at``. Bulk does the same: already-deleted ids are skipped
+    (idempotent, no audit spam), genuinely missing ids 404.
+    """
+    assets = _load_bulk_targets(db, ids, include_deleted=True)
+    deleted = 0
+    for asset in assets:
+        if asset.deleted_at is not None:
+            continue
+        asset.deleted_at = utcnow()
+        write_audit(
+            db, actor, "delete", "asset", asset.id,
+            build_diff({"deleted_at": None}, {"deleted_at": asset.deleted_at}),
+        )
+        deleted += 1
+    db.commit()
+    return {"deleted": deleted}
 
 
 def asset_history(db: Session, asset_id: int) -> tuple[list[Assignment], list[AuditLog]]:

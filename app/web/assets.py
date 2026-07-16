@@ -126,6 +126,81 @@ def assets_list(
     return templates.TemplateResponse(request, template, context)
 
 
+def _bulk_table_context(db: DbSession, user) -> dict:
+    """Fresh, unfiltered page-1 listing used to re-render the table after a bulk action.
+    Selection is client-side and intentionally reset by the swap."""
+    items, total = service.list_assets(db, page=1, per_page=PER_PAGE)
+    return {
+        "user": user,
+        "active_nav": "assets",
+        "assets": items,
+        "total": total,
+        "page": 1,
+        "per_page": PER_PAGE,
+        "per_page_choices": PER_PAGE_CHOICES,
+        "q": "",
+        "status": "",
+        "category_id": None,
+        "location_id": None,
+        "company_id": None,
+        "condition": "",
+        "source": "",
+        "brand": "",
+        "base_qs": "",
+        "sources": SOURCES,
+        "bulk_cleared": True,
+        **_select_options(db),
+    }
+
+
+def _bulk_ids(form) -> list[int]:
+    return [int(v) for v in form.getlist("ids") if v.lstrip("-").isdigit()]
+
+
+def _bulk_error(request: Request, exc: HTTPException) -> Response:
+    """Render the blocking message into the banner region without swapping the table,
+    so the current selection is preserved on error."""
+    return templates.TemplateResponse(
+        request,
+        "partials/alert.html",
+        {"message": str(exc.detail)},
+        status_code=exc.status_code,
+        headers={"HX-Retarget": "#bulk-banner", "HX-Reswap": "innerHTML"},
+    )
+
+
+@router.post("/bulk")
+async def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    ids = _bulk_ids(form)
+    try:
+        service.bulk_update(
+            db,
+            ids,
+            actor_for(user),
+            status=form.get("status") or None,
+            category_id=_int_or_none(form.get("category_id", "")),
+            location_id=_int_or_none(form.get("location_id", "")),
+        )
+    except HTTPException as exc:
+        return _bulk_error(request, exc)
+    return templates.TemplateResponse(
+        request, "partials/assets_table.html", _bulk_table_context(db, user)
+    )
+
+
+@router.post("/bulk-delete")
+async def assets_bulk_delete(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    try:
+        service.bulk_soft_delete(db, _bulk_ids(form), actor_for(user))
+    except HTTPException as exc:
+        return _bulk_error(request, exc)
+    return templates.TemplateResponse(
+        request, "partials/assets_table.html", _bulk_table_context(db, user)
+    )
+
+
 def _form_page(
     request: Request,
     db: DbSession,

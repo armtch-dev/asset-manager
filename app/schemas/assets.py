@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.constants import ASSET_CONDITIONS, ASSET_STATUSES, SOURCES
 from app.models import Asset, Assignment
@@ -100,6 +100,26 @@ class AssetRead(BaseModel):
             read.assigned_to = open_assignment.person_id
             read.assignee_name = open_assignment.person.full_name
         return read
+
+
+class BulkUpdateRequest(BaseModel):
+    ids: list[int] = Field(min_length=1)
+    status: AssetStatus | None = None
+    category_id: int | None = None
+    location_id: int | None = None
+
+
+class BulkDeleteRequest(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
+class BulkUpdateResult(BaseModel):
+    updated: int
+    skipped: int
+
+
+class BulkDeleteResult(BaseModel):
+    deleted: int
 
 
 class AssignRequest(BaseModel):
