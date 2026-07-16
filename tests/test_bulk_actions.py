@@ -542,8 +542,9 @@ def test_web_bulk_bar_hidden_at_zero_selected(web_admin):
     assert 'x-show="selected.length > 0"' in response.text
     # Fail-closed against the htmx-settle/Alpine-init race: the bar ships hidden
     # server-side so an unbound x-show after a swap can never leave it open.
-    bar_tag = response.text.split('id="bulk-bar"', 1)[1].split(">", 1)[0]
-    assert 'style="display: none"' in bar_tag
+    assert 'id="bulk-bar" x-show="selected.length > 0" x-cloak style="display: none"' in (
+        response.text
+    )
 
 
 def test_web_bulk_bar_has_assign_control(web_admin):
