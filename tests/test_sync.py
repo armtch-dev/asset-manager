@@ -1,0 +1,436 @@
+import json
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from app import scheduler as scheduler_module
+from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
+from app.integrations.base import ExternalDevice, ExternalUser
+from app.integrations.intune import IntuneConnector
+from app.integrations.jumpcloud import JumpCloudConnector
+from app.models import Asset, AuditLog, Category, Integration, Person, SyncRun
+from app.services import sync as sync_module
+from app.services.sync import run_sync
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load_fixture(name: str):
+    return json.loads((FIXTURES / name).read_text())
+
+
+# --- Settings encryption -------------------------------------------------------
+
+
+def test_settings_encryption_round_trip():
+    settings = {"api_key": "s3cret-value", "tenant_id": "abc"}
+    blob = encrypt_settings(settings)
+    assert "s3cret-value" not in blob
+    assert decrypt_settings(blob) == settings
+    assert decrypt_settings("") == {}
+    assert decrypt_settings("   ") == {}
+
+
+# --- JumpCloud connector mapping ------------------------------------------------
+
+
+def jumpcloud_client() -> tuple[httpx.Client, list[str]]:
+    systems_pages = load_fixture("jumpcloud_systems.json")
+    users_pages = load_fixture("jumpcloud_users.json")
+    api_keys: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        api_keys.append(request.headers.get("x-api-key", ""))
+        if request.url.path == "/api/systems":
+            pages = systems_pages
+        elif request.url.path == "/api/systemusers":
+            pages = users_pages
+        else:
+            return httpx.Response(404)
+        skip = int(request.url.params.get("skip", 0))
+        offset = 0
+        for page in pages:
+            if skip == offset:
+                return httpx.Response(200, json=page)
+            offset += len(page["results"])
+        return httpx.Response(200, json={"totalCount": offset, "results": []})
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="https://console.jumpcloud.com"
+    )
+    return client, api_keys
+
+
+def test_jumpcloud_devices_mapping_and_pagination():
+    client, api_keys = jumpcloud_client()
+    connector = JumpCloudConnector(client=client)
+    devices = list(connector.fetch_devices({"api_key": "jc-key"}))
+
+    assert [d.external_id for d in devices] == ["jc-sys-001", "jc-sys-002", "jc-sys-003"]
+    assert api_keys and all(key == "jc-key" for key in api_keys)
+
+    mac = devices[0]
+    assert mac.serial_number == "C02XL0GYJGH5"
+    assert mac.name == "aria-macbook"
+    assert mac.hostname == "aria-mbp.local"
+    assert mac.os == "Mac OS X"
+    assert mac.os_version == "14.5"
+    assert mac.cpu == "Apple M3 Pro"
+    assert mac.memory_gb == 18.0  # 19327352832 bytes
+    assert mac.mac_addresses == ["a4:83:e7:11:22:33"]
+    assert mac.agent_version == "1.178.1"
+    assert mac.last_contact_at == datetime(2026, 7, 10, 8, 30, tzinfo=UTC)
+    assert mac.model == "MacBook Pro (14-inch, Nov 2023)"
+    assert mac.brand == "Apple"
+    assert mac.category_hint == "Laptop"
+    assert mac.raw["_id"] == "jc-sys-001"
+
+    tower = devices[1]
+    assert tower.cpu == "AMD Ryzen 9 7950X"
+    assert tower.memory_gb == 64.0
+    assert tower.category_hint == "Desktop"
+
+    # Edge case: no serial number, never contacted.
+    loaner = devices[2]
+    assert loaner.serial_number is None
+    assert loaner.last_contact_at is None
+    assert loaner.memory_gb is None
+    assert loaner.category_hint == "Laptop"
+
+
+def test_jumpcloud_users_mapping_skips_users_without_email():
+    client, _ = jumpcloud_client()
+    connector = JumpCloudConnector(client=client)
+    users = list(connector.fetch_users({"api_key": "jc-key"}))
+
+    assert [u.external_id for u in users] == ["jc-user-001", "jc-user-002"]
+    assert users[0].full_name == "Aria Stone"
+    assert users[0].email == "aria@example.com"
+    assert users[0].department == "Engineering"
+    assert users[0].is_active is True
+    assert users[1].full_name == "Ben Okafor"  # firstname + lastname
+    assert users[1].is_active is False  # suspended
+
+
+def test_jumpcloud_test_connection():
+    client, _ = jumpcloud_client()
+    assert JumpCloudConnector(client=client).test_connection({"api_key": "jc-key"})[0] is True
+
+    denied = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(401)),
+        base_url="https://console.jumpcloud.com",
+    )
+    ok, message = JumpCloudConnector(client=denied).test_connection({"api_key": "bad"})
+    assert ok is False
+    assert "401" in message
+
+
+# --- Intune connector mapping ----------------------------------------------------
+
+
+def intune_client() -> httpx.Client:
+    device_pages = load_fixture("intune_devices.json")
+    user_pages = load_fixture("intune_users.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("Authorization") == "Bearer fake-token"
+        if "managedDevices" in request.url.path:
+            pages = device_pages
+        elif request.url.path.startswith("/v1.0/users"):
+            pages = user_pages
+        else:
+            return httpx.Response(404)
+        page = pages[1] if request.url.params.get("$skiptoken") == "page2" else pages[0]
+        return httpx.Response(200, json=page)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def intune_connector() -> IntuneConnector:
+    return IntuneConnector(client=intune_client(), token_provider=lambda settings: "fake-token")
+
+
+def test_intune_devices_mapping_and_nextlink_pagination():
+    devices = list(intune_connector().fetch_devices({"tenant_id": "t"}))
+
+    assert [d.external_id for d in devices] == ["int-dev-001", "int-dev-002", "int-dev-003"]
+
+    pc = devices[0]
+    assert pc.serial_number == "5CG1234ABC"
+    assert pc.name == "FRONTDESK-PC"
+    assert pc.hostname == "FRONTDESK-PC"
+    assert pc.os == "Windows"
+    assert pc.os_version == "10.0.22631.3737"
+    assert pc.memory_gb == 16.0
+    assert pc.storage_gb == 476.0
+    assert pc.mac_addresses == ["F0DEF1112233", "F0DEF1112244"]
+    assert pc.brand == "HP"
+    assert pc.model == "EliteDesk 800 G9 Desktop Mini"
+    assert pc.category_hint == "Desktop"
+    assert pc.last_contact_at == datetime(2026, 7, 12, 6, 15, 44, tzinfo=UTC)
+
+    laptop = devices[1]
+    assert laptop.mac_addresses == ["A0B1C2D3E4F5"]  # null ethernet MAC dropped
+    assert laptop.category_hint == "Laptop"
+
+    # Edge case: empty serial, zero-byte hardware counters.
+    ipad = devices[2]
+    assert ipad.serial_number is None
+    assert ipad.memory_gb is None
+    assert ipad.storage_gb is None
+    assert ipad.mac_addresses == []
+
+
+def test_intune_users_mapping_skips_users_without_mail():
+    users = list(intune_connector().fetch_users({"tenant_id": "t"}))
+
+    assert [u.external_id for u in users] == ["int-user-001", "int-user-003"]
+    assert users[0].full_name == "Maya Lin"
+    assert users[0].department == "Design"
+    assert users[0].is_active is True
+    assert users[1].is_active is False  # accountEnabled: false
+
+
+def test_intune_test_connection_reports_token_failure():
+    def broken_token(settings: dict) -> str:
+        raise RuntimeError("invalid client secret")
+
+    connector = IntuneConnector(client=intune_client(), token_provider=broken_token)
+    ok, message = connector.test_connection({})
+    assert ok is False
+    assert "invalid client secret" in message
+
+
+# --- Sync engine (fake in-memory connector) ---------------------------------------
+
+
+class FakeConnector:
+    provider = "fake"
+
+    def __init__(self):
+        self.devices: list[ExternalDevice] = []
+        self.users: list[ExternalUser] = []
+        self.device_error: Exception | None = None
+
+    def test_connection(self, settings: dict) -> tuple[bool, str]:
+        return True, "ok"
+
+    def fetch_users(self, settings: dict):
+        yield from self.users
+
+    def fetch_devices(self, settings: dict):
+        yield from self.devices
+        if self.device_error is not None:
+            raise self.device_error
+
+
+@pytest.fixture()
+def fake_connector():
+    connector = FakeConnector()
+    CONNECTORS["fake"] = connector
+    yield connector
+    CONNECTORS.pop("fake", None)
+
+
+@pytest.fixture()
+def integration(db, fake_connector):
+    row = Integration(
+        provider="fake", name="Fake MDM", settings_encrypted=encrypt_settings({"api_key": "k"})
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def make_device(**overrides) -> ExternalDevice:
+    data = dict(
+        external_id="dev-1",
+        serial_number="SN-001",
+        name="test-laptop",
+        hostname="test-laptop.local",
+        os="macOS",
+        os_version="14.5",
+        cpu="Apple M3",
+        memory_gb=16.0,
+        storage_gb=512.0,
+        mac_addresses=["aa:bb:cc:dd:ee:ff"],
+        agent_version="1.0.0",
+        last_contact_at=datetime(2026, 7, 1, 12, 0, tzinfo=UTC),
+        model="MacBook Air",
+        brand="Apple",
+        category_hint="Laptop",
+        raw={"id": "dev-1"},
+    )
+    data.update(overrides)
+    return ExternalDevice(**data)
+
+
+def make_user(**overrides) -> ExternalUser:
+    data = dict(
+        external_id="u-1",
+        full_name="Ada Lovelace",
+        email="ada@example.com",
+        department="Engineering",
+        is_active=True,
+    )
+    data.update(overrides)
+    return ExternalUser(**data)
+
+
+def test_sync_creates_person_asset_detail_and_category(db, fake_connector, integration):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(category_hint="Server Appliance")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert run.created_count == 2
+    assert run.error_count == 0
+    assert "created" in run.log
+
+    person = db.scalar(select(Person).where(Person.email == "ada@example.com"))
+    assert person.source == "fake"
+    assert person.external_id == "u-1"
+    assert person.contract_type == "full_time"
+    assert person.department == "Engineering"
+
+    asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
+    assert asset.source == "fake"
+    assert asset.status == "in_stock"
+    assert asset.asset_tag.startswith("IT-")
+    assert asset.serial_number == "SN-001"
+
+    category = db.get(Category, asset.category_id)
+    assert category.name == "Server Appliance"  # autocreated from the hint
+    assert category.is_computer is True
+
+    detail = asset.computer_detail
+    assert detail is not None
+    assert detail.hostname == "test-laptop.local"
+    assert detail.memory_gb == 16.0
+    assert detail.mac_addresses == ["aa:bb:cc:dd:ee:ff"]
+    assert detail.raw == {"id": "dev-1"}
+
+    assert integration.last_sync_status == "success"
+    assert integration.last_sync_at is not None
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "sync"))
+    assert audit is not None
+    assert audit.entity_type == "integration"
+
+
+def test_sync_links_manual_asset_by_serial_without_touching_manual_fields(
+    db, fake_connector, integration
+):
+    laptop_category = db.scalar(select(Category).where(Category.name == "Laptop"))
+    manual = Asset(
+        asset_tag="IT-9001",
+        serial_number="SN-001",
+        name="Manually entered laptop",
+        category_id=laptop_category.id,
+        status="in_repair",
+        cost=Decimal("1999.00"),
+        purchase_date=date(2025, 1, 15),
+        end_of_life_date=date(2029, 1, 15),
+        notes="engraved with owner initials",
+    )
+    db.add(manual)
+    db.commit()
+
+    fake_connector.devices = [make_device()]
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert run.created_count == 0
+    assert run.updated_count == 1
+    assert "asset IT-9001 linked by serial" in run.log
+
+    assert db.scalar(select(Asset).where(Asset.serial_number == "SN-001")).id == manual.id
+    # Adopted: source/external_id set, synced fields refreshed.
+    assert manual.source == "fake"
+    assert manual.external_id == "dev-1"
+    assert manual.name == "test-laptop"
+    assert manual.brand == "Apple"
+    assert manual.computer_detail is not None
+    # Manual-only fields untouched.
+    assert manual.status == "in_repair"
+    assert manual.cost == Decimal("1999.00")
+    assert manual.purchase_date == date(2025, 1, 15)
+    assert manual.end_of_life_date == date(2029, 1, 15)
+    assert manual.notes == "engraved with owner initials"
+
+
+def test_second_unchanged_run_counts_skipped(db, fake_connector, integration):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device()]
+
+    first = run_sync(db, integration)
+    assert first.created_count == 2
+
+    second = run_sync(db, integration)
+    assert second.status == "success"
+    assert second.created_count == 0
+    assert second.updated_count == 0
+    assert second.skipped_count == 2
+
+
+def test_missing_upstream_flag_set_and_cleared(db, fake_connector, integration):
+    fake_connector.devices = [make_device()]
+    run_sync(db, integration)
+    asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
+
+    fake_connector.devices = []
+    gone = run_sync(db, integration)
+    assert asset.custom_fields.get("missing_upstream") is True
+    assert gone.updated_count == 1
+    assert "missing upstream" in gone.log
+
+    fake_connector.devices = [make_device()]
+    back = run_sync(db, integration)
+    assert "missing_upstream" not in asset.custom_fields
+    assert back.updated_count == 1
+    assert db.scalar(select(Asset).where(Asset.deleted_at.isnot(None))) is None  # no deletions
+
+
+def test_connector_error_marks_run_error_without_raising(db, fake_connector, integration):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device()]
+    fake_connector.device_error = RuntimeError("boom mid-run")
+
+    run = run_sync(db, integration)  # must not raise
+
+    assert run.status == "error"
+    assert run.error_count == 1
+    assert "boom mid-run" in run.log
+    assert run.finished_at is not None
+    assert integration.last_sync_status == "error"
+
+
+# --- Scheduler ---------------------------------------------------------------------
+
+
+def test_scheduler_runs_due_integrations(db, engine, fake_connector, integration, monkeypatch):
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(scheduler_module, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(sync_module, "get_session_factory", lambda: factory)
+    fake_connector.devices = [make_device()]
+
+    scheduler_module.check_due_integrations()  # never synced -> due
+
+    run = db.scalar(select(SyncRun).where(SyncRun.integration_id == integration.id))
+    assert run is not None
+    assert run.status == "success"
+    assert run.created_count == 1
+
+    # Freshly synced -> not due; no second run is scheduled.
+    scheduler_module.check_due_integrations()
+    runs = db.scalars(select(SyncRun).where(SyncRun.integration_id == integration.id)).all()
+    assert len(runs) == 1
+
+
+def test_scheduler_never_starts_in_test_environment():
+    assert scheduler_module.start_scheduler() is None

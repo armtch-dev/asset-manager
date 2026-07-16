@@ -1,0 +1,57 @@
+[
+  {
+    "totalCount": 3,
+    "results": [
+      {
+        "_id": "jc-sys-001",
+        "displayName": "aria-macbook",
+        "hostname": "aria-mbp.local",
+        "serialNumber": "C02XL0GYJGH5",
+        "os": "Mac OS X",
+        "version": "14.5",
+        "agentVersion": "1.178.1",
+        "lastContact": "2026-07-10T08:30:00.000Z",
+        "cpu": "Apple M3 Pro",
+        "totalMemory": 19327352832,
+        "hardwareModel": "MacBook Pro (14-inch, Nov 2023)",
+        "make": "Apple",
+        "networkInterfaces": [
+          {"name": "en0", "family": "IPv4", "address": "192.168.4.21"},
+          {"name": "en0", "family": "mac", "address": "a4:83:e7:11:22:33"}
+        ]
+      },
+      {
+        "_id": "jc-sys-002",
+        "displayName": "build-tower",
+        "hostname": "build01",
+        "serialNumber": "PF3XYZ99",
+        "os": "Ubuntu",
+        "version": "24.04",
+        "agentVersion": "1.178.1",
+        "lastContact": "2026-07-11T22:05:00.000Z",
+        "processor": "AMD Ryzen 9 7950X",
+        "totalMemory": 68719476736,
+        "hardwareModel": "ThinkStation P3 Tower",
+        "make": "Lenovo",
+        "networkInterfaces": [
+          {"name": "eth0", "family": "mac", "address": "3c:ec:ef:44:55:66"}
+        ]
+      }
+    ]
+  },
+  {
+    "totalCount": 3,
+    "results": [
+      {
+        "_id": "jc-sys-003",
+        "displayName": "loaner-laptop",
+        "hostname": "loaner01",
+        "os": "Windows",
+        "version": "11.0.26100",
+        "agentVersion": "1.177.0",
+        "lastContact": null,
+        "networkInterfaces": []
+      }
+    ]
+  }
+]

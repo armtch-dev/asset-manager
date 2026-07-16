@@ -1,0 +1,38 @@
+[
+  {
+    "totalCount": 3,
+    "results": [
+      {
+        "_id": "jc-user-001",
+        "displayname": "Aria Stone",
+        "email": "aria@example.com",
+        "department": "Engineering",
+        "activated": true,
+        "suspended": false
+      },
+      {
+        "_id": "jc-user-002",
+        "firstname": "Ben",
+        "lastname": "Okafor",
+        "email": "ben@example.com",
+        "department": "IT",
+        "activated": true,
+        "suspended": true
+      }
+    ]
+  },
+  {
+    "totalCount": 3,
+    "results": [
+      {
+        "_id": "jc-user-003",
+        "firstname": "Print",
+        "lastname": "Service",
+        "email": "",
+        "department": null,
+        "activated": true,
+        "suspended": false
+      }
+    ]
+  }
+]

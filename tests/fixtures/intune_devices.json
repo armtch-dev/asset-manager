@@ -1,0 +1,53 @@
+[
+  {
+    "@odata.nextLink": "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=page2",
+    "value": [
+      {
+        "id": "int-dev-001",
+        "deviceName": "FRONTDESK-PC",
+        "serialNumber": "5CG1234ABC",
+        "operatingSystem": "Windows",
+        "osVersion": "10.0.22631.3737",
+        "physicalMemoryInBytes": 17179869184,
+        "totalStorageSpaceInBytes": 511101108224,
+        "wiFiMacAddress": "F0DEF1112233",
+        "ethernetMacAddress": "F0DEF1112244",
+        "model": "EliteDesk 800 G9 Desktop Mini",
+        "manufacturer": "HP",
+        "lastSyncDateTime": "2026-07-12T06:15:44Z"
+      },
+      {
+        "id": "int-dev-002",
+        "deviceName": "LT-MAYA",
+        "serialNumber": "R90ABCDE",
+        "operatingSystem": "Windows",
+        "osVersion": "10.0.26100.1000",
+        "physicalMemoryInBytes": 34359738368,
+        "totalStorageSpaceInBytes": 1022202216448,
+        "wiFiMacAddress": "A0B1C2D3E4F5",
+        "ethernetMacAddress": null,
+        "model": "ThinkPad X1 Carbon Notebook Gen 12",
+        "manufacturer": "Lenovo",
+        "lastSyncDateTime": "2026-07-13T18:02:10Z"
+      }
+    ]
+  },
+  {
+    "value": [
+      {
+        "id": "int-dev-003",
+        "deviceName": "IPAD-FRONTDESK",
+        "serialNumber": "",
+        "operatingSystem": "iOS",
+        "osVersion": "17.5.1",
+        "physicalMemoryInBytes": 0,
+        "totalStorageSpaceInBytes": 0,
+        "wiFiMacAddress": "",
+        "ethernetMacAddress": null,
+        "model": "iPad (10th generation)",
+        "manufacturer": "Apple",
+        "lastSyncDateTime": "2026-07-01T09:00:00Z"
+      }
+    ]
+  }
+]

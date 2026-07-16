@@ -1,0 +1,32 @@
+[
+  {
+    "@odata.nextLink": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,mail,department,accountEnabled&$skiptoken=page2",
+    "value": [
+      {
+        "id": "int-user-001",
+        "displayName": "Maya Lin",
+        "mail": "maya@example.com",
+        "department": "Design",
+        "accountEnabled": true
+      },
+      {
+        "id": "int-user-002",
+        "displayName": "Conference Room Alpha",
+        "mail": null,
+        "department": null,
+        "accountEnabled": true
+      }
+    ]
+  },
+  {
+    "value": [
+      {
+        "id": "int-user-003",
+        "displayName": "Omar Diaz",
+        "mail": "omar@example.com",
+        "department": "Finance",
+        "accountEnabled": false
+      }
+    ]
+  }
+]

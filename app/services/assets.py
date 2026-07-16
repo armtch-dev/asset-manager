@@ -103,13 +103,17 @@ def _check_unique(
             problem(409, f"Serial number {serial_number!r} is already in use.")
 
 
-def _next_asset_tag(db: Session) -> str:
+def next_asset_tag(db: Session) -> str:
     n = (db.scalar(select(func.max(Asset.id))) or 0) + 1
     while True:
         tag = f"IT-{n:04d}"
         if db.scalar(select(Asset.id).where(Asset.asset_tag == tag)) is None:
             return tag
         n += 1
+
+
+# Backwards-compatible alias (previously private; also used by the sync engine).
+_next_asset_tag = next_asset_tag
 
 
 def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:

@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import get_engine, get_session_factory
 from app.errors import register_error_handlers
 from app.models import Base
+from app.scheduler import start_scheduler, stop_scheduler
 from app.seed import seed_defaults
 
 
@@ -35,7 +36,9 @@ async def lifespan(app: FastAPI):
         _dev_bootstrap()
     with get_session_factory()() as db:
         seed_defaults(db)
+    start_scheduler()
     yield
+    stop_scheduler()
 
 
 def app_version() -> str:

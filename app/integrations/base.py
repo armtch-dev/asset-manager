@@ -1,0 +1,139 @@
+"""Connector framework: normalized types, connector registry, settings encryption.
+
+Connectors turn provider APIs (JumpCloud, Intune, ...) into the normalized
+``ExternalDevice`` / ``ExternalUser`` types so the sync engine in
+``app.services.sync`` stays provider-agnostic.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Protocol
+
+from cryptography.fernet import Fernet
+
+from app.config import get_settings
+
+
+@dataclass
+class ExternalDevice:
+    """Provider-agnostic device record produced by connectors."""
+
+    external_id: str
+    serial_number: str | None = None
+    name: str = ""
+    hostname: str | None = None
+    os: str | None = None
+    os_version: str | None = None
+    cpu: str | None = None
+    memory_gb: float | None = None
+    storage_gb: float | None = None
+    mac_addresses: list[str] = field(default_factory=list)
+    agent_version: str | None = None
+    last_contact_at: datetime | None = None
+    model: str | None = None
+    brand: str | None = None
+    category_hint: str | None = None  # e.g. "Laptop" / "Desktop"
+    raw: dict = field(default_factory=dict)
+
+
+@dataclass
+class ExternalUser:
+    """Provider-agnostic user record produced by connectors."""
+
+    external_id: str
+    full_name: str
+    email: str
+    department: str | None = None
+    is_active: bool = True
+
+
+class Connector(Protocol):
+    provider: str
+
+    def test_connection(self, settings: dict) -> tuple[bool, str]: ...
+
+    def fetch_devices(self, settings: dict) -> Iterator[ExternalDevice]: ...
+
+    def fetch_users(self, settings: dict) -> Iterator[ExternalUser]: ...
+
+
+#: Registry of available connectors; populated by the provider modules on import
+#: (see app/integrations/__init__.py).
+CONNECTORS: dict[str, Connector] = {}
+
+
+# --- Shared mapping helpers -------------------------------------------------
+
+_LAPTOP_HINTS = ("portable", "book", "macbook", "laptop", "notebook")
+_DESKTOP_HINTS = ("desktop", "tower", "imac", "mac mini", "optiplex", "workstation")
+_MAC_RE = re.compile(r"(?i)^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$")
+
+
+def guess_category(*clues: str | None) -> str:
+    """Simple, documented category heuristic shared by connectors.
+
+    Portable/book/macbook/laptop/notebook clues -> "Laptop"; explicit desktop-ish
+    clues (desktop/tower/imac/...) -> "Desktop"; everything else defaults to
+    "Laptop".
+    """
+    text = " ".join(clue.lower() for clue in clues if clue)
+    if any(hint in text for hint in _LAPTOP_HINTS):
+        return "Laptop"
+    if any(hint in text for hint in _DESKTOP_HINTS):
+        return "Desktop"
+    return "Laptop"
+
+
+def looks_like_mac(address: str | None) -> bool:
+    return bool(address) and _MAC_RE.match(address) is not None
+
+
+def parse_datetime(value: str | None) -> datetime | None:
+    """Parse an ISO 8601 timestamp (tolerating a trailing Z); None when unparseable."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def bytes_to_gb(value: object) -> float | None:
+    """Convert a byte count to GB rounded to 1 decimal place; None when unknown."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if number <= 0:
+        return None
+    return round(number / 1024**3, 1)
+
+
+# --- Settings encryption (Fernet keyed off the app SECRET_KEY) ---------------
+
+
+def _fernet() -> Fernet:
+    digest = hashlib.sha256(get_settings().secret_key.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_settings(settings: dict) -> str:
+    """Encrypt an integration settings dict to an opaque string for storage."""
+    return _fernet().encrypt(json.dumps(settings).encode()).decode()
+
+
+def decrypt_settings(blob: str) -> dict:
+    """Decrypt a stored settings blob; empty/blank blobs decode to {}."""
+    if not blob or not blob.strip():
+        return {}
+    return json.loads(_fernet().decrypt(blob.encode()))
