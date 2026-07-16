@@ -4,22 +4,35 @@ Devices come from ``GET /api/systems`` and users from ``GET /api/systemusers``,
 both paginated with ``limit``/``skip`` against the response ``totalCount``.
 
 Hardware detail (CPU, memory, storage, MACs, vendor/model) is NOT in the base
-``/api/systems`` payload — it is enriched from the System Insights v2 list
-endpoints (``system_info``, ``disk_info``, ``interface_details``, ``mounts``),
-which return bare JSON arrays paginated with ``limit``/``skip`` (no
-``totalCount``; a short page ends the sweep). When System Insights is disabled
-or forbidden the sweep degrades gracefully: devices still sync with base fields
-and a warning is queued for the sync run log (see ``pop_warnings``).
+``/api/systems`` payload — for agent-managed devices (macOS/Windows/Linux) it is
+enriched from the System Insights v2 list endpoints (``system_info``,
+``disk_info``, ``interface_details``, ``mounts``), which return bare JSON arrays
+paginated with ``limit``/``skip`` (no ``totalCount``; a short page ends the
+sweep).
+
+Mobile devices (iOS/iPadOS, and Android) have no JumpCloud agent, so System
+Insights never covers them and ``/api/systems`` carries only ``os``/``version``/
+``serialNumber``/``mdm`` for them — no model, storage, CPU, memory or MAC. Their
+model / storage / Wi-Fi MAC come instead from the Apple MDM enrichment sweep:
+``GET /api/v2/applemdms`` lists the MDM enrollments, then
+``GET /api/v2/applemdms/{id}/devices`` lists each enrollment's managed devices
+(``apple-mdm-device``: ``modelMarketingName``/``modelName``, ``deviceCapacity``
+in GB, ``wifiMac``, ``osVersion``), joined back onto systems by serial/udid.
+
+Both enrichment sweeps degrade gracefully: when an endpoint is disabled or
+forbidden (401/402/403/404) devices still sync with whatever the base payload
+carries and a warning is queued for the sync run log (see ``pop_warnings``).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import httpx
 
+from app.integrations.apple_models import prettify_apple_model
 from app.integrations.base import (
     CONNECTORS,
     ExternalDevice,
@@ -41,6 +54,13 @@ SYSTEM_INFO_PATH = "/api/v2/systeminsights/system_info"
 DISK_INFO_PATH = "/api/v2/systeminsights/disk_info"
 INTERFACE_DETAILS_PATH = "/api/v2/systeminsights/interface_details"
 MOUNTS_PATH = "/api/v2/systeminsights/mounts"
+
+#: Apple MDM enrichment (mobile model/storage/Wi-Fi MAC). List the enrollments,
+#: then each enrollment's managed devices.
+APPLE_MDMS_PATH = "/api/v2/applemdms"
+
+#: os / osFamily substrings that identify an Apple platform (brand "Apple").
+_APPLE_OS_HINTS = ("ios", "ipados", "macos", "mac os", "tvos", "watchos")
 
 #: Pseudo-filesystems in the mounts table that never represent real storage.
 _IGNORED_MOUNT_TYPES = ("devfs", "autofs")
@@ -78,24 +98,77 @@ def _mac_addresses(item: dict) -> list[str]:
     return macs
 
 
+def _insights_denied_warning(status_code: int) -> str:
+    return (
+        f"System Insights unavailable (HTTP {status_code}) — "
+        "CPU/memory/storage/MACs not synced. "
+        "Enable System Insights in JumpCloud."
+    )
+
+
+def _apple_mdm_denied_warning(status_code: int) -> str:
+    return (
+        f"Apple MDM device details unavailable (HTTP {status_code}) — "
+        "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
+        "Grant the API key MDM read access in JumpCloud."
+    )
+
+
+def _capacity_to_gb(value: object) -> float | None:
+    """Apple MDM ``deviceCapacity`` is a float already in GB (not bytes)."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if number <= 0:
+        return None
+    return round(number, 1)
+
+
+def _infer_brand(item: dict, apple_mdm: bool) -> str | None:
+    """Brand for devices the base payload leaves without a vendor.
+
+    Apple platforms (or any Apple-MDM-enrolled device) -> "Apple"; Android ->
+    the reported manufacturer if the payload carries one. Nothing is invented
+    for other platforms.
+    """
+    text = f"{item.get('os') or ''} {item.get('osFamily') or ''}".lower()
+    if apple_mdm or any(hint in text for hint in _APPLE_OS_HINTS):
+        return "Apple"
+    if "android" in text:
+        return _clean(item.get("manufacturer")) or _clean(item.get("make"))
+    return None
+
+
 def _map_device(
     item: dict,
     info: dict | None = None,
     insight_disk_bytes: float | None = None,
     insight_macs: list[str] | None = None,
+    mdm_device: dict | None = None,
 ) -> ExternalDevice:
     # /api/systems payloads vary by agent/OS; read hardware fields defensively.
-    # System Insights values (``info``/``insight_*``) win; blank insights fall
-    # back to whatever the base payload carries.
+    # Precedence for each field: System Insights (agent devices) -> base payload
+    # -> Apple MDM enrichment (mobiles have only the last). Blank values fall
+    # through so nothing is fabricated.
     info = info or {}
     insights = item.get("systemInsights") or {}
+    mdm_device = mdm_device or {}
+    mdm_info = mdm_device.get("deviceInformation") or {}
     memory = item.get("totalMemory") or item.get("memory") or insights.get("memory")
     storage = item.get("totalStorage") or insights.get("totalStorage") or insights.get("diskSize")
-    model = (
+    model = prettify_apple_model(
         _clean(info.get("hardware_model"))
-        or item.get("hardwareModel")
-        or insights.get("hardwareModel")
-        or insights.get("model")
+        or _clean(item.get("hardwareModel"))
+        or _clean(item.get("model"))
+        or _clean(item.get("modelName"))
+        or _clean(insights.get("hardwareModel"))
+        or _clean(insights.get("model"))
+        # Apple MDM: prefer the friendly marketing name; modelName may itself be
+        # an identifier, which prettify_apple_model still translates.
+        or _clean(mdm_info.get("modelMarketingName"))
+        or _clean(mdm_info.get("modelName"))
+        or _clean(mdm_device.get("modelFamily"))
     )
     name = (
         item.get("displayName")
@@ -103,13 +176,17 @@ def _map_device(
         or item.get("serialNumber")
         or item["_id"]
     )
+    macs = insight_macs or _mac_addresses(item)
+    wifi_mac = _normalize_mac(mdm_info.get("wifiMac"))
+    if wifi_mac and wifi_mac not in macs and len(macs) < MAX_MACS:
+        macs = [*macs, wifi_mac]
     return ExternalDevice(
         external_id=item["_id"],
         serial_number=item.get("serialNumber") or None,
         name=name,
         hostname=item.get("hostname"),
         os=item.get("os"),
-        os_version=item.get("version"),
+        os_version=item.get("version") or _clean(mdm_device.get("osVersion")),
         cpu=(
             _clean(info.get("cpu_brand"))
             or item.get("cpu")
@@ -118,16 +195,22 @@ def _map_device(
             or insights.get("processor")
         ),
         memory_gb=bytes_to_gb(info.get("physical_memory")) or bytes_to_gb(memory),
-        storage_gb=bytes_to_gb(insight_disk_bytes) or bytes_to_gb(storage),
-        mac_addresses=insight_macs or _mac_addresses(item),
+        storage_gb=(
+            bytes_to_gb(insight_disk_bytes)
+            or bytes_to_gb(storage)
+            or _capacity_to_gb(mdm_info.get("deviceCapacity"))
+        ),
+        mac_addresses=macs,
         agent_version=item.get("agentVersion"),
         last_contact_at=parse_datetime(item.get("lastContact")),
         model=model,
         brand=(
             _clean(info.get("hardware_vendor"))
-            or item.get("make")
-            or insights.get("hardwareVendor")
-            or insights.get("make")
+            or _clean(item.get("hwVendor"))
+            or _clean(item.get("make"))
+            or _clean(insights.get("hardwareVendor"))
+            or _clean(insights.get("make"))
+            or _infer_brand(item, apple_mdm=bool(mdm_device))
         ),
         category_hint=guess_category(item.get("os"), item.get("displayName"), model),
         raw=item,
@@ -196,12 +279,19 @@ class JumpCloudConnector:
                 if not results or skip >= (payload.get("totalCount") or 0):
                     return
 
-    def _insight_rows(self, client: httpx.Client, settings: dict, path: str) -> list[dict]:
-        """Page through a System Insights v2 list endpoint (bare JSON array).
+    def _paged_array(
+        self,
+        client: httpx.Client,
+        settings: dict,
+        path: str,
+        denied_warning: Callable[[int], str],
+    ) -> list[dict]:
+        """Page through a v2 list endpoint that returns a bare JSON array.
 
         There is no ``totalCount``; a page shorter than ``PAGE_SIZE`` ends the
-        sweep. 401/402/403/404 (Insights disabled or not licensed) degrades to
-        an empty list and queues a warning for the sync run log.
+        sweep. 401/402/403/404 (endpoint disabled, unlicensed or forbidden)
+        degrades to an empty list and queues ``denied_warning`` for the sync run
+        log (deduplicated).
         """
         rows: list[dict] = []
         skip = 0
@@ -212,11 +302,7 @@ class JumpCloudConnector:
                 headers=self._headers(settings),
             )
             if response.status_code in _INSIGHTS_DENIED_STATUSES:
-                warning = (
-                    f"System Insights unavailable (HTTP {response.status_code}) — "
-                    "CPU/memory/storage/MACs not synced. "
-                    "Enable System Insights in JumpCloud."
-                )
+                warning = denied_warning(response.status_code)
                 if warning not in self.last_warnings:
                     logger.warning("JumpCloud %s: %s", path, warning)
                     self.last_warnings.append(warning)
@@ -227,6 +313,34 @@ class JumpCloudConnector:
             if len(page) < PAGE_SIZE:
                 return rows
             skip += len(page)
+
+    def _insight_rows(self, client: httpx.Client, settings: dict, path: str) -> list[dict]:
+        """Page through a System Insights v2 list endpoint."""
+        return self._paged_array(client, settings, path, _insights_denied_warning)
+
+    def _fetch_apple_mdm(self, client: httpx.Client, settings: dict) -> dict[str, dict]:
+        """Sweep Apple MDM enrollments into a serial/udid -> device map.
+
+        ``GET /applemdms`` yields the enrollments; each enrollment's
+        ``/devices`` lists its managed Apple devices. Keyed by both serial and
+        udid so systems can join on whichever the base payload carries. Degrades
+        to an empty map (with a warning) when MDM access is denied, and stays
+        empty and silent for tenants with no Apple MDM configured (200 ``[]``).
+        """
+        by_key: dict[str, dict] = {}
+        for enrollment in self._paged_array(
+            client, settings, APPLE_MDMS_PATH, _apple_mdm_denied_warning
+        ):
+            mdm_id = enrollment.get("id")
+            if not mdm_id:
+                continue
+            path = f"{APPLE_MDMS_PATH}/{mdm_id}/devices"
+            for device in self._paged_array(client, settings, path, _apple_mdm_denied_warning):
+                for key in (device.get("serialNumber"), device.get("udid")):
+                    cleaned = _clean(key)
+                    if cleaned:
+                        by_key.setdefault(cleaned, device)
+        return by_key
 
     def _fetch_insights(
         self, client: httpx.Client, settings: dict
@@ -309,13 +423,22 @@ class JumpCloudConnector:
         self.last_warnings = []
         with self._http() as client:
             info, disk_bytes, macs = self._fetch_insights(client, settings)
+            mdm_devices = self._fetch_apple_mdm(client, settings)
         for item in self._paginate(settings, "/api/systems"):
             system_id = item["_id"]
+            serial = _clean(item.get("serialNumber"))
+            udid = _clean(((item.get("mdm") or {}).get("internal") or {}).get("deviceId"))
+            mdm_device = None
+            for key in (serial, udid):
+                if key and key in mdm_devices:
+                    mdm_device = mdm_devices[key]
+                    break
             yield _map_device(
                 item,
                 info=info.get(system_id),
                 insight_disk_bytes=disk_bytes.get(system_id),
                 insight_macs=macs.get(system_id),
+                mdm_device=mdm_device,
             )
 
     def fetch_users(self, settings: dict) -> Iterator[ExternalUser]:

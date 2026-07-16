@@ -82,6 +82,8 @@ def jumpcloud_client(
 
     def handler(request: httpx.Request) -> httpx.Response:
         api_keys.append(request.headers.get("x-api-key", ""))
+        if request.url.path == "/api/v2/applemdms":
+            return httpx.Response(200, json=[])  # no Apple MDM configured here
         if request.url.path in insights_rows:
             status = (insights_failures or {}).get(request.url.path)
             if status is not None:
@@ -178,9 +180,12 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     assert air.category_hint == "Laptop"
 
     # iPhones arrive from /api/systems too; os/model must map them to phones.
+    # This tenant's payload carries the raw hardware identifier, which the
+    # Apple model prettifier expands while keeping the identifier visible.
     iphone = devices[4]
     assert iphone.os == "iOS 18.5"
-    assert iphone.model == "iPhone15,3"
+    assert iphone.model == "iPhone 14 Pro Max (iPhone15,3)"
+    assert iphone.brand == "Apple"
     assert iphone.category_hint == "Mobile Phone"
 
 
@@ -240,6 +245,125 @@ def test_jumpcloud_test_connection():
     ok, message = JumpCloudConnector(client=denied).test_connection({"api_key": "bad"})
     assert ok is False
     assert "401" in message
+
+
+# --- JumpCloud mobile (Apple MDM) enrichment ------------------------------------
+#
+# Mobile devices have no JumpCloud agent, so System Insights never covers them
+# and GET /api/systems returns only os/version/serialNumber/mdm for them (no
+# model/storage/CPU/memory/MAC — verified against the JumpCloud v1 System schema
+# at https://docs.jumpcloud.com/api/1.0/index.yaml, which has no model field).
+# Model / storage / Wi-Fi MAC come from the Apple MDM enrichment sweep:
+# GET /api/v2/applemdms then GET /api/v2/applemdms/{id}/devices (apple-mdm-device
+# schema in https://docs.jumpcloud.com/api/2.0/index.yaml), joined by serial.
+# The mobile systems fixture therefore carries NO hardware fields on purpose.
+
+APPLE_MDMS_PATH = "/api/v2/applemdms"
+APPLE_MDM_DEVICES_PATH = "/api/v2/applemdms/mdm-abc/devices"
+
+
+def jumpcloud_mobile_client(mdms_status: int | None = None) -> httpx.Client:
+    systems_pages = load_fixture("jumpcloud_systems_mobile.json")
+    applemdms = load_fixture("jumpcloud_applemdms.json")
+    mdm_devices = load_fixture("jumpcloud_applemdm_devices.json")
+
+    def slice_array(rows, request):
+        skip = int(request.url.params.get("skip", 0))
+        limit = int(request.url.params.get("limit", 100))
+        return httpx.Response(200, json=rows[skip : skip + limit])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == APPLE_MDMS_PATH:
+            if mdms_status is not None:
+                return httpx.Response(mdms_status)
+            return slice_array(applemdms, request)
+        if path == APPLE_MDM_DEVICES_PATH:
+            return slice_array(mdm_devices, request)
+        if path.startswith("/api/v2/systeminsights/"):
+            return httpx.Response(200, json=[])  # agentless mobiles have no insights
+        if path == "/api/systems":
+            skip = int(request.url.params.get("skip", 0))
+            offset = 0
+            for page in systems_pages:
+                if skip == offset:
+                    return httpx.Response(200, json=page)
+                offset += len(page["results"])
+            return httpx.Response(200, json={"totalCount": offset, "results": []})
+        return httpx.Response(404)
+
+    return httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="https://console.jumpcloud.com"
+    )
+
+
+def test_jumpcloud_apple_mdm_enrichment(monkeypatch):
+    # PAGE_SIZE=2 forces the /applemdms/{id}/devices sweep (3 rows) to paginate
+    # 2+1, proving the bare-array pager terminates on the short page.
+    monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
+    connector = JumpCloudConnector(client=jumpcloud_mobile_client())
+    devices = list(connector.fetch_devices({"api_key": "jc-key"}))
+    by_id = {d.external_id: d for d in devices}
+    assert connector.pop_warnings() == []
+
+    # Enriched from Apple MDM by serial: friendly marketing name, GB capacity
+    # (deviceCapacity is already GB, not bytes), Wi-Fi MAC. No CPU/memory: the
+    # MDM payload has none, so they stay None (never fabricated).
+    iphone = by_id["jc-ios-001"]
+    assert iphone.model == "iPhone 15 Pro"
+    assert iphone.brand == "Apple"  # inferred from os (no vendor in the payload)
+    assert iphone.storage_gb == 256.0
+    assert iphone.mac_addresses == ["aa:bb:cc:11:22:33"]
+    assert iphone.cpu is None
+    assert iphone.memory_gb is None
+    assert iphone.category_hint == "Mobile Phone"
+
+    # MDM modelName is itself an identifier -> prettified with the raw suffix.
+    ipad = by_id["jc-ios-002"]
+    assert ipad.model == "iPad Pro 11-inch (3rd generation) (iPad13,4)"
+    assert ipad.storage_gb == 128.0
+    assert ipad.mac_addresses == ["aa:bb:cc:44:55:66"]
+    assert ipad.category_hint == "Tablet"
+
+    # Unknown-but-documented identifier falls back to the raw identifier verbatim.
+    loaner = by_id["jc-ios-003"]
+    assert loaner.model == "iPhone99,9"
+    assert loaner.storage_gb is None
+    assert loaner.mac_addresses == []
+    assert loaner.brand == "Apple"
+
+    # Not present in Apple MDM (BYOD): no model/storage invented; brand inferred.
+    byod = by_id["jc-ios-004"]
+    assert byod.model is None
+    assert byod.storage_gb is None
+    assert byod.memory_gb is None
+    assert byod.mac_addresses == []
+    assert byod.brand == "Apple"
+    assert byod.category_hint == "Mobile Phone"
+
+
+def test_jumpcloud_apple_mdm_denied_degrades_with_warning():
+    connector = JumpCloudConnector(client=jumpcloud_mobile_client(mdms_status=403))
+    devices = list(connector.fetch_devices({"api_key": "jc-key"}))
+
+    # Mobiles still sync from the base payload; MDM-only fields are just absent.
+    assert [d.external_id for d in devices] == [
+        "jc-ios-001",
+        "jc-ios-002",
+        "jc-ios-003",
+        "jc-ios-004",
+    ]
+    iphone = devices[0]
+    assert iphone.model is None
+    assert iphone.storage_gb is None
+    assert iphone.brand == "Apple"  # still inferred from os
+    assert iphone.category_hint == "Mobile Phone"
+
+    assert connector.pop_warnings() == [
+        "Apple MDM device details unavailable (HTTP 403) — "
+        "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
+        "Grant the API key MDM read access in JumpCloud."
+    ]
 
 
 # --- Intune connector mapping ----------------------------------------------------

@@ -1,0 +1,64 @@
+[
+  {
+    "totalCount": 4,
+    "results": [
+      {
+        "_id": "jc-ios-001",
+        "displayName": "dana-iphone",
+        "hostname": "Danas-iPhone",
+        "serialNumber": "IOSAAA111",
+        "os": "iOS",
+        "version": "18.5",
+        "osFamily": "iOS",
+        "agentVersion": "",
+        "lastContact": "2026-07-13T07:45:00.000Z",
+        "mdm": {
+          "vendor": "external",
+          "enrollmentType": "user",
+          "internal": {"deviceId": "UDID-AAA-0001"}
+        },
+        "networkInterfaces": []
+      },
+      {
+        "_id": "jc-ios-002",
+        "displayName": "reception-ipad",
+        "hostname": "Reception-iPad",
+        "serialNumber": "IOSBBB222",
+        "os": "iPadOS",
+        "version": "17.6",
+        "osFamily": "iPadOS",
+        "lastContact": "2026-07-12T10:00:00.000Z",
+        "mdm": {
+          "vendor": "external",
+          "enrollmentType": "automated device",
+          "internal": {"deviceId": "UDID-BBB-0002"}
+        },
+        "networkInterfaces": []
+      },
+      {
+        "_id": "jc-ios-003",
+        "displayName": "loaner-iphone",
+        "hostname": "Loaner-iPhone",
+        "serialNumber": "IOSCCC333",
+        "os": "iOS",
+        "version": "16.7",
+        "osFamily": "iOS",
+        "lastContact": null,
+        "mdm": {"vendor": "external", "enrollmentType": "device"},
+        "networkInterfaces": []
+      },
+      {
+        "_id": "jc-ios-004",
+        "displayName": "byod-iphone",
+        "hostname": "BYOD-iPhone",
+        "serialNumber": "IOSDDD444",
+        "os": "iOS",
+        "version": "18.5",
+        "osFamily": "iOS",
+        "lastContact": "2026-07-14T09:20:00.000Z",
+        "mdm": {"vendor": "external", "enrollmentType": "user"},
+        "networkInterfaces": []
+      }
+    ]
+  }
+]

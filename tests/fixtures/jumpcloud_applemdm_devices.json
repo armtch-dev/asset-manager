@@ -1,0 +1,47 @@
+[
+  {
+    "id": "amd-001",
+    "serialNumber": "IOSAAA111",
+    "udid": "UDID-AAA-0001",
+    "osVersion": "18.5",
+    "enrolled": true,
+    "modelFamily": "iPhone",
+    "deviceInformation": {
+      "isSupervised": true,
+      "deviceCapacity": 256.0,
+      "availableDeviceCapacity": 90.5,
+      "wifiMac": "AA:BB:CC:11:22:33",
+      "modelName": "iPhone 15 Pro",
+      "modelMarketingName": "iPhone 15 Pro",
+      "modelNumber": "MTV23LL/A",
+      "osMarketingName": "iOS 18.5",
+      "isAppleSilicon": true
+    }
+  },
+  {
+    "id": "amd-002",
+    "serialNumber": "IOSBBB222",
+    "udid": "UDID-BBB-0002",
+    "osVersion": "17.6",
+    "enrolled": true,
+    "modelFamily": "iPad",
+    "deviceInformation": {
+      "isSupervised": true,
+      "deviceCapacity": 128.0,
+      "wifiMac": "AA:BB:CC:44:55:66",
+      "modelName": "iPad13,4",
+      "modelNumber": "MHQ13LL/A"
+    }
+  },
+  {
+    "id": "amd-003",
+    "serialNumber": "IOSCCC333",
+    "udid": "UDID-CCC-0003",
+    "osVersion": "16.7",
+    "enrolled": true,
+    "modelFamily": "iPhone",
+    "deviceInformation": {
+      "modelName": "iPhone99,9"
+    }
+  }
+]
