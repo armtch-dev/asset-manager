@@ -1,0 +1,121 @@
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.errors import problem
+from app.models import Assignment, Person
+from app.schemas.people import PersonCreate, PersonUpdate
+from app.services.audit import build_diff, write_audit
+from app.services.auth import Actor
+
+_LOAD_OPTIONS = (selectinload(Person.location),)
+
+
+def list_people(
+    db: Session,
+    *,
+    q: str | None = None,
+    contract_type: str | None = None,
+    department: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
+) -> tuple[list[Person], int]:
+    stmt = select(Person)
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(or_(Person.full_name.ilike(like), Person.email.ilike(like)))
+    if contract_type:
+        stmt = stmt.where(Person.contract_type == contract_type)
+    if department:
+        stmt = stmt.where(Person.department == department)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    stmt = (
+        stmt.options(*_LOAD_OPTIONS)
+        .order_by(Person.full_name.asc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )
+    return list(db.scalars(stmt).all()), total
+
+
+def get_person(db: Session, person_id: int) -> Person:
+    person = db.get(Person, person_id, options=_LOAD_OPTIONS)
+    if person is None:
+        problem(404, f"Person {person_id} not found.")
+    return person
+
+
+def _check_unique_email(db: Session, email: str, exclude_id: int | None = None) -> None:
+    stmt = select(Person.id).where(Person.email == email)
+    if exclude_id:
+        stmt = stmt.where(Person.id != exclude_id)
+    if db.scalar(stmt) is not None:
+        problem(409, f"A person with email {email!r} already exists.")
+
+
+def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
+    data = payload.model_dump()
+    _check_unique_email(db, data["email"])
+    person = Person(**data)
+    db.add(person)
+    db.flush()
+    write_audit(db, actor, "create", "person", person.id, build_diff({}, data))
+    db.commit()
+    return get_person(db, person.id)
+
+
+def update_person(db: Session, person_id: int, payload: PersonUpdate, actor: Actor) -> Person:
+    person = get_person(db, person_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "email" in data:
+        _check_unique_email(db, data["email"], exclude_id=person.id)
+    before = {key: getattr(person, key) for key in data}
+    for key, value in data.items():
+        setattr(person, key, value)
+    diff = build_diff(before, data)
+    if diff["after"]:
+        write_audit(db, actor, "update", "person", person.id, diff)
+    db.commit()
+    return get_person(db, person.id)
+
+
+def _has_assignments(db: Session, person_id: int) -> bool:
+    return (
+        db.scalar(select(Assignment.id).where(Assignment.person_id == person_id).limit(1))
+        is not None
+    )
+
+
+def delete_person(db: Session, person_id: int, actor: Actor) -> bool:
+    """Delete a person; people with assignment history are deactivated instead.
+
+    Returns True when the person was deactivated rather than deleted.
+    """
+    person = get_person(db, person_id)
+    if _has_assignments(db, person_id):
+        if person.is_active:
+            person.is_active = False
+            write_audit(
+                db, actor, "update", "person", person.id,
+                build_diff({"is_active": True}, {"is_active": False}),
+            )
+            db.commit()
+        return True
+    write_audit(
+        db, actor, "delete", "person", person.id,
+        build_diff({"full_name": person.full_name, "email": person.email}, {}),
+    )
+    db.delete(person)
+    db.commit()
+    return False
+
+
+def hard_delete_person(db: Session, person_id: int, actor: Actor) -> None:
+    person = get_person(db, person_id)
+    if _has_assignments(db, person_id):
+        problem(409, f"Person {person.full_name!r} has assignment history and cannot be deleted.")
+    write_audit(
+        db, actor, "delete", "person", person.id,
+        build_diff({"full_name": person.full_name, "email": person.email}, {}),
+    )
+    db.delete(person)
+    db.commit()

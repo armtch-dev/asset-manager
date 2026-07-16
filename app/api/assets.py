@@ -1,0 +1,92 @@
+from fastapi import APIRouter, Query
+
+from app.api.deps import AdminActor, CurrentActor, DbSession
+from app.schemas.assets import (
+    AssetCreate,
+    AssetHistory,
+    AssetRead,
+    AssetStatus,
+    AssetUpdate,
+    AssignmentRead,
+    AssignRequest,
+)
+from app.schemas.common import AuditEntryRead, Page
+from app.services import assets as service
+
+router = APIRouter()
+
+
+@router.get("", response_model=Page[AssetRead])
+def list_assets(
+    db: DbSession,
+    actor: CurrentActor,
+    q: str | None = None,
+    status: AssetStatus | None = None,
+    category_id: int | None = None,
+    assigned_to: int | None = None,
+    company_id: int | None = None,
+    include_deleted: bool = False,
+    sort: str = "-updated_at",
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=200),
+) -> Page[AssetRead]:
+    items, total = service.list_assets(
+        db,
+        q=q,
+        status=status,
+        category_id=category_id,
+        assigned_to=assigned_to,
+        company_id=company_id,
+        include_deleted=include_deleted,
+        sort=sort,
+        page=page,
+        per_page=per_page,
+    )
+    return Page(
+        items=[AssetRead.from_model(a) for a in items], page=page, per_page=per_page, total=total
+    )
+
+
+@router.post("", response_model=AssetRead, status_code=201)
+def create_asset(payload: AssetCreate, db: DbSession, actor: AdminActor) -> AssetRead:
+    return AssetRead.from_model(service.create_asset(db, payload, actor))
+
+
+@router.get("/{asset_id}", response_model=AssetRead)
+def get_asset(asset_id: int, db: DbSession, actor: CurrentActor) -> AssetRead:
+    return AssetRead.from_model(service.get_asset(db, asset_id))
+
+
+@router.patch("/{asset_id}", response_model=AssetRead)
+def update_asset(
+    asset_id: int, payload: AssetUpdate, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    return AssetRead.from_model(service.update_asset(db, asset_id, payload, actor))
+
+
+@router.delete("/{asset_id}", status_code=204)
+def delete_asset(asset_id: int, db: DbSession, actor: AdminActor) -> None:
+    service.soft_delete_asset(db, asset_id, actor)
+
+
+@router.post("/{asset_id}/assign", response_model=AssetRead)
+def assign_asset(
+    asset_id: int, payload: AssignRequest, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    return AssetRead.from_model(
+        service.assign_asset(db, asset_id, payload.person_id, payload.note, actor)
+    )
+
+
+@router.post("/{asset_id}/return", response_model=AssetRead)
+def return_asset(asset_id: int, db: DbSession, actor: AdminActor) -> AssetRead:
+    return AssetRead.from_model(service.return_asset(db, asset_id, actor))
+
+
+@router.get("/{asset_id}/history", response_model=AssetHistory)
+def asset_history(asset_id: int, db: DbSession, actor: CurrentActor) -> AssetHistory:
+    assignments, audit = service.asset_history(db, asset_id)
+    return AssetHistory(
+        assignments=[AssignmentRead.from_model(a) for a in assignments],
+        audit=[AuditEntryRead.model_validate(entry) for entry in audit],
+    )

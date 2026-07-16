@@ -1,0 +1,131 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from app.constants import ASSET_CONDITIONS, ASSET_STATUSES, SOURCES
+from app.models import Asset, Assignment
+from app.schemas.common import AuditEntryRead
+
+AssetStatus = Literal[ASSET_STATUSES]  # type: ignore[valid-type]
+AssetCondition = Literal[ASSET_CONDITIONS]  # type: ignore[valid-type]
+Source = Literal[SOURCES]  # type: ignore[valid-type]
+
+
+class AssetCreate(BaseModel):
+    asset_tag: str | None = None
+    serial_number: str | None = None
+    name: str
+    category_id: int
+    status: AssetStatus = "in_stock"
+    condition: AssetCondition | None = None
+    brand: str | None = None
+    model: str | None = None
+    purchase_date: date | None = None
+    cost: float | None = None
+    currency: str = "USD"
+    warranty_expires: date | None = None
+    end_of_life_date: date | None = None
+    vendor_id: int | None = None
+    location_id: int | None = None
+    company_id: int | None = None
+    notes: str | None = None
+    custom_fields: dict = {}
+
+
+class AssetUpdate(BaseModel):
+    asset_tag: str | None = None
+    serial_number: str | None = None
+    name: str | None = None
+    category_id: int | None = None
+    status: AssetStatus | None = None
+    condition: AssetCondition | None = None
+    brand: str | None = None
+    model: str | None = None
+    purchase_date: date | None = None
+    cost: float | None = None
+    currency: str | None = None
+    warranty_expires: date | None = None
+    end_of_life_date: date | None = None
+    vendor_id: int | None = None
+    location_id: int | None = None
+    company_id: int | None = None
+    notes: str | None = None
+    custom_fields: dict | None = None
+
+
+class AssetRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    asset_tag: str
+    serial_number: str | None
+    name: str
+    category_id: int
+    category_name: str | None = None
+    status: str
+    condition: str | None
+    brand: str | None
+    model: str | None
+    purchase_date: date | None
+    cost: float | None
+    currency: str
+    warranty_expires: date | None
+    end_of_life_date: date | None
+    vendor_id: int | None
+    vendor_name: str | None = None
+    location_id: int | None
+    location_name: str | None = None
+    company_id: int | None
+    company_name: str | None = None
+    notes: str | None
+    custom_fields: dict
+    source: str
+    external_id: str | None
+    assigned_to: int | None = None
+    assignee_name: str | None = None
+    deleted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_model(cls, asset: Asset) -> "AssetRead":
+        open_assignment = asset.open_assignment
+        read = cls.model_validate(asset)
+        read.category_name = asset.category.name if asset.category else None
+        read.vendor_name = asset.vendor.name if asset.vendor else None
+        read.location_name = asset.location.name if asset.location else None
+        read.company_name = asset.company.name if asset.company else None
+        if open_assignment:
+            read.assigned_to = open_assignment.person_id
+            read.assignee_name = open_assignment.person.full_name
+        return read
+
+
+class AssignRequest(BaseModel):
+    person_id: int
+    note: str | None = None
+
+
+class AssignmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    asset_id: int
+    person_id: int
+    person_name: str | None = None
+    assigned_at: datetime
+    returned_at: datetime | None
+    assigned_by: str | None
+    note: str | None
+
+    @classmethod
+    def from_model(cls, assignment: Assignment) -> "AssignmentRead":
+        read = cls.model_validate(assignment)
+        read.person_name = assignment.person.full_name if assignment.person else None
+        return read
+
+
+class AssetHistory(BaseModel):
+    assignments: list[AssignmentRead]
+    audit: list[AuditEntryRead]

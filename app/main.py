@@ -5,8 +5,10 @@ from pathlib import Path
 from fastapi import FastAPI
 from sqlalchemy import inspect
 
+from app.api import api_router
 from app.config import get_settings
 from app.db import get_engine, get_session_factory
+from app.errors import register_error_handlers
 from app.models import Base
 from app.seed import seed_defaults
 
@@ -49,6 +51,9 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
     )
+
+    register_error_handlers(app)
+    app.include_router(api_router)
 
     @app.get("/api/v1/healthz", include_in_schema=False)
     def healthz() -> dict:

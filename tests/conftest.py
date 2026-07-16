@@ -11,8 +11,11 @@ os.environ.setdefault("ADMIN_PASSWORD", "admin-test-password")
 
 from app.db import build_engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Base  # noqa: E402
+from app.models import ApiToken, Base  # noqa: E402
 from app.seed import seed_defaults  # noqa: E402
+
+ADMIN_EMAIL = "admin@test.local"
+ADMIN_PASSWORD = "admin-test-password"
 
 
 @pytest.fixture(scope="session")
@@ -57,3 +60,31 @@ def client(engine, db):
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def admin_client(client):
+    response = client.post(
+        "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    return client
+
+
+@pytest.fixture()
+def viewer_client(client, db):
+    import hashlib
+    import secrets
+
+    plaintext = secrets.token_urlsafe(32)
+    db.add(
+        ApiToken(
+            name="viewer-token",
+            token_hash=hashlib.sha256(plaintext.encode()).hexdigest(),
+            role="viewer",
+        )
+    )
+    db.commit()
+    viewer = TestClient(app)
+    viewer.headers.update({"Authorization": f"Bearer {plaintext}"})
+    yield viewer
