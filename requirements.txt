@@ -1,0 +1,35 @@
+# asset-manager runtime dependencies
+# Curated by the project owner — agents: do not add packages here without flagging it.
+
+# Web framework & server
+fastapi>=0.115
+uvicorn[standard]>=0.30
+
+# Database (SQLite built-in; psycopg enables optional Postgres via DATABASE_URL)
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+
+# Config & validation
+pydantic>=2.7
+pydantic-settings>=2.3
+
+# Templates & forms
+jinja2>=3.1
+python-multipart>=0.0.9
+
+# Auth & crypto (argon2 password hashing, Fernet for integration secrets, signed sessions)
+argon2-cffi>=23.1
+cryptography>=42.0
+itsdangerous>=2.2
+
+# Files (thumbnails + magic-byte content sniffing)
+pillow>=10.3
+puremagic>=1.23
+
+# Integrations (JumpCloud REST, Microsoft Graph for Intune)
+httpx>=0.27
+msal>=1.28
+
+# Background sync scheduling
+apscheduler>=3.10
