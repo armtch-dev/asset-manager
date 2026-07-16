@@ -120,6 +120,18 @@ def test_htmx_search_returns_partial_only(web_admin, db):
     assert "<aside" not in response.text  # no sidebar in the fragment
 
 
+def test_htmx_search_tolerates_empty_filter_params(web_admin):
+    # The filter selects submit empty strings ("All statuses"/"All categories");
+    # these must not 422 out of the int-typed category filter.
+    response = web_admin.get(
+        "/assets",
+        params={"q": "anything", "status": "", "category_id": ""},
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert "Unprocessable" not in response.text
+
+
 def test_viewer_settings_mutation_forbidden(web_viewer):
     response = web_viewer.post(
         "/settings/users",

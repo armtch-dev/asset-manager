@@ -48,14 +48,15 @@ def assets_list(
     user: WebUser,
     q: str = "",
     status: str = "",
-    category_id: Annotated[int | None, Query()] = None,
+    category_id: str = "",  # "" when the "All categories" option is selected
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
+    category_filter = int(category_id) if category_id.isdigit() else None
     items, total = service.list_assets(
         db,
         q=q or None,
         status=status or None,
-        category_id=category_id,
+        category_id=category_filter,
         page=page,
         per_page=PER_PAGE,
     )
@@ -68,8 +69,8 @@ def assets_list(
         "per_page": PER_PAGE,
         "q": q,
         "status": status,
-        "category_id": category_id,
-        "base_qs": _query_string(q=q, status=status, category_id=category_id),
+        "category_id": category_filter,
+        "base_qs": _query_string(q=q, status=status, category_id=category_filter),
         "categories": lookups.list_items(db, Category),
     }
     template = (
