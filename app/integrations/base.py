@@ -39,7 +39,7 @@ class ExternalDevice:
     last_contact_at: datetime | None = None
     model: str | None = None
     brand: str | None = None
-    category_hint: str | None = None  # e.g. "Laptop" / "Desktop"
+    category_hint: str | None = None  # e.g. "Laptop" / "Desktop" / "Mobile Phone" / "Tablet"
     raw: dict = field(default_factory=dict)
 
 
@@ -80,19 +80,31 @@ CONNECTORS: dict[str, Connector] = {}
 
 # --- Shared mapping helpers -------------------------------------------------
 
+_TABLET_HINTS = ("ipados", "ipad")
+_MOBILE_PHONE_HINTS = ("iphone", "android")
 _LAPTOP_HINTS = ("portable", "book", "macbook", "laptop", "notebook")
 _DESKTOP_HINTS = ("desktop", "tower", "imac", "mac mini", "optiplex", "workstation")
+#: "ios" as a standalone word only (matches "iOS 18.5", not "helios" or "bios").
+_IOS_RE = re.compile(r"\bios\b")
 _MAC_RE = re.compile(r"(?i)^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$")
 
 
 def guess_category(*clues: str | None) -> str:
     """Simple, documented category heuristic shared by connectors.
 
-    Portable/book/macbook/laptop/notebook clues -> "Laptop"; explicit desktop-ish
+    Clues (os/osFamily/model/name strings) are matched case-insensitively.
+    Mobile devices are checked first — ipados/ipad -> "Tablet" (before the
+    "ios" check so iPads whose os reports as iOS still land as tablets);
+    iphone/android or a standalone "ios" word -> "Mobile Phone". Then
+    portable/book/macbook/laptop/notebook -> "Laptop"; explicit desktop-ish
     clues (desktop/tower/imac/...) -> "Desktop"; everything else defaults to
     "Laptop".
     """
     text = " ".join(clue.lower() for clue in clues if clue)
+    if any(hint in text for hint in _TABLET_HINTS):
+        return "Tablet"
+    if any(hint in text for hint in _MOBILE_PHONE_HINTS) or _IOS_RE.search(text):
+        return "Mobile Phone"
     if any(hint in text for hint in _LAPTOP_HINTS):
         return "Laptop"
     if any(hint in text for hint in _DESKTOP_HINTS):

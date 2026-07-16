@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from app import scheduler as scheduler_module
 from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
 from app.integrations import jumpcloud as jumpcloud_module
-from app.integrations.base import ExternalDevice, ExternalUser
+from app.integrations.base import ExternalDevice, ExternalUser, guess_category
 from app.integrations.intune import IntuneConnector
 from app.integrations.jumpcloud import JumpCloudConnector
 from app.models import Asset, AuditLog, Category, Integration, Person, SyncRun
@@ -37,6 +37,30 @@ def test_settings_encryption_round_trip():
     assert decrypt_settings("   ") == {}
 
 
+# --- Category heuristic ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("clues", "expected"),
+    [
+        (("iOS 18.5", None, "iPhone15,3"), "Mobile Phone"),
+        (("iOS 18.5", None, None), "Mobile Phone"),  # bare os string is enough
+        ((None, None, "iPhone15,3"), "Mobile Phone"),  # bare model is enough
+        (("Android", "pixel-8", None), "Mobile Phone"),
+        (("iPadOS 17.5", None, None), "Tablet"),
+        ((None, "IPAD-FRONTDESK", "iPad (10th generation)"), "Tablet"),
+        (("iOS", None, "iPad13,4"), "Tablet"),  # older iPads report os "iOS"
+        (("Mac OS X", "aria-macbook", "MacBook Pro"), "Laptop"),
+        (("Windows", None, "ThinkPad X1 Carbon Notebook"), "Laptop"),  # not an "ipad"
+        (("Ubuntu", "build-tower", "ThinkStation P3 Tower"), "Desktop"),
+        (("Linux", "helios-server", None), "Laptop"),  # "ios" only as a word
+        ((None, None, None), "Laptop"),  # default
+    ],
+)
+def test_guess_category(clues, expected):
+    assert guess_category(*clues) == expected
+
+
 # --- JumpCloud connector mapping ------------------------------------------------
 
 
@@ -44,6 +68,7 @@ INSIGHTS_FIXTURES = {
     "/api/v2/systeminsights/system_info": "jumpcloud_systeminsights_system_info.json",
     "/api/v2/systeminsights/disk_info": "jumpcloud_systeminsights_disk_info.json",
     "/api/v2/systeminsights/interface_details": "jumpcloud_systeminsights_interface_details.json",
+    "/api/v2/systeminsights/mounts": "jumpcloud_systeminsights_mounts.json",
 }
 
 
@@ -95,7 +120,13 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     connector = JumpCloudConnector(client=client)
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
 
-    assert [d.external_id for d in devices] == ["jc-sys-001", "jc-sys-002", "jc-sys-003"]
+    assert [d.external_id for d in devices] == [
+        "jc-sys-001",
+        "jc-sys-002",
+        "jc-sys-003",
+        "jc-sys-004",
+        "jc-sys-005",
+    ]
     assert api_keys and all(key == "jc-key" for key in api_keys)
     assert connector.pop_warnings() == []
 
@@ -120,7 +151,9 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     tower = devices[1]
     assert tower.cpu == "AMD Ryzen 9 7950X 16-Core Processor"  # insights beats base "processor"
     assert tower.memory_gb == 64.0  # numeric-string physical_memory "68719476736"
-    assert tower.storage_gb == 953.9  # string disk_size; zero-size and repeated disk ignored
+    # String disk_size; zero-size and repeated disk ignored. The machine also
+    # has a (smaller) mounts row, but disk_info wins whenever it has a sum.
+    assert tower.storage_gb == 953.9
     assert tower.mac_addresses == ["3c:ec:ef:44:55:66", "3c:ec:ef:77:88:99"]  # dupe dropped
     assert tower.brand == "LENOVO"
     assert tower.model == "30GSCTO1WW"
@@ -136,6 +169,20 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     assert loaner.brand is None
     assert loaner.category_hint == "Laptop"
 
+    # APFS Mac: osquery disk_info has no rows for it, so storage falls back to
+    # the mounts sweep. "/" and "/System/Volumes/Data" both report the shared
+    # container (string blocks x blocks_size = 494384795648 bytes); the max is
+    # taken — summing the overlapping volumes would report 920.9 GB instead.
+    air = devices[3]
+    assert air.storage_gb == 460.4
+    assert air.category_hint == "Laptop"
+
+    # iPhones arrive from /api/systems too; os/model must map them to phones.
+    iphone = devices[4]
+    assert iphone.os == "iOS 18.5"
+    assert iphone.model == "iPhone15,3"
+    assert iphone.category_hint == "Mobile Phone"
+
 
 def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
     client, _ = jumpcloud_client(
@@ -145,7 +192,13 @@ def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
 
     # Devices still sync; system_info fields fall back to the base payload.
-    assert [d.external_id for d in devices] == ["jc-sys-001", "jc-sys-002", "jc-sys-003"]
+    assert [d.external_id for d in devices] == [
+        "jc-sys-001",
+        "jc-sys-002",
+        "jc-sys-003",
+        "jc-sys-004",
+        "jc-sys-005",
+    ]
     mac = devices[0]
     assert mac.cpu == "Apple M3 Pro"  # base payload
     assert mac.memory_gb == 18.0  # base totalMemory
@@ -243,6 +296,7 @@ def test_intune_devices_mapping_and_nextlink_pagination():
     assert ipad.memory_gb is None
     assert ipad.storage_gb is None
     assert ipad.mac_addresses == []
+    assert ipad.category_hint == "Tablet"  # operatingSystem iOS + iPad model
 
 
 def test_intune_users_mapping_skips_users_without_mail():
@@ -348,7 +402,7 @@ def make_user(**overrides) -> ExternalUser:
 
 def test_sync_creates_person_asset_detail_and_category(db, fake_connector, integration):
     fake_connector.users = [make_user()]
-    fake_connector.devices = [make_device(category_hint="Server Appliance")]
+    fake_connector.devices = [make_device(category_hint="Server")]
 
     run = run_sync(db, integration)
 
@@ -370,8 +424,9 @@ def test_sync_creates_person_asset_detail_and_category(db, fake_connector, integ
     assert asset.serial_number == "SN-001"
 
     category = db.get(Category, asset.category_id)
-    assert category.name == "Server Appliance"  # autocreated from the hint
-    assert category.is_computer is True
+    assert category.name == "Server"  # autocreated from the hint
+    assert category.is_computer is True  # Laptop/Desktop/Server hints are computers
+    assert asset.custom_fields["synced_category_hint"] == "Server"  # stored on create
 
     detail = asset.computer_detail
     assert detail is not None
@@ -426,6 +481,83 @@ def test_sync_links_manual_asset_by_serial_without_touching_manual_fields(
     assert manual.purchase_date == date(2025, 1, 15)
     assert manual.end_of_life_date == date(2029, 1, 15)
     assert manual.notes == "engraved with owner initials"
+
+
+def synced_asset(db, category_name: str, custom_fields: dict | None = None) -> Asset:
+    """An asset a previous sync run created (source/external_id match make_device)."""
+    category = db.scalar(select(Category).where(Category.name == category_name))
+    asset = Asset(
+        asset_tag="IT-7001",
+        serial_number="SN-001",
+        name="previously-synced",
+        category_id=category.id,
+        status="in_stock",
+        source="fake",
+        external_id="dev-1",
+        custom_fields=custom_fields or {},
+    )
+    db.add(asset)
+    db.commit()
+    return asset
+
+
+def test_sync_corrects_legacy_laptop_to_mobile_phone(db, fake_connector, integration):
+    # The live bug: an iPhone synced before mobile hints existed sits in
+    # "Laptop" with no stored hint. The targeted migration recategorizes it.
+    asset = synced_asset(db, "Laptop")
+    fake_connector.devices = [make_device(category_hint="Mobile Phone")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert "asset IT-7001 category corrected to Mobile Phone" in run.log
+    category = db.get(Category, asset.category_id)
+    assert category.name == "Mobile Phone"
+    assert category.is_computer is False
+    assert "category 'Mobile Phone' created" not in run.log  # seeded, not autocreated
+    assert asset.custom_fields["synced_category_hint"] == "Mobile Phone"  # stored going forward
+
+
+def test_sync_never_recategorizes_adopted_manual_asset(db, fake_connector, integration):
+    # No stored hint and the asset sits outside Laptop/Desktop: a manual or
+    # adopted record the user categorized — the migration must not touch it.
+    asset = synced_asset(db, "Monitor")
+    fake_connector.devices = [make_device(category_hint="Mobile Phone")]
+
+    run = run_sync(db, integration)
+
+    assert "category corrected" not in run.log
+    assert db.get(Category, asset.category_id).name == "Monitor"
+    assert asset.custom_fields["synced_category_hint"] == "Mobile Phone"  # hint still recorded
+
+
+def test_sync_respects_user_category_override(db, fake_connector, integration):
+    # Stored hint says the sync put it in "Laptop", but the user moved it to
+    # "Desktop" since. Stored hint != current category -> never recategorize.
+    asset = synced_asset(db, "Desktop", custom_fields={"synced_category_hint": "Laptop"})
+    fake_connector.devices = [make_device(category_hint="Mobile Phone")]
+
+    run = run_sync(db, integration)
+
+    assert "category corrected" not in run.log
+    assert db.get(Category, asset.category_id).name == "Desktop"
+    assert asset.custom_fields["synced_category_hint"] == "Mobile Phone"
+
+
+def test_sync_corrects_when_stored_hint_matches_current_category(db, fake_connector, integration):
+    # Stored hint == current category: the category is whatever the sync set,
+    # so a changed hint may move it (user demonstrably never intervened).
+    asset = synced_asset(db, "Laptop", custom_fields={"synced_category_hint": "Laptop"})
+    fake_connector.devices = [make_device(category_hint="Tablet")]
+
+    run = run_sync(db, integration)
+
+    assert "asset IT-7001 category corrected to Tablet" in run.log
+    category = db.get(Category, asset.category_id)
+    assert category.name == "Tablet"
+    assert category.is_computer is False  # Tablet autocreates as a non-computer
+    assert "category 'Tablet' created" in run.log  # not seeded
+    assert asset.custom_fields["synced_category_hint"] == "Tablet"
 
 
 def test_second_unchanged_run_counts_skipped(db, fake_connector, integration):

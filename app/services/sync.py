@@ -11,7 +11,10 @@ non-destructive:
   the ``computer_detail`` row) refresh on every run; manual fields (cost,
   purchase date, EOL, assignment, status after creation, location, company,
   attachments, notes, custom fields) are never touched — except the
-  ``custom_fields["missing_upstream"]`` flag this engine owns.
+  ``custom_fields`` keys this engine owns (``missing_upstream`` and
+  ``synced_category_hint``). The category is set from the connector hint on
+  create and corrected on update only when the user demonstrably never chose
+  the current category (see ``_maybe_correct_category``).
 - Devices that disappear upstream are flagged, never deleted.
 
 ``run_sync`` executes synchronously in the caller's session; the API layer uses
@@ -46,6 +49,11 @@ from app.services.webhooks import emit
 logger = logging.getLogger(__name__)
 
 MISSING_UPSTREAM_FLAG = "missing_upstream"
+SYNCED_HINT_FIELD = "synced_category_hint"
+
+#: Hints whose auto-created categories count as computers; anything else
+#: ("Mobile Phone", "Tablet", ...) auto-creates with ``is_computer=False``.
+COMPUTER_HINTS = ("Laptop", "Desktop", "Server")
 
 _SYSTEM_ACTOR = Actor(kind="system", id=0, label="sync", role="admin")
 
@@ -206,8 +214,9 @@ def _upsert_asset(
             asset.external_id = device.external_id
             changed = True
             lines.append(f"asset {asset.asset_tag} linked by serial")
+    hint = device.category_hint or "Laptop"
     if asset is None:
-        category = _get_or_create_category(db, device.category_hint or "Laptop", lines)
+        category = _get_or_create_category(db, hint, lines)
         asset = Asset(
             asset_tag=next_asset_tag(db),
             serial_number=device.serial_number,
@@ -223,6 +232,13 @@ def _upsert_asset(
         db.flush()
         created = True
         lines.append(f"asset {asset.asset_tag} created")
+    if not created:
+        changed |= _maybe_correct_category(db, asset, hint, lines)
+    # Record the hint that drove categorization on every synced create/update so
+    # later runs can tell "user never touched the category" from a manual move.
+    if (asset.custom_fields or {}).get(SYNCED_HINT_FIELD) != hint:
+        asset.custom_fields = {**(asset.custom_fields or {}), SYNCED_HINT_FIELD: hint}
+        changed = True
     # Refresh synced fields only; empty upstream values never wipe manual data.
     if device.name:
         changed |= _apply(asset, "name", device.name)
@@ -271,10 +287,40 @@ def _upsert_detail(db: Session, asset: Asset, device: ExternalDevice) -> bool:
     return changed
 
 
+def _maybe_correct_category(db: Session, asset: Asset, hint: str, lines: list[str]) -> bool:
+    """Recategorize an already-synced asset when its hint changes — conservatively.
+
+    Only two cases may move an asset (both mean the user never chose the
+    current category themselves):
+
+    1. A stored ``synced_category_hint`` exists and the current category still
+       equals it — the category is whatever a previous sync set.
+    2. No stored hint exists (synced before hints were recorded), the asset
+       sits in "Laptop"/"Desktop" and the new hint is "Mobile Phone"/"Tablet" —
+       the targeted migration for phones/tablets mis-created as computers.
+
+    Anything else (manual/adopted assets, user overrides) is never touched.
+    """
+    current = db.get(Category, asset.category_id)
+    current_name = current.name if current is not None else None
+    if current_name == hint:
+        return False
+    stored_hint = (asset.custom_fields or {}).get(SYNCED_HINT_FIELD)
+    if stored_hint is not None:
+        allowed = current_name == stored_hint
+    else:
+        allowed = current_name in ("Laptop", "Desktop") and hint in ("Mobile Phone", "Tablet")
+    if not allowed:
+        return False
+    asset.category_id = _get_or_create_category(db, hint, lines).id
+    lines.append(f"asset {asset.asset_tag} category corrected to {hint}")
+    return True
+
+
 def _get_or_create_category(db: Session, name: str, lines: list[str]) -> Category:
     category = db.scalar(select(Category).where(Category.name == name))
     if category is None:
-        category = Category(name=name, is_computer=True)
+        category = Category(name=name, is_computer=name in COMPUTER_HINTS)
         db.add(category)
         db.flush()
         lines.append(f"category {name!r} created")

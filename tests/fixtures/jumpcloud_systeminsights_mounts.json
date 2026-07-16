@@ -1,0 +1,50 @@
+[
+  {
+    "system_id": "jc-sys-004",
+    "path": "/",
+    "device": "/dev/disk3s1s1",
+    "type": "apfs",
+    "blocks": "120699413",
+    "blocks_size": "4096"
+  },
+  {
+    "system_id": "jc-sys-004",
+    "path": "/System/Volumes/Data",
+    "device": "/dev/disk3s5",
+    "type": "apfs",
+    "blocks": "120699413",
+    "blocks_size": "4096"
+  },
+  {
+    "system_id": "jc-sys-004",
+    "path": "/dev",
+    "device": "devfs",
+    "type": "devfs",
+    "blocks": 700,
+    "blocks_size": 4096
+  },
+  {
+    "system_id": "jc-sys-004",
+    "path": "/System/Volumes/Hardware",
+    "device": "/dev/disk1s3",
+    "type": "apfs",
+    "blocks": "1024",
+    "blocks_size": "0"
+  },
+  {
+    "system_id": "jc-sys-004",
+    "path": "/Volumes/Weird",
+    "device": "/dev/disk9s1",
+    "type": "apfs",
+    "blocks": null,
+    "blocks_size": "4096"
+  },
+  {
+    "system_id": "jc-sys-002",
+    "path": "/",
+    "device": "/dev/nvme0n1p2",
+    "type": "ext4",
+    "blocks": "52428800",
+    "blocks_size": "4096"
+  }
+]

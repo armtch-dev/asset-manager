@@ -1,6 +1,6 @@
 [
   {
-    "totalCount": 3,
+    "totalCount": 5,
     "results": [
       {
         "_id": "jc-sys-001",
@@ -40,7 +40,7 @@
     ]
   },
   {
-    "totalCount": 3,
+    "totalCount": 5,
     "results": [
       {
         "_id": "jc-sys-003",
@@ -50,6 +50,42 @@
         "version": "11.0.26100",
         "agentVersion": "1.177.0",
         "lastContact": null,
+        "networkInterfaces": []
+      },
+      {
+        "_id": "jc-sys-004",
+        "displayName": "kai-macbook-air",
+        "hostname": "kai-mba.local",
+        "serialNumber": "FVFXK2QWERTY",
+        "os": "Mac OS X",
+        "version": "15.5",
+        "agentVersion": "1.178.1",
+        "lastContact": "2026-07-12T14:10:00.000Z",
+        "cpu": "Apple M2",
+        "totalMemory": 17179869184,
+        "hardwareModel": "MacBook Air (13-inch, M2, 2022)",
+        "make": "Apple",
+        "networkInterfaces": [
+          {"name": "en0", "family": "mac", "address": "f4:d4:88:12:34:56"}
+        ]
+      }
+    ]
+  },
+  {
+    "totalCount": 5,
+    "results": [
+      {
+        "_id": "jc-sys-005",
+        "displayName": "priya-iphone",
+        "hostname": "Priyas-iPhone",
+        "serialNumber": "F2LXK3ABC123",
+        "os": "iOS 18.5",
+        "version": "18.5",
+        "agentVersion": "1.178.1",
+        "lastContact": "2026-07-13T07:45:00.000Z",
+        "totalMemory": 8589934592,
+        "hardwareModel": "iPhone15,3",
+        "make": "Apple",
         "networkInterfaces": []
       }
     ]

@@ -64,7 +64,7 @@ def _map_device(item: dict) -> ExternalDevice:
         last_contact_at=parse_datetime(item.get("lastSyncDateTime")),
         model=model,
         brand=item.get("manufacturer"),
-        category_hint=guess_category(device_name, model),
+        category_hint=guess_category(item.get("operatingSystem"), device_name, model),
         raw=item,
     )
 

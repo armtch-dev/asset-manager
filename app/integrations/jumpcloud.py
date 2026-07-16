@@ -5,11 +5,11 @@ both paginated with ``limit``/``skip`` against the response ``totalCount``.
 
 Hardware detail (CPU, memory, storage, MACs, vendor/model) is NOT in the base
 ``/api/systems`` payload — it is enriched from the System Insights v2 list
-endpoints (``system_info``, ``disk_info``, ``interface_details``), which return
-bare JSON arrays paginated with ``limit``/``skip`` (no ``totalCount``; a short
-page ends the sweep). When System Insights is disabled or forbidden the sweep
-degrades gracefully: devices still sync with base fields and a warning is
-queued for the sync run log (see ``pop_warnings``).
+endpoints (``system_info``, ``disk_info``, ``interface_details``, ``mounts``),
+which return bare JSON arrays paginated with ``limit``/``skip`` (no
+``totalCount``; a short page ends the sweep). When System Insights is disabled
+or forbidden the sweep degrades gracefully: devices still sync with base fields
+and a warning is queued for the sync run log (see ``pop_warnings``).
 """
 
 from __future__ import annotations
@@ -40,6 +40,10 @@ MAX_MACS = 8
 SYSTEM_INFO_PATH = "/api/v2/systeminsights/system_info"
 DISK_INFO_PATH = "/api/v2/systeminsights/disk_info"
 INTERFACE_DETAILS_PATH = "/api/v2/systeminsights/interface_details"
+MOUNTS_PATH = "/api/v2/systeminsights/mounts"
+
+#: Pseudo-filesystems in the mounts table that never represent real storage.
+_IGNORED_MOUNT_TYPES = ("devfs", "autofs")
 
 #: Statuses meaning "System Insights not available for this tenant/key" rather
 #: than a transient failure; the device sync proceeds with base fields only.
@@ -125,7 +129,7 @@ def _map_device(
             or insights.get("hardwareVendor")
             or insights.get("make")
         ),
-        category_hint=guess_category(item.get("displayName"), model),
+        category_hint=guess_category(item.get("os"), item.get("displayName"), model),
         raw=item,
     )
 
@@ -227,7 +231,7 @@ class JumpCloudConnector:
     def _fetch_insights(
         self, client: httpx.Client, settings: dict
     ) -> tuple[dict[str, dict], dict[str, float], dict[str, list[str]]]:
-        """Sweep the three System Insights endpoints into per-system_id maps."""
+        """Sweep the four System Insights endpoints into per-system_id maps."""
         info: dict[str, dict] = {}
         for row in self._insight_rows(client, settings, SYSTEM_INFO_PATH):
             system_id = row.get("system_id")
@@ -253,6 +257,30 @@ class JumpCloudConnector:
             if size <= 0:
                 continue
             disk_bytes[system_id] = disk_bytes.get(system_id, 0.0) + size
+
+        # osquery's disk_info table is Windows-centric and returns no rows for
+        # macOS, so Macs would sync with empty storage. APFS Macs do report
+        # capacity through the mounts table: the "/" and "/System/Volumes/Data"
+        # mounts both show the size of the shared APFS container, so max() over
+        # a system's mounts is the container capacity — never sum mounts, the
+        # volumes overlap. Used only as a fallback when disk_info has nothing.
+        mount_bytes: dict[str, float] = {}
+        for row in self._insight_rows(client, settings, MOUNTS_PATH):
+            system_id = row.get("system_id")
+            if not system_id:
+                continue
+            if str(row.get("type") or "").strip().lower() in _IGNORED_MOUNT_TYPES:
+                continue
+            try:
+                size = float(row.get("blocks")) * float(row.get("blocks_size"))
+            except (TypeError, ValueError):  # int or numeric string expected
+                continue
+            if size <= 0:
+                continue
+            mount_bytes[system_id] = max(mount_bytes.get(system_id, 0.0), size)
+        for system_id, size in mount_bytes.items():
+            if not disk_bytes.get(system_id):  # absent or zero -> mounts fallback
+                disk_bytes[system_id] = size
 
         macs: dict[str, list[str]] = {}
         for row in self._insight_rows(client, settings, INTERFACE_DETAILS_PATH):
