@@ -744,7 +744,7 @@ def test_sync_creates_person_asset_detail_and_category(db, fake_connector, integ
     asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
     assert asset.source == "fake"
     assert asset.status == "in_stock"
-    assert asset.asset_tag.startswith("IT-")
+    assert re.match(r"^AT-[0-9A-F]{8}$", asset.asset_tag)
     assert asset.serial_number == "SN-001"
 
     category = db.get(Category, asset.category_id)

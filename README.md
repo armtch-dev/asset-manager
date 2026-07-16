@@ -96,6 +96,8 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
 | `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
 | `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`. The repo is private, so a read-only token (`Contents: Read`, or classic `repo`/`public_repo` scope) is required for the check to succeed; without it the footer shows no update indicator. |
+| `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
+| `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
 
 ### Behind a reverse proxy
 

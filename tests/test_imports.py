@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 
 from sqlalchemy import select
 
@@ -92,7 +93,8 @@ def test_import_assets_happy_path(admin_client, db):
     assert first["purchase_date"] == "2026-01-15"
     assert first["cost"] == 1999.50
     second = by_serial["SN-200"]
-    assert second["asset_tag"].startswith("IT-")  # auto-generated when the cell is empty
+    # auto-generated when the cell is empty (random hex tag, not the legacy IT-####)
+    assert re.match(r"^AT-[0-9A-F]{8}$", second["asset_tag"])
     assert second["asset_tag"] != "IT-9001"
 
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "import")).one()

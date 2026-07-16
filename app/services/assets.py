@@ -1,6 +1,11 @@
+import logging
+import re
+import secrets
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_settings
 from app.constants import ASSET_STATUSES
 from app.errors import problem
 from app.models import (
@@ -158,22 +163,50 @@ def _check_unique(
             problem(409, f"Serial number {serial_number!r} is already in use.")
 
 
-TAG_PREFIX = "IT-"
+logger = logging.getLogger(__name__)
+
+DEFAULT_TAG_PREFIX = "AT"
+_TAG_PREFIX_RE = re.compile(r"[A-Za-z0-9]{1,8}")
+#: Bound on the collision-retry loop. With 4 bytes (2^32) of entropy a single
+#: collision is already vanishingly unlikely, so exhausting this is practically
+#: unreachable — it exists only so a pathological state raises instead of looping.
+_MAX_TAG_ATTEMPTS = 10_000
+
+
+def _validated_tag_prefix() -> str:
+    """Return the configured ``ASSET_TAG_PREFIX`` normalized for use in a tag.
+
+    Stripped, uppercased, and required to be 1-8 ASCII alphanumerics; anything
+    else falls back to ``AT`` with a logged warning so a misconfiguration never
+    breaks asset creation.
+    """
+    raw = get_settings().asset_tag_prefix
+    cleaned = (raw or "").strip()
+    if _TAG_PREFIX_RE.fullmatch(cleaned):
+        return cleaned.upper()
+    logger.warning(
+        "Invalid ASSET_TAG_PREFIX %r (expected 1-8 alphanumeric chars); "
+        "falling back to %r.",
+        raw,
+        DEFAULT_TAG_PREFIX,
+    )
+    return DEFAULT_TAG_PREFIX
 
 
 def next_asset_tag(db: Session) -> str:
-    # Derive from existing tag numbers, not the id sequence: Postgres sequences
-    # advance past deleted rows, which would leave gaps (and broke tag
-    # expectations under test churn).
-    tags = db.scalars(
-        select(Asset.asset_tag).where(Asset.asset_tag.like(f"{TAG_PREFIX}%"))
-    ).all()
-    highest = 0
-    for tag in tags:
-        suffix = tag.removeprefix(TAG_PREFIX)
-        if suffix.isdigit():
-            highest = max(highest, int(suffix))
-    return f"{TAG_PREFIX}{highest + 1:04d}"
+    """Generate a unique random asset tag ``<PREFIX>-XXXXXXXX`` (8 hex chars).
+
+    The prefix is validated ``ASSET_TAG_PREFIX`` (default ``AT``). Random hex
+    tags avoid leaking fleet size and never collide with legacy sequential
+    ``IT-####`` tags, which are left untouched. Retries on the astronomically
+    unlikely collision and raises a 500 if it somehow cannot find a free tag.
+    """
+    prefix = _validated_tag_prefix()
+    for _ in range(_MAX_TAG_ATTEMPTS):
+        candidate = f"{prefix}-{secrets.token_hex(4).upper()}"
+        if db.scalar(select(Asset.id).where(Asset.asset_tag == candidate)) is None:
+            return candidate
+    problem(500, "Could not generate a unique asset tag; please retry.")
 
 
 # Backwards-compatible alias (previously private; also used by the sync engine).

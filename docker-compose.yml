@@ -21,6 +21,11 @@ services:
       # SESSION_TTL_HOURS: "72"
       # LOG_LEVEL: info
       # WEB_WORKERS: "1"
+      # Prefix for auto-generated asset tags (e.g. AT-1A2B3C4D); 1-8 alphanumerics.
+      # ASSET_TAG_PREFIX: AT
+      # Organization name shown on the public QR "found device" page + print
+      # labels when an asset has no company set.
+      # ORG_NAME: Acme Inc
       #
       # Behind a reverse proxy terminating TLS, set the public URL + host
       # allowlist, and trust the proxy's forwarded scheme/host headers:

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     update_check: bool = True
     update_check_url: str = "https://api.github.com/repos/armtch-dev/asset-manager/releases/latest"
     update_check_token: str = ""
+    asset_tag_prefix: str = "AT"
+    org_name: str = ""
 
     @property
     def files_dir(self) -> Path:

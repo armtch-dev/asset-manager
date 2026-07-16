@@ -1,7 +1,11 @@
+import re
+
 import pytest
 
 from app.models import Asset
 from tests.helpers import create_asset, create_person
+
+TAG_RE = re.compile(r"^AT-[0-9A-F]{8}$")
 
 
 def _lookup_id(admin_client, prefix: str, name: str) -> int:
@@ -12,12 +16,13 @@ def _lookup_id(admin_client, prefix: str, name: str) -> int:
 
 def test_create_asset_with_auto_tag(admin_client):
     asset = create_asset(admin_client)
-    assert asset["asset_tag"] == "IT-0001"
+    assert TAG_RE.match(asset["asset_tag"])
     assert asset["status"] == "in_stock"
     assert asset["category_name"] == "Laptop"
 
     second = create_asset(admin_client, name="Dell XPS")
-    assert second["asset_tag"] == "IT-0002"
+    assert TAG_RE.match(second["asset_tag"])
+    assert second["asset_tag"] != asset["asset_tag"]  # unique per asset
 
 
 def test_create_asset_with_explicit_tag(admin_client):

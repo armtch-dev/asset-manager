@@ -95,7 +95,7 @@ def test_asset_create_via_web_form(web_admin, db):
     detail = web_admin.get(response.headers["location"])
     assert detail.status_code == 200
     assert "Web Test MacBook" in detail.text
-    assert "IT-" in detail.text  # auto-generated asset tag
+    assert "AT-" in detail.text  # auto-generated asset tag
 
 
 def test_asset_form_validation_error_rerenders(web_admin):

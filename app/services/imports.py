@@ -52,7 +52,7 @@ SPECS: dict[str, ImportSpec] = {
         example=(
             "", "MacBook Pro 14", "Laptop", "in_stock", "good", "Apple", "A2779",
             "C02XL0GHJGH5", "", "", "", "2026-01-15", "1999.00", "USD", "2029-01-15",
-            "", "Left asset_tag empty to auto-generate the next IT-#### tag.",
+            "", "Left asset_tag empty to auto-generate a tag.",
         ),
         lookups={
             "category": (Category, "category_id"),
