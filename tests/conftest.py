@@ -10,6 +10,10 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("ADMIN_EMAIL", "admin@test.local")
 os.environ.setdefault("ADMIN_PASSWORD", "admin-test-password")
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="asset-manager-test-"))
+# base.html renders the update-check footer on every page; default it off so the
+# wider test suite never fires a real background GitHub request. test_updates.py
+# flips it on per-test to exercise the enabled code paths.
+os.environ.setdefault("UPDATE_CHECK", "false")
 
 from app.db import build_engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402

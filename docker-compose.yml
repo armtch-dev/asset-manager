@@ -21,6 +21,13 @@ services:
       # LOG_LEVEL: info
       # WEB_WORKERS: "1"
       #
+      # Sidebar footer update check (GitHub Releases). The repo is private, so
+      # a read-only token is required for it to succeed; without one the
+      # footer just shows the current version with no update indicator.
+      # UPDATE_CHECK: "true"
+      # UPDATE_CHECK_URL: https://api.github.com/repos/armtch-dev/asset-manager/releases/latest
+      # UPDATE_CHECK_TOKEN: ghp_xxxxxxxxxxxxxxxxxxxx
+      #
       # To use Postgres instead of the default SQLite, uncomment the postgres
       # service below and this line:
       # DATABASE_URL: postgresql+psycopg://assets:assets@db:5432/assets

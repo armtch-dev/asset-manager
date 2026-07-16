@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     log_level: str = "info"
     admin_email: str = ""
     admin_password: str = ""
+    update_check: bool = True
+    update_check_url: str = "https://api.github.com/repos/armtch-dev/asset-manager/releases/latest"
+    update_check_token: str = ""
 
     @property
     def files_dir(self) -> Path:

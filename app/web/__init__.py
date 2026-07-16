@@ -19,6 +19,7 @@ from app.constants import (
     LICENSE_STATUSES,
     ROLES,
 )
+from app.services.updates import get_update_status
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -84,6 +85,7 @@ templates.env.globals.update(
     RENEWAL_WARN_DAYS=RENEWAL_WARN_DAYS,
     now=lambda: datetime.now(UTC),
     today=lambda: datetime.now(UTC).date(),
+    get_update_status=get_update_status,
 )
 templates.env.filters.update(
     timeago=timeago,

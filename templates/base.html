@@ -105,6 +105,23 @@
           </button>
         </form>
       </div>
+      {% set upd = get_update_status() %}
+      <div class="mt-2.5 flex items-center justify-center gap-1.5 border-t border-zinc-100 pt-2.5 text-xs text-zinc-500 dark:border-zinc-800/60 lg:justify-start">
+        <span class="hidden text-zinc-400 dark:text-zinc-600 lg:inline">v{{ upd.current }}</span>
+        {% if upd.state == 'up_to_date' %}
+        <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Up to date">
+          {{ icon('check', 'h-3 w-3') }}
+          <span class="hidden lg:inline">Up to date</span>
+        </span>
+        {% elif upd.state == 'update_available' %}
+        <a href="https://github.com/armtch-dev/asset-manager/releases" target="_blank" rel="noopener noreferrer"
+           class="inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400"
+           title="{{ upd.latest }} available">
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
+          <span class="hidden lg:inline">{{ upd.latest }} available</span>
+        </a>
+        {% endif %}
+      </div>
     </div>
   </aside>
 

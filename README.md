@@ -90,6 +90,9 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | — | If set and no users exist, seed the first admin on startup. |
 | `ENVIRONMENT` | `production` (image) / `development` (local) | Controls dev conveniences (schema bootstrap, auto secret). |
 | `WEB_WORKERS` | `1` | Number of uvicorn workers in the container. |
+| `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
+| `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
+| `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`. The repo is private, so a read-only token (`Contents: Read`, or classic `repo`/`public_repo` scope) is required for the check to succeed; without it the footer shows no update indicator. |
 
 ## API authentication
 
