@@ -9,7 +9,6 @@
       ('CPU', detail.cpu or '—', false),
       ('Memory', (detail.memory_gb | round(1) ~ ' GB') if detail.memory_gb else '—', false),
       ('Storage', (detail.storage_gb | round(1) ~ ' GB') if detail.storage_gb else '—', false),
-      ('Agent version', detail.agent_version or '—', true),
       ('Last contact', detail.last_contact_at | timeago, false),
     ] %}
     {% for label, value, mono in rows %}

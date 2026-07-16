@@ -211,8 +211,10 @@ class Connector(Protocol):
   `computer_detail.raw`.
 - **JumpCloud:** REST API v1/v2, `x-api-key` header. Devices from `/api/systems`
   (paginated), users from `/api/systemusers`. Map serial → asset match; hostname, OS/
-  version, `systemInsights` hardware fields (CPU, memory, storage), MAC addresses, agent
-  version, last contact → `computer_detail`.
+  version, agent version, last contact → `computer_detail`; CPU, memory, storage, MACs
+  and vendor/model enriched from the System Insights v2 endpoints (`system_info`,
+  `disk_info`, `interface_details`). If System Insights is unavailable, devices still
+  sync with base fields and the run log records a warning.
 - **Intune:** Microsoft Graph via MSAL client-credentials flow (tenant id, client id, client
   secret; `DeviceManagementManagedDevices.Read.All`). Devices from
   `/v1.0/deviceManagement/managedDevices`, users from `/v1.0/users` if permitted.

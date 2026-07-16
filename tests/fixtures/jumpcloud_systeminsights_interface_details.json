@@ -1,0 +1,51 @@
+[
+  {
+    "system_id": "jc-sys-001",
+    "interface": "en0",
+    "mac": "A4:83:E7:11:22:33",
+    "type": 6,
+    "mtu": 1500
+  },
+  {
+    "system_id": "jc-sys-001",
+    "interface": "awdl0",
+    "mac": "00:00:00:00:00:00",
+    "type": 6,
+    "mtu": 1484
+  },
+  {
+    "system_id": "jc-sys-001",
+    "interface": "lo0",
+    "mac": "",
+    "type": 24,
+    "mtu": 16384
+  },
+  {
+    "system_id": "jc-sys-001",
+    "interface": "en5",
+    "mac": "a4-83-e7-aa-bb-cc",
+    "type": 6,
+    "mtu": 1500
+  },
+  {
+    "system_id": "jc-sys-002",
+    "interface": "eth0",
+    "mac": "3c:ec:ef:44:55:66",
+    "type": 6,
+    "mtu": 1500
+  },
+  {
+    "system_id": "jc-sys-002",
+    "interface": "eth0",
+    "mac": "3c:ec:ef:44:55:66",
+    "type": 6,
+    "mtu": 1500
+  },
+  {
+    "system_id": "jc-sys-002",
+    "interface": "wlan0",
+    "mac": "3C-EC-EF-77-88-99",
+    "type": 6,
+    "mtu": 1500
+  }
+]

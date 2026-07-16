@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import scheduler as scheduler_module
 from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
+from app.integrations import jumpcloud as jumpcloud_module
 from app.integrations.base import ExternalDevice, ExternalUser
 from app.integrations.intune import IntuneConnector
 from app.integrations.jumpcloud import JumpCloudConnector
@@ -39,13 +40,32 @@ def test_settings_encryption_round_trip():
 # --- JumpCloud connector mapping ------------------------------------------------
 
 
-def jumpcloud_client() -> tuple[httpx.Client, list[str]]:
+INSIGHTS_FIXTURES = {
+    "/api/v2/systeminsights/system_info": "jumpcloud_systeminsights_system_info.json",
+    "/api/v2/systeminsights/disk_info": "jumpcloud_systeminsights_disk_info.json",
+    "/api/v2/systeminsights/interface_details": "jumpcloud_systeminsights_interface_details.json",
+}
+
+
+def jumpcloud_client(
+    insights_failures: dict[str, int] | None = None,
+) -> tuple[httpx.Client, list[str]]:
     systems_pages = load_fixture("jumpcloud_systems.json")
     users_pages = load_fixture("jumpcloud_users.json")
+    insights_rows = {path: load_fixture(name) for path, name in INSIGHTS_FIXTURES.items()}
     api_keys: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         api_keys.append(request.headers.get("x-api-key", ""))
+        if request.url.path in insights_rows:
+            status = (insights_failures or {}).get(request.url.path)
+            if status is not None:
+                return httpx.Response(status)
+            # System Insights v2 list endpoints return a bare JSON array
+            # (no totalCount); slice the flat fixture by limit/skip.
+            skip = int(request.url.params.get("skip", 0))
+            limit = int(request.url.params.get("limit", 100))
+            return httpx.Response(200, json=insights_rows[request.url.path][skip : skip + limit])
         if request.url.path == "/api/systems":
             pages = systems_pages
         elif request.url.path == "/api/systemusers":
@@ -66,13 +86,18 @@ def jumpcloud_client() -> tuple[httpx.Client, list[str]]:
     return client, api_keys
 
 
-def test_jumpcloud_devices_mapping_and_pagination():
+def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
+    # PAGE_SIZE=2 forces every endpoint to paginate; the insights fixtures then
+    # serve full pages followed by a short page (e.g. interface_details: 2+2+2+1),
+    # proving the bare-array pagination loop terminates without a totalCount.
+    monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
     client, api_keys = jumpcloud_client()
     connector = JumpCloudConnector(client=client)
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
 
     assert [d.external_id for d in devices] == ["jc-sys-001", "jc-sys-002", "jc-sys-003"]
     assert api_keys and all(key == "jc-key" for key in api_keys)
+    assert connector.pop_warnings() == []
 
     mac = devices[0]
     assert mac.serial_number == "C02XL0GYJGH5"
@@ -81,26 +106,60 @@ def test_jumpcloud_devices_mapping_and_pagination():
     assert mac.os == "Mac OS X"
     assert mac.os_version == "14.5"
     assert mac.cpu == "Apple M3 Pro"
-    assert mac.memory_gb == 18.0  # 19327352832 bytes
-    assert mac.mac_addresses == ["a4:83:e7:11:22:33"]
+    assert mac.memory_gb == 18.0  # insights physical_memory 19327352832 (int)
+    assert mac.storage_gb == 462.4  # two insights disks summed: 494384795648 + 2147483648
+    # Insights MACs: zero MAC and blank dropped, dash-separated normalized.
+    assert mac.mac_addresses == ["a4:83:e7:11:22:33", "a4:83:e7:aa:bb:cc"]
     assert mac.agent_version == "1.178.1"
     assert mac.last_contact_at == datetime(2026, 7, 10, 8, 30, tzinfo=UTC)
     assert mac.model == "MacBook Pro (14-inch, Nov 2023)"
-    assert mac.brand == "Apple"
+    assert mac.brand == "Apple"  # blank insights hardware_vendor falls back to base "make"
     assert mac.category_hint == "Laptop"
     assert mac.raw["_id"] == "jc-sys-001"
 
     tower = devices[1]
-    assert tower.cpu == "AMD Ryzen 9 7950X"
-    assert tower.memory_gb == 64.0
+    assert tower.cpu == "AMD Ryzen 9 7950X 16-Core Processor"  # insights beats base "processor"
+    assert tower.memory_gb == 64.0  # numeric-string physical_memory "68719476736"
+    assert tower.storage_gb == 953.9  # string disk_size; zero-size and repeated disk ignored
+    assert tower.mac_addresses == ["3c:ec:ef:44:55:66", "3c:ec:ef:77:88:99"]  # dupe dropped
+    assert tower.brand == "LENOVO"
+    assert tower.model == "30GSCTO1WW"
     assert tower.category_hint == "Desktop"
 
-    # Edge case: no serial number, never contacted.
+    # Edge case: no serial number, never contacted, absent from System Insights.
     loaner = devices[2]
     assert loaner.serial_number is None
     assert loaner.last_contact_at is None
     assert loaner.memory_gb is None
+    assert loaner.storage_gb is None
+    assert loaner.mac_addresses == []
+    assert loaner.brand is None
     assert loaner.category_hint == "Laptop"
+
+
+def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
+    client, _ = jumpcloud_client(
+        insights_failures={"/api/v2/systeminsights/system_info": 403}
+    )
+    connector = JumpCloudConnector(client=client)
+    devices = list(connector.fetch_devices({"api_key": "jc-key"}))
+
+    # Devices still sync; system_info fields fall back to the base payload.
+    assert [d.external_id for d in devices] == ["jc-sys-001", "jc-sys-002", "jc-sys-003"]
+    mac = devices[0]
+    assert mac.cpu == "Apple M3 Pro"  # base payload
+    assert mac.memory_gb == 18.0  # base totalMemory
+    assert mac.brand == "Apple"
+    assert mac.model == "MacBook Pro (14-inch, Nov 2023)"
+    assert mac.storage_gb == 462.4  # disk_info endpoint still worked
+    assert mac.mac_addresses == ["a4:83:e7:11:22:33", "a4:83:e7:aa:bb:cc"]
+
+    warnings = connector.pop_warnings()
+    assert warnings == [
+        "System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
+        "Enable System Insights in JumpCloud."
+    ]
+    assert connector.pop_warnings() == []  # drained by the first read
 
 
 def test_jumpcloud_users_mapping_skips_users_without_email():
@@ -215,6 +274,7 @@ class FakeConnector:
     def __init__(self):
         self.devices: list[ExternalDevice] = []
         self.users: list[ExternalUser] = []
+        self.warnings: list[str] = []
         self.device_error: Exception | None = None
 
     def test_connection(self, settings: dict) -> tuple[bool, str]:
@@ -227,6 +287,10 @@ class FakeConnector:
         yield from self.devices
         if self.device_error is not None:
             raise self.device_error
+
+    def pop_warnings(self) -> list[str]:
+        warnings, self.warnings = self.warnings, []
+        return warnings
 
 
 @pytest.fixture()
@@ -394,6 +458,24 @@ def test_missing_upstream_flag_set_and_cleared(db, fake_connector, integration):
     assert "missing_upstream" not in asset.custom_fields
     assert back.updated_count == 1
     assert db.scalar(select(Asset).where(Asset.deleted_at.isnot(None))) is None  # no deletions
+
+
+def test_connector_warnings_reach_the_sync_run_log(db, fake_connector, integration):
+    fake_connector.devices = [make_device()]
+    fake_connector.warnings = [
+        "System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
+        "Enable System Insights in JumpCloud."
+    ]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"  # warnings never fail the run
+    assert run.created_count == 1
+    assert "warning: System Insights unavailable (HTTP 403)" in run.log
+
+    # Warnings were drained; a clean follow-up run logs none.
+    second = run_sync(db, integration)
+    assert "warning:" not in second.log
 
 
 def test_connector_error_marks_run_error_without_raising(db, fake_connector, integration):

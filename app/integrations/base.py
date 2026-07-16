@@ -55,6 +55,15 @@ class ExternalUser:
 
 
 class Connector(Protocol):
+    """Provider connector protocol.
+
+    Optional extension (deliberately not part of the required protocol so
+    simple connectors can omit it): ``pop_warnings() -> list[str]`` returns and
+    clears non-fatal warnings accumulated by the last fetch (e.g. a degraded
+    provider endpoint). The sync engine reads it via ``getattr`` after the
+    device phase and appends each warning to the sync run log.
+    """
+
     provider: str
 
     def test_connection(self, settings: dict) -> tuple[bool, str]: ...

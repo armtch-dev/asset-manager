@@ -95,6 +95,10 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         for device in connector.fetch_devices(settings):
             seen.add(device.external_id)
             _upsert_asset(db, integration.provider, device, run, lines)
+        # Optional connector extension (see app.integrations.base.Connector):
+        # surface non-fatal fetch warnings in the run log.
+        for warning in getattr(connector, "pop_warnings", lambda: [])():
+            lines.append(f"warning: {warning}")
         _reconcile_missing(db, integration.provider, seen, run, lines)
         run.status = "success"
     except Exception as exc:  # noqa: BLE001 - a failed sync must never crash the app

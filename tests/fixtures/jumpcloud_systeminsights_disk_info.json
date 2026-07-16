@@ -1,0 +1,42 @@
+[
+  {
+    "system_id": "jc-sys-001",
+    "id": "disk0",
+    "name": "APPLE SSD AP0512Z",
+    "disk_size": 494384795648,
+    "partitions": 3,
+    "type": "Internal"
+  },
+  {
+    "system_id": "jc-sys-001",
+    "id": "disk3",
+    "name": "Apple Recovery",
+    "disk_size": 2147483648,
+    "partitions": 1,
+    "type": "Internal"
+  },
+  {
+    "system_id": "jc-sys-002",
+    "id": "nvme0n1",
+    "name": "Samsung SSD 980 PRO 1TB",
+    "disk_size": "1024209543168",
+    "partitions": 2,
+    "type": "Internal"
+  },
+  {
+    "system_id": "jc-sys-002",
+    "id": "mmcblk0",
+    "name": "SD Card Reader",
+    "disk_size": "0",
+    "partitions": 0,
+    "type": "Removable"
+  },
+  {
+    "system_id": "jc-sys-002",
+    "id": "nvme0n1",
+    "name": "Samsung SSD 980 PRO 1TB",
+    "disk_size": "1024209543168",
+    "partitions": 2,
+    "type": "Internal"
+  }
+]

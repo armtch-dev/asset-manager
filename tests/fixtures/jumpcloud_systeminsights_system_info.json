@@ -1,0 +1,24 @@
+[
+  {
+    "system_id": "jc-sys-001",
+    "collection_time": "2026-07-10T08:29:41.000Z",
+    "hostname": "aria-mbp.local",
+    "cpu_brand": "Apple M3 Pro",
+    "cpu_type": "arm64e",
+    "physical_memory": 19327352832,
+    "hardware_vendor": "  ",
+    "hardware_model": "MacBook Pro (14-inch, Nov 2023)",
+    "hardware_serial": "C02XL0GYJGH5"
+  },
+  {
+    "system_id": "jc-sys-002",
+    "collection_time": "2026-07-11T22:04:12.000Z",
+    "hostname": "build01",
+    "cpu_brand": "AMD Ryzen 9 7950X 16-Core Processor",
+    "cpu_type": "x86_64",
+    "physical_memory": "68719476736",
+    "hardware_vendor": "LENOVO",
+    "hardware_model": "30GSCTO1WW",
+    "hardware_serial": "PF3XYZ99"
+  }
+]
