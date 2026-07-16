@@ -441,3 +441,21 @@ Replace the current Settings IA with two areas:
 ### 13.7 Release
 All features land as individual commits with tests; VERSION → 0.2.0 on the final commit;
 README updated (2FA, imports, webhooks, admin portal).
+
+### 13.8 Retheme to the approved color palette (runs LAST, before release)
+Palette (colorhunt.co/palette/82aae391d8e4bfeaf5eafdfc):
+`#82AAE3` (brand blue) · `#91D8E4` (cyan) · `#BFEAF5` (pale cyan) · `#EAFDFC` (mist).
+- Tailwind config gains a `brand` scale: 50 `#EAFDFC`, 100 `#BFEAF5`, 300 `#91D8E4`,
+  400 `#82AAE3`, plus **derived darker steps** (500/600/700, same hue family) because the
+  given colors are too light for accessible text/buttons — primary buttons and links use
+  the derived 600/700 with white text meeting WCAG AA; the raw palette colors are used
+  for fills, tints, active-nav backgrounds, focus rings, stat accents, and badges.
+- Light mode: page bg `brand-50` instead of zinc-50; cards stay white; borders take a
+  subtle brand tint where zinc-200 is used today. Dark mode: keep zinc-900/950 surfaces,
+  swap emerald accents for brand-300/400.
+- Replace ALL emerald chrome (buttons, active nav, focus, toggles, login, "current"
+  chips) app-wide including screens added in 13.2–13.6. **Semantic colors stay
+  semantic:** status badges (assigned=blue, in_stock=emerald, in_repair=amber,
+  retired=zinc, disposed/lost=red), contract badges, error/success banners keep their
+  hues so meaning isn't lost.
+- Rebuild static/css/app.css; verify both themes on every page.
