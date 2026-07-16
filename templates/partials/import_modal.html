@@ -1,0 +1,65 @@
+{% from "partials/_macros.html" import icon, error_banner %}
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
+     x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
+     @click.self="document.getElementById('modal').innerHTML = ''">
+  <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+    <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Import {{ entity_label }} from CSV</h2>
+      <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+    <form hx-post="/import/{{ entity }}" hx-target="#modal" hx-swap="innerHTML"
+          hx-encoding="multipart/form-data" class="space-y-4 p-5">
+      {% if error %}{{ error_banner(error) }}{% endif %}
+
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        Upload a UTF-8 CSV matching the
+        <a href="/api/v1/import/{{ entity }}/template.csv"
+           class="font-medium text-emerald-600 hover:underline dark:text-emerald-400">template</a>.
+        Lookup columns take names, dates are YYYY-MM-DD, and the whole file is imported
+        only when every row is valid.
+      </p>
+
+      {% if errors %}
+      <div class="rounded-lg border border-red-200 dark:border-red-500/30">
+        <p class="border-b border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+          {{ errors | length }} problem{{ 's' if errors | length != 1 }} found &mdash; nothing was imported. Fix the rows below and re-upload.
+        </p>
+        <div class="max-h-64 overflow-y-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="sticky top-0 bg-zinc-50 text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
+              <tr>
+                <th class="px-3 py-1.5 font-medium">Row</th>
+                <th class="px-3 py-1.5 font-medium">Field</th>
+                <th class="px-3 py-1.5 font-medium">Problem</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {% for err in errors %}
+              <tr>
+                <td class="px-3 py-1.5 tabular-nums text-zinc-500 dark:text-zinc-400">{{ err.row }}</td>
+                <td class="px-3 py-1.5 font-mono text-zinc-700 dark:text-zinc-300">{{ err.field }}</td>
+                <td class="px-3 py-1.5 text-zinc-700 dark:text-zinc-300">{{ err.message }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
+
+      <div>
+        <label for="import-file" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">CSV file <span class="text-red-500">*</span></label>
+        <input id="import-file" name="file" type="file" accept=".csv,text/csv" required
+               class="block w-full text-sm text-zinc-600 file:mr-3 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 hover:file:bg-zinc-50 dark:text-zinc-400 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-200 dark:hover:file:bg-zinc-700">
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-1">
+        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
+        <button type="submit" class="btn-primary">{{ icon('upload', 'h-4 w-4') }} Import</button>
+      </div>
+    </form>
+  </div>
+</div>

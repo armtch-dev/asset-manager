@@ -6,6 +6,9 @@
 
 {% block page_actions %}
   {% if user.role == 'admin' %}
+  <button type="button" class="btn-secondary" hx-get="/import/people" hx-target="#modal" hx-swap="innerHTML">
+    {{ icon('upload', 'h-4 w-4') }} Import CSV
+  </button>
   <a href="/people/new" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} New person</a>
   {% endif %}
 {% endblock %}

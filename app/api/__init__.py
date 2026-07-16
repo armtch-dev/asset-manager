@@ -5,6 +5,7 @@ from app.api import (
     attachments,
     auth,
     export,
+    imports,
     integrations,
     licenses,
     lookups,
@@ -20,5 +21,6 @@ api_router.include_router(licenses.router, prefix="/licenses", tags=["licenses"]
 api_router.include_router(lookups.router, tags=["lookups"])
 api_router.include_router(stats.router, tags=["stats"])
 api_router.include_router(export.router, tags=["export"])
+api_router.include_router(imports.router, tags=["import"])
 api_router.include_router(attachments.router, tags=["attachments"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])

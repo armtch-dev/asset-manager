@@ -7,6 +7,7 @@ from app.web import (
     assets,
     auth,
     dashboard,
+    imports,
     integrations,
     licenses,
     people,
@@ -18,6 +19,7 @@ web_router.include_router(dashboard.router)
 web_router.include_router(assets.router)
 web_router.include_router(people.router)
 web_router.include_router(licenses.router)
+web_router.include_router(imports.router)
 web_router.include_router(integrations.router)
 web_router.include_router(admin.router)
 web_router.include_router(admin.redirect_router)
