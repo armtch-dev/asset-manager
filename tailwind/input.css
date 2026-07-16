@@ -22,6 +22,54 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
   }
+
+  /* Visible keyboard focus on every interactive element (ux-review C1).
+     Ring is drawn with box-shadow (offset gap + 2px brand ring) so it needs no
+     Tailwind ring utilities; the transparent outline keeps an indicator in
+     forced-colors/high-contrast mode. Scoped to :focus-visible so plain mouse
+     clicks never flash a ring. Text inputs using .input keep their existing
+     inset focus ring — its higher-specificity utilities override this shadow. */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  [role="button"]:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-secondary:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow:
+      0 0 0 2px #fff,
+      0 0 0 4px theme(colors.brand.500); /* 3.23:1 vs the white gap — clears WCAG 1.4.11 */
+  }
+  .dark a:focus-visible,
+  .dark button:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible,
+  .dark textarea:focus-visible,
+  .dark summary:focus-visible,
+  .dark [role="button"]:focus-visible,
+  .dark .btn-primary:focus-visible,
+  .dark .btn-secondary:focus-visible,
+  .dark .btn-danger:focus-visible {
+    box-shadow:
+      0 0 0 2px theme(colors.zinc.900),
+      0 0 0 4px theme(colors.brand.300);
+  }
+
+  /* Brand accent for checks/radios everywhere, aligning the two checkbox
+     styles found in templates (accent-brand-600 vs. no-op text-brand-600). */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: theme(colors.brand.600);
+  }
+  .dark input[type="checkbox"],
+  .dark input[type="radio"] {
+    accent-color: theme(colors.brand.400);
+  }
 }
 
 @layer components {
@@ -31,22 +79,22 @@
       focus:ring-brand-400/30 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100
       dark:placeholder:text-zinc-500 dark:focus:border-brand-400;
   }
+  /* Buttons rely on the global base-layer :focus-visible ring; the old focus:
+     ring utilities fired on mouse click as well, so they were removed. */
   .btn-primary {
     @apply inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-medium
-      text-white transition-colors hover:bg-brand-700 focus:outline-none focus:ring-2
-      focus:ring-brand-400/50 disabled:cursor-not-allowed disabled:opacity-50;
+      text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed
+      disabled:opacity-50;
   }
   .btn-secondary {
     @apply inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2
-      text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-50 focus:outline-none
-      focus:ring-2 focus:ring-brand-400/40 dark:border-zinc-800 dark:bg-zinc-900
-      dark:text-zinc-300 dark:hover:bg-zinc-800;
+      text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800
+      dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800;
   }
   .btn-danger {
     @apply inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3.5 py-2
-      text-sm font-medium text-red-600 transition-colors hover:bg-red-50 focus:outline-none
-      focus:ring-2 focus:ring-red-500/30 dark:border-red-500/30 dark:bg-zinc-900
-      dark:text-red-400 dark:hover:bg-red-500/10;
+      text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:border-red-500/30
+      dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-500/10;
   }
   .card {
     @apply rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900;
@@ -57,4 +105,59 @@
   .td {
     @apply px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Loading indicators (ux-review C3). Deliberately OUTSIDE @layer: no template
+   references these classes yet (they are wired up separately), and Tailwind v3
+   tree-shakes unused custom classes declared inside layers.
+--------------------------------------------------------------------------- */
+
+/* Inline 1em CSS spinner: 2px currentColor arc, spins; no SVG needed. */
+.spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: spinner-rotate 0.6s linear infinite;
+}
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Reduced motion: swap the rotation for a gentle opacity pulse. */
+@keyframes spinner-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    border-right-color: currentColor;
+    animation: spinner-pulse 1.5s ease-in-out infinite;
+  }
+}
+
+/* htmx plumbing: an .htmx-indicator fades in while its request is in flight. */
+.htmx-indicator {
+  opacity: 0;
+  transition: opacity 0.15s ease-in;
+}
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+}
+
+/* Dim + freeze a swap target while its htmx request is in flight. */
+.busy-dim {
+  transition: opacity 0.15s ease-in;
+}
+.htmx-request .busy-dim,
+.htmx-request.busy-dim {
+  opacity: 0.5;
+  pointer-events: none;
 }
