@@ -6,13 +6,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
-from app.constants import ASSET_STATUSES
+from app.constants import ASSET_CONDITIONS, ASSET_STATUSES
 from app.errors import problem
 from app.models import (
     Asset,
     Assignment,
     AuditLog,
     Category,
+    Company,
     ComputerDetail,
     Location,
     Person,
@@ -369,28 +370,45 @@ def bulk_update(
     status: str | None = None,
     category_id: int | None = None,
     location_id: int | None = None,
+    company_id: int | None = None,
+    condition: str | None = None,
 ) -> dict[str, int]:
-    """Apply status/category/location to many assets at once, with per-asset audit.
+    """Apply status/category/location/company/condition to many assets at once,
+    with per-asset audit.
 
     Rules (all surfaced as problem+json):
       * at least one field required                              -> 400
       * missing / soft-deleted target ids                        -> 404
-      * category_id / location_id must exist                     -> 404
+      * category_id / location_id / company_id must exist        -> 404
       * status must be a known asset status                      -> 422
+      * condition must be a known asset condition                -> 422
       * status == "assigned" (assign flow only)                  -> 409
       * in_stock/retired/disposed/lost on an actively-assigned
         asset (must be returned first) -> 409 listing the tags
     """
-    if status is None and category_id is None and location_id is None:
-        problem(400, "Provide at least one of status, category_id, or location_id.")
+    if (
+        status is None
+        and category_id is None
+        and location_id is None
+        and company_id is None
+        and condition is None
+    ):
+        problem(
+            400,
+            "Provide at least one of status, category_id, location_id, company_id, or condition.",
+        )
     if status is not None and status not in ASSET_STATUSES:
         problem(422, f"Unknown status {status!r}.")
     if status == "assigned":
         problem(409, "Bulk status change to 'assigned' is not allowed; use the assign flow.")
+    if condition is not None and condition not in ASSET_CONDITIONS:
+        problem(422, f"Unknown condition {condition!r}.")
     if category_id is not None and db.get(Category, category_id) is None:
         problem(404, f"Category {category_id} not found.")
     if location_id is not None and db.get(Location, location_id) is None:
         problem(404, f"Location {location_id} not found.")
+    if company_id is not None and db.get(Company, company_id) is None:
+        problem(404, f"Company {company_id} not found.")
 
     assets = _load_bulk_targets(db, ids, include_deleted=False)
 
@@ -421,6 +439,10 @@ def bulk_update(
                 }
         if location_id is not None:
             data["location_id"] = location_id
+        if company_id is not None:
+            data["company_id"] = company_id
+        if condition is not None:
+            data["condition"] = condition
 
         before = {key: getattr(asset, key) for key in data}
         diff = build_diff(before, data)

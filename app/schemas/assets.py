@@ -107,6 +107,8 @@ class BulkUpdateRequest(BaseModel):
     status: AssetStatus | None = None
     category_id: int | None = None
     location_id: int | None = None
+    company_id: int | None = None
+    condition: AssetCondition | None = None
 
 
 class BulkDeleteRequest(BaseModel):

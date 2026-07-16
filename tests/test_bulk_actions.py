@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import select
 
-from app.models import Asset, AuditLog, Category, Location, Person, User
+from app.models import Asset, AuditLog, Category, Company, Location, Person, User
 from app.schemas.assets import AssetCreate
 from app.services import assets as service
 from app.services import sync
@@ -32,6 +32,13 @@ def _make_location(db, name: str = "HQ") -> Location:
     db.add(loc)
     db.commit()
     return loc
+
+
+def _make_company(db, name: str = "Acme Inc") -> Company:
+    company = Company(name=name)
+    db.add(company)
+    db.commit()
+    return company
 
 
 def _assign(db, asset: Asset) -> None:
@@ -103,6 +110,70 @@ def test_bulk_update_combined(db):
     assert result == {"updated": 1, "skipped": 0}
     fresh = db.get(Asset, a.id)
     assert (fresh.status, fresh.category_id, fresh.location_id) == ("in_repair", monitor, loc.id)
+
+
+def test_bulk_update_company_only(db):
+    a = _make_asset(db, "A")
+    company = _make_company(db)
+    result = service.bulk_update(db, [a.id], ACTOR, company_id=company.id)
+    assert result == {"updated": 1, "skipped": 0}
+    assert db.get(Asset, a.id).company_id == company.id
+
+
+def test_bulk_update_company_is_audited(db):
+    a = _make_asset(db, "A")
+    company = _make_company(db)
+    service.bulk_update(db, [a.id], ACTOR, company_id=company.id)
+    updates = _audit_updates(db, a.id)
+    assert len(updates) == 1
+    assert updates[0].diff["after"]["company_id"] == company.id
+
+
+def test_bulk_update_condition_only(db):
+    a = _make_asset(db, "A")
+    result = service.bulk_update(db, [a.id], ACTOR, condition="good")
+    assert result == {"updated": 1, "skipped": 0}
+    assert db.get(Asset, a.id).condition == "good"
+
+
+def test_bulk_update_bad_company_404(db):
+    a = _make_asset(db, "A")
+    with pytest.raises(Exception) as exc:
+        service.bulk_update(db, [a.id], ACTOR, company_id=999999)
+    assert exc.value.status_code == 404
+
+
+def test_bulk_update_bad_condition_422(db):
+    a = _make_asset(db, "A")
+    with pytest.raises(Exception) as exc:
+        service.bulk_update(db, [a.id], ACTOR, condition="pristine")
+    assert exc.value.status_code == 422
+
+
+def test_bulk_update_all_five_fields(db):
+    a = _make_asset(db, "A")
+    loc = _make_location(db)
+    company = _make_company(db)
+    monitor = _category_id(db, "Monitor")
+    result = service.bulk_update(
+        db,
+        [a.id],
+        ACTOR,
+        status="in_repair",
+        category_id=monitor,
+        location_id=loc.id,
+        company_id=company.id,
+        condition="fair",
+    )
+    assert result == {"updated": 1, "skipped": 0}
+    fresh = db.get(Asset, a.id)
+    assert (
+        fresh.status,
+        fresh.category_id,
+        fresh.location_id,
+        fresh.company_id,
+        fresh.condition,
+    ) == ("in_repair", monitor, loc.id, company.id, "fair")
 
 
 def test_bulk_update_no_field_400(db):
@@ -366,6 +437,25 @@ def test_api_bulk_update_happy(admin_client):
     assert admin_client.get(f"/api/v1/assets/{a['id']}").json()["status"] == "in_repair"
 
 
+def test_api_bulk_update_accepts_company_and_condition(admin_client):
+    a = create_asset(admin_client, name="A")
+    b = create_asset(admin_client, name="B")
+    company = admin_client.post("/api/v1/companies", json={"name": "Globex"}).json()
+    response = admin_client.post(
+        "/api/v1/assets/bulk",
+        json={
+            "ids": [a["id"], b["id"]],
+            "company_id": company["id"],
+            "condition": "good",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"updated": 2, "skipped": 0}
+    detail = admin_client.get(f"/api/v1/assets/{a['id']}").json()
+    assert detail["company_id"] == company["id"]
+    assert detail["condition"] == "good"
+
+
 def test_api_bulk_delete_happy(admin_client):
     a = create_asset(admin_client, name="A")
     b = create_asset(admin_client, name="B")
@@ -556,6 +646,29 @@ def test_web_bulk_bar_has_assign_control(web_admin):
     assert 'name="person_id"' in response.text
     # Active person appears as an option in the bulk assign select.
     assert person["full_name"] in response.text
+
+
+def test_web_bulk_bar_has_company_and_condition_selects(web_admin):
+    create_asset(web_admin, name="Selectable")
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    assert 'name="company_id"' in response.text
+    assert 'name="condition"' in response.text
+    # Condition options are humanized from ASSET_CONDITIONS.
+    assert "Good" in response.text
+
+
+def test_web_bulk_update_sets_company_and_condition(web_admin, db):
+    a = create_asset(web_admin, name="Edited")
+    company = _make_company(db)
+    response = web_admin.post(
+        "/assets/bulk",
+        data={"ids": [a["id"]], "company_id": company.id, "condition": "poor"},
+    )
+    assert response.status_code == 200, response.text
+    fresh = db.get(Asset, a["id"])
+    assert fresh.company_id == company.id
+    assert fresh.condition == "poor"
 
 
 def test_web_bulk_assign_updates_rows_to_assigned_badge(web_admin):

@@ -205,6 +205,8 @@ async def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin) ->
             status=form.get("status") or None,
             category_id=_int_or_none(form.get("category_id", "")),
             location_id=_int_or_none(form.get("location_id", "")),
+            company_id=_int_or_none(form.get("company_id", "")),
+            condition=form.get("condition") or None,
         )
     except HTTPException as exc:
         return _bulk_error(request, exc)

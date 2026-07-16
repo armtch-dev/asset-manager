@@ -82,6 +82,8 @@ def bulk_update_assets(
             status=payload.status,
             category_id=payload.category_id,
             location_id=payload.location_id,
+            company_id=payload.company_id,
+            condition=payload.condition,
         )
     )
 

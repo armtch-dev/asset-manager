@@ -96,57 +96,94 @@
      Alpine's x-show sets display explicitly in both directions, so it still
      opens normally once bound. #}
   <div id="bulk-bar" x-show="selected.length > 0" x-cloak style="display: none"
-       class="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-brand-300 bg-white px-4 py-3 shadow-lg dark:border-brand-500/40 dark:bg-zinc-900">
-    <span class="text-sm font-medium text-zinc-700 dark:text-zinc-200">
-      <span x-text="selected.length"></span>
-      <span x-text="selected.length === 1 ? 'asset' : 'assets'"></span> selected
-    </span>
-    <span class="h-5 w-px bg-zinc-200 dark:bg-zinc-700"></span>
-    <select name="person_id" aria-label="Assign to person" class="input h-9 w-44 py-0 text-sm">
-      <option value="">Assign to…</option>
-      {% for person in people %}
-      <option value="{{ person.id }}">{{ person.full_name }}</option>
-      {% endfor %}
-    </select>
-    <button type="button" class="btn-primary"
-            hx-post="/assets/bulk-assign" hx-target="#assets-table" hx-swap="outerHTML"
-            hx-include="input[name='ids']:checked, #bulk-bar select[name='person_id']">
-      <span class="spinner htmx-indicator"></span>{{ icon('user', 'h-4 w-4') }} Assign
-    </button>
-    <span class="h-5 w-px bg-zinc-200 dark:bg-zinc-700"></span>
-    <select name="status" aria-label="Set status" class="input h-9 w-36 py-0 text-sm">
-      <option value="">Status…</option>
-      {% for s in ASSET_STATUSES if s != 'assigned' %}
-      <option value="{{ s }}">{{ s | humanize }}</option>
-      {% endfor %}
-    </select>
-    <select name="category_id" aria-label="Set category" class="input h-9 w-40 py-0 text-sm">
-      <option value="">Category…</option>
-      {% for cat in categories %}
-      <option value="{{ cat.id }}">{{ cat.name }}</option>
-      {% endfor %}
-    </select>
-    <select name="location_id" aria-label="Set location" class="input h-9 w-40 py-0 text-sm">
-      <option value="">Location…</option>
-      {% for loc in locations %}
-      <option value="{{ loc.id }}">{{ loc.name }}</option>
-      {% endfor %}
-    </select>
-    <button type="button" class="btn-primary"
-            hx-post="/assets/bulk" hx-target="#assets-table" hx-swap="outerHTML"
-            hx-include="input[name='ids']:checked, #bulk-bar select">
-      <span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Apply
-    </button>
-    <button type="button" class="btn-danger"
-            hx-post="/assets/bulk-delete" hx-target="#assets-table" hx-swap="outerHTML"
-            hx-include="input[name='ids']:checked"
-            :hx-confirm="'Delete ' + selected.length + ' selected asset(s)? This cannot be undone.'">
-      <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }} Delete
-    </button>
-    <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-            @click="selected = []" aria-label="Clear selection">
-      {{ icon('x', 'h-4 w-4') }}
-    </button>
+       class="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-xl border border-brand-300 bg-white px-4 py-3 shadow-lg dark:border-brand-500/40 dark:bg-zinc-900">
+
+    {# Group 1 — identity: count + clear. Each group is its own inline-flex, so
+       the bar wraps between groups (gap-x-3 + dividers) but never inside one. #}
+    <div class="inline-flex items-center gap-2">
+      <span class="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+        <span x-text="selected.length"></span>
+        <span x-text="selected.length === 1 ? 'asset' : 'assets'"></span> selected
+      </span>
+      <button type="button"
+              class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              @click="selected = []" aria-label="Clear selection">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+
+    <span class="h-6 w-px bg-zinc-200 dark:bg-zinc-700"></span>
+
+    {# Group 2 — assign #}
+    <div class="inline-flex items-center gap-2">
+      <select name="person_id" aria-label="Assign to person" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Assign to…</option>
+        {% for person in people %}
+        <option value="{{ person.id }}">{{ person.full_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="btn-primary h-9"
+              hx-post="/assets/bulk-assign" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-include="input[name='ids']:checked, #bulk-bar select[name='person_id']">
+        <span class="spinner htmx-indicator"></span>{{ icon('user', 'h-4 w-4') }} Assign
+      </button>
+    </div>
+
+    <span class="h-6 w-px bg-zinc-200 dark:bg-zinc-700"></span>
+
+    {# Group 3 — edit: Status / Category / Location / Company / Condition + Apply.
+       Apply's hx-include grabs every #bulk-bar select (person_id is ignored by
+       the bulk-update route), so the new Company/Condition selects are picked up
+       automatically. #}
+    <div class="inline-flex items-center gap-2">
+      <select name="status" aria-label="Set status" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Status…</option>
+        {% for s in ASSET_STATUSES if s != 'assigned' %}
+        <option value="{{ s }}">{{ s | humanize }}</option>
+        {% endfor %}
+      </select>
+      <select name="category_id" aria-label="Set category" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Category…</option>
+        {% for cat in categories %}
+        <option value="{{ cat.id }}">{{ cat.name }}</option>
+        {% endfor %}
+      </select>
+      <select name="location_id" aria-label="Set location" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Location…</option>
+        {% for loc in locations %}
+        <option value="{{ loc.id }}">{{ loc.name }}</option>
+        {% endfor %}
+      </select>
+      <select name="company_id" aria-label="Set company" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Company…</option>
+        {% for co in companies %}
+        <option value="{{ co.id }}">{{ co.name }}</option>
+        {% endfor %}
+      </select>
+      <select name="condition" aria-label="Set condition" class="input h-9 w-40 py-0 text-sm">
+        <option value="">Condition…</option>
+        {% for c in ASSET_CONDITIONS %}
+        <option value="{{ c }}">{{ c | humanize }}</option>
+        {% endfor %}
+      </select>
+      <button type="button" class="btn-primary h-9"
+              hx-post="/assets/bulk" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-include="input[name='ids']:checked, #bulk-bar select">
+        <span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Apply
+      </button>
+    </div>
+
+    <span class="h-6 w-px bg-zinc-200 dark:bg-zinc-700"></span>
+
+    {# Group 4 — danger: Delete, separated by the divider above #}
+    <div class="inline-flex items-center">
+      <button type="button" class="btn-danger h-9"
+              hx-post="/assets/bulk-delete" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-include="input[name='ids']:checked"
+              :hx-confirm="'Delete ' + selected.length + ' selected asset(s)? This cannot be undone.'">
+        <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }} Delete
+      </button>
+    </div>
   </div>
   {% endif %}
 </div>

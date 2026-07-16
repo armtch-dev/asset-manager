@@ -125,6 +125,9 @@
   border-right-color: transparent;
   border-radius: 9999px;
   animation: spinner-rotate 0.6s linear infinite;
+  /* Paused while idle so no cycles burn behind the hidden indicator; the
+     .htmx-request rule below runs it only while a request is in flight. */
+  animation-play-state: paused;
 }
 @keyframes spinner-rotate {
   to {
@@ -144,14 +147,29 @@
   }
 }
 
-/* htmx plumbing: an .htmx-indicator fades in while its request is in flight. */
+/* htmx plumbing: an .htmx-indicator fades in while its request is in flight.
+   visibility (not just opacity) is toggled because the reduced-motion fallback
+   animates opacity via the spinner-pulse keyframes, and a running animation
+   overrides the static opacity:0 — which left idle spinners faintly visible on
+   Reduce Motion systems. The keyframes never touch visibility, so
+   visibility:hidden wins at rest; visibility:visible re-shows it under
+   .htmx-request. Layout space is still reserved (no display/width change), so
+   buttons don't shift when the spinner appears. */
 .htmx-indicator {
   opacity: 0;
+  visibility: hidden;
   transition: opacity 0.15s ease-in;
 }
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator {
   opacity: 1;
+  visibility: visible;
+}
+/* Run the spinner animation only while its request is in flight (paused at rest
+   above), so no animation cycles burn behind the hidden indicator. */
+.htmx-request .spinner,
+.htmx-request.spinner {
+  animation-play-state: running;
 }
 
 /* Dim + freeze a swap target while its htmx request is in flight. */
