@@ -8,17 +8,19 @@ from sqlalchemy.orm import sessionmaker
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("ADMIN_EMAIL", "admin@test.local")
-os.environ.setdefault("ADMIN_PASSWORD", "admin-test-password")
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="asset-manager-test-"))
 # base.html renders the update-check footer on every page; default it off so the
 # wider test suite never fires a real background GitHub request. test_updates.py
 # flips it on per-test to exercise the enabled code paths.
 os.environ.setdefault("UPDATE_CHECK", "false")
 
+from sqlalchemy import func, select  # noqa: E402
+
 from app.db import build_engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import ApiToken, Base  # noqa: E402
+from app.models import ApiToken, Base, User  # noqa: E402
 from app.seed import seed_defaults  # noqa: E402
+from app.services.auth import hash_password  # noqa: E402
 
 ADMIN_EMAIL = "admin@test.local"
 ADMIN_PASSWORD = "admin-test-password"
@@ -40,7 +42,15 @@ def engine(tmp_path_factory):
 def db(engine):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session = factory()
+    # The app no longer seeds a fixed admin password, so the test suite creates
+    # the admin directly with known credentials. seed_defaults still runs (for
+    # default categories) but must skip admin creation now that a user exists.
+    session.add(
+        User(email=ADMIN_EMAIL, password_hash=hash_password(ADMIN_PASSWORD), role="admin")
+    )
+    session.commit()
     seed_defaults(session)
+    assert session.scalar(select(func.count()).select_from(User)) == 1
     yield session
     session.close()
     # Wipe data between tests, keep schema.

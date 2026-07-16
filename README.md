@@ -46,9 +46,10 @@ docker compose up -d
 ```
 
 The app is now at http://localhost:8080 (API docs at http://localhost:8080/api/docs).
-Database migrations run automatically on startup. Set `ADMIN_EMAIL`/`ADMIN_PASSWORD` to
-seed the first admin account; otherwise a one-time admin password is logged to stdout on
-first run (`docker compose logs app`).
+Database migrations run automatically on startup. On first run (when no users exist yet)
+the app creates an admin account and prints its **one-time password** to stdout — grab it
+from `docker compose logs app`, sign in, and change it under **Account**. Set `ADMIN_EMAIL`
+to control the admin's address (default `admin@localhost`).
 
 To use Postgres instead of SQLite, uncomment the `db` service and the `DATABASE_URL` line
 in `docker-compose.yml`.
@@ -87,12 +88,25 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `MAX_UPLOAD_MB` | `25` | Maximum attachment upload size. |
 | `SESSION_TTL_HOURS` | `72` | UI session lifetime. |
 | `LOG_LEVEL` | `info` | Log verbosity (structured logs to stdout). |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | — | If set and no users exist, seed the first admin on startup. |
+| `ADMIN_EMAIL` | `admin@localhost` | Email of the admin account created on first run (only when no users exist). Its password is always generated and logged once to stdout — see `docker compose logs app` — never taken from an environment variable. |
+| `ALLOWED_HOSTS` | — (no restriction) | Comma-separated host allowlist. When set, requests whose `Host` header is not listed get a `400`. Entries may include a scheme/port/path (only the hostname is used, e.g. `https://assets.example.com`, `127.0.0.1:8901`); wildcards like `*.example.com` are supported. The port on the incoming request is ignored during matching. Leave empty to accept any host. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse-proxy IP(s) trusted to set `X-Forwarded-Proto`/`X-Forwarded-Host`. uvicorn runs with `--proxy-headers`; set this to the proxy's IP (or `*` within a trusted network) so the app sees the real HTTPS scheme and host behind TLS termination. |
 | `ENVIRONMENT` | `production` (image) / `development` (local) | Controls dev conveniences (schema bootstrap, auto secret). |
 | `WEB_WORKERS` | `1` | Number of uvicorn workers in the container. |
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
 | `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
 | `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`. The repo is private, so a read-only token (`Contents: Read`, or classic `repo`/`public_repo` scope) is required for the check to succeed; without it the footer shows no update indicator. |
+
+### Behind a reverse proxy
+
+When the app runs behind a reverse proxy that terminates TLS (nginx, Caddy, Traefik),
+set three variables so links, the Secure cookie flag, and host validation all work:
+
+- `BASE_URL` — the public HTTPS URL, e.g. `https://assets.example.com`.
+- `ALLOWED_HOSTS` — the public domain(s), e.g. `assets.example.com`.
+- `FORWARDED_ALLOW_IPS` — the proxy's IP, or `*` if the app is only reachable from a
+  trusted network. This lets uvicorn honor the proxy's `X-Forwarded-Proto`/`-Host`
+  headers so the app knows it is being served over HTTPS.
 
 ## API authentication
 

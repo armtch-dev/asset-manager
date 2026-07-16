@@ -11,15 +11,22 @@ services:
       # that SECRET_KEY is set but cannot detect this known value.
       # Generate a real one: `openssl rand -hex 32`
       SECRET_KEY: change-me-to-a-long-random-string
-      # Seed the first admin account on startup (only when no users exist yet):
+      # First run creates an admin account and logs a one-time password to
+      # stdout (see `docker compose logs app`). ADMIN_EMAIL sets its address;
+      # the password is always generated, never configured here.
       # ADMIN_EMAIL: admin@example.com
-      # ADMIN_PASSWORD: change-me
       # Optional tuning:
       # BASE_URL: http://localhost:8080
       # MAX_UPLOAD_MB: "25"
       # SESSION_TTL_HOURS: "72"
       # LOG_LEVEL: info
       # WEB_WORKERS: "1"
+      #
+      # Behind a reverse proxy terminating TLS, set the public URL + host
+      # allowlist, and trust the proxy's forwarded scheme/host headers:
+      # BASE_URL: https://assets.example.com
+      # ALLOWED_HOSTS: assets.example.com
+      # FORWARDED_ALLOW_IPS: "127.0.0.1"
       #
       # Sidebar footer update check (GitHub Releases). The repo is private, so
       # a read-only token is required for it to succeed; without one the

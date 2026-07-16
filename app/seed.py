@@ -23,17 +23,24 @@ def seed_defaults(db: Session) -> None:
     if db.scalar(select(User.id).limit(1)) is None:
         settings = get_settings()
         email = settings.admin_email or "admin@localhost"
-        password = settings.admin_password
-        if not password:
-            password = secrets.token_urlsafe(12)
-            logger.warning(
-                "No users exist and ADMIN_PASSWORD not set. "
-                "Created initial admin %s with one-time password: %s",
-                email,
-                password,
-            )
-        else:
-            logger.info("Created initial admin user %s", email)
+        password = secrets.token_urlsafe(12)
         db.add(User(email=email, password_hash=hasher.hash(password), role="admin"))
+        # Shown exactly once: the plaintext is never stored (only the argon2
+        # hash above). Logged at WARNING to stdout so it stands out in
+        # `docker compose logs app` on a fresh deployment.
+        logger.warning(
+            "\n"
+            "============================================================\n"
+            "  FIRST-RUN ADMIN ACCOUNT CREATED\n"
+            "  --------------------------------------------------------\n"
+            "  email:    %s\n"
+            "  password: %s\n"
+            "  --------------------------------------------------------\n"
+            "  This one-time password is shown ONCE and is not stored\n"
+            "  anywhere. Change it after signing in at /account\n"
+            "============================================================",
+            email,
+            password,
+        )
 
     db.commit()

@@ -1,10 +1,12 @@
 import logging
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api import api_router
 from app.config import get_settings
@@ -29,7 +31,7 @@ def _dev_bootstrap() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level.upper())
+    logging.basicConfig(level=settings.log_level.upper(), stream=sys.stdout)
     if settings.environment == "test":
         # Test fixtures manage their own engine, schema, and seed data.
         yield
@@ -56,6 +58,14 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
     )
+
+    allowed_hosts = get_settings().parsed_allowed_hosts()
+    if allowed_hosts:
+        # Starlette's TrustedHostMiddleware strips the port from the incoming
+        # Host header before matching (host.split(":")[0]), so the configured
+        # entries are hostname-only; wildcards like "*.example.com" are honored
+        # and a mismatched Host gets a 400 "Invalid host header" response.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     register_error_handlers(app)
     app.include_router(api_router)

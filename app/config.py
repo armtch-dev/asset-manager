@@ -5,6 +5,19 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _parse_host_entry(entry: str) -> str:
+    """Reduce a single ALLOWED_HOSTS entry to a bare, lowercased hostname."""
+    entry = entry.strip()
+    if not entry:
+        return ""
+    if "://" in entry:  # drop scheme, e.g. https://host -> host
+        entry = entry.split("://", 1)[1]
+    entry = entry.split("/", 1)[0]  # drop any path
+    if ":" in entry:  # drop port, e.g. host:8901 -> host
+        entry = entry.rsplit(":", 1)[0]
+    return entry.strip().lower()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -16,8 +29,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     session_ttl_hours: int = 72
     log_level: str = "info"
-    admin_email: str = ""
-    admin_password: str = ""
+    admin_email: str = "admin@localhost"
+    allowed_hosts: str = ""
     update_check: bool = True
     update_check_url: str = "https://api.github.com/repos/armtch-dev/asset-manager/releases/latest"
     update_check_token: str = ""
@@ -25,6 +38,22 @@ class Settings(BaseSettings):
     @property
     def files_dir(self) -> Path:
         return self.data_dir / "files"
+
+    def parsed_allowed_hosts(self) -> list[str]:
+        """Comma-separated ALLOWED_HOSTS parsed into bare hostnames.
+
+        Each entry may carry a scheme, port, or path; only the hostname is
+        kept ("https://assets.example.com/x" -> "assets.example.com",
+        "127.0.0.1:8901" -> "127.0.0.1"). Wildcard patterns ("*.example.com")
+        pass through unchanged. Empty/whitespace entries are dropped, so an
+        empty setting yields [] (no host restriction).
+        """
+        hosts: list[str] = []
+        for raw in self.allowed_hosts.split(","):
+            host = _parse_host_entry(raw)
+            if host:
+                hosts.append(host)
+        return hosts
 
     @property
     def is_production(self) -> bool:
