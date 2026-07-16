@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from app import scheduler as scheduler_module
 from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
 from app.integrations import jumpcloud as jumpcloud_module
+from app.integrations.apple_models import prettify_apple_model
 from app.integrations.base import ExternalDevice, ExternalUser, guess_category
 from app.integrations.intune import IntuneConnector
 from app.integrations.jumpcloud import JumpCloudConnector
@@ -362,6 +363,59 @@ def test_cpu_inference_never_overrides_real_insights_cpu():
         info={"cpu_brand": "Apple M4 (10 cores)"},
     )
     assert device.cpu == "Apple M4 (10 cores)"  # insights wins; inference is last
+
+
+# --- Apple model prettifying ----------------------------------------------------
+#
+# On Apple Silicon, JumpCloud System Insights reports hardware_model as the raw
+# model identifier ("Mac16,12"), not a marketing name, so the prettifier now
+# covers Macs as well as iPhones/iPads. Names/identifiers sourced from Apple's
+# "Identify your <model>" + Tech Specs pages and EveryMac's per-family
+# by-identifier lists (see app/integrations/apple_models.py for the URLs).
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Macs: identifier -> marketing name with the "(identifier)" suffix.
+        ("Mac16,12", "MacBook Air (13-inch, M4, 2025) (Mac16,12)"),  # the live symptom
+        ("Mac16,1", "MacBook Pro (14-inch, M4, 2024) (Mac16,1)"),
+        ("Mac15,3", "MacBook Pro (14-inch, Nov 2023) (Mac15,3)"),
+        ("Mac14,3", "Mac mini (2023) (Mac14,3)"),
+        ("Mac16,9", "Mac Studio (2025) (Mac16,9)"),
+        ("iMac21,1", "iMac (24-inch, M1, 2021) (iMac21,1)"),
+        # Old-style per-family identifier forms still map.
+        ("MacBookPro18,3", "MacBook Pro (14-inch, 2021) (MacBookPro18,3)"),
+        ("MacBookAir10,1", "MacBook Air (M1, 2020) (MacBookAir10,1)"),
+        ("Macmini9,1", "Mac mini (M1, 2020) (Macmini9,1)"),
+        ("MacBookPro16,1", "MacBook Pro (16-inch, 2019) (MacBookPro16,1)"),
+        # Unknown-but-well-formed Mac identifiers fall back verbatim (never guessed).
+        ("Mac99,9", "Mac99,9"),
+        ("MacBookPro99,9", "MacBookPro99,9"),
+        # iPhone/iPad behaviour is unchanged (regression guard).
+        ("iPhone15,3", "iPhone 14 Pro Max (iPhone15,3)"),
+        ("iPad13,4", "iPad Pro 11-inch (3rd generation) (iPad13,4)"),
+        ("iPhone99,9", "iPhone99,9"),
+        # Non-identifier strings and None pass through untouched.
+        ("MacBook Pro", "MacBook Pro"),
+        ("MacBook Air (15-inch, M4, 2025)", "MacBook Air (15-inch, M4, 2025)"),
+        (None, None),
+    ],
+)
+def test_prettify_apple_model(raw, expected):
+    assert prettify_apple_model(raw) == expected
+
+
+def test_apple_silicon_identifier_maps_to_cpu_end_to_end():
+    # Live symptom reproduced through the connector mapping: an agent-managed Mac
+    # whose System Insights system_info row carries hardware_model "Mac16,12".
+    # It must prettify to the marketing name and, through that, infer the chip.
+    device = jumpcloud_module._map_device(
+        {"_id": "sys-air", "os": "Mac OS X"},
+        info={"hardware_model": "Mac16,12"},
+    )
+    assert device.model == "MacBook Air (13-inch, M4, 2025) (Mac16,12)"
+    assert device.cpu == "Apple M4"
 
 
 # --- JumpCloud mobile (Apple MDM) enrichment ------------------------------------

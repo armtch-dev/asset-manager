@@ -7,29 +7,46 @@ shows "iPhone 14 Pro Max" instead of "iPhone15,3".
 
 Coverage is deliberately scoped to devices an org is likely to still manage:
 iPhone (11 .. 17 / Air families, i.e. ``iPhone11,x`` .. ``iPhone18,x``) and
-recent iPad / iPad Air / iPad Pro / iPad mini, plus the last iPod touch. Macs
-are intentionally omitted: agent-managed Macs already get a friendly
-``hardware_model`` from System Insights ``system_info``, so there is nothing to
-translate for them here.
+recent iPad / iPad Air / iPad Pro / iPad mini, plus the last iPod touch (see
+``APPLE_MODEL_NAMES``). Macs are covered too (``MAC_MODELS``): on Apple Silicon,
+JumpCloud System Insights reports ``hardware_model`` as the *model identifier*
+(``Mac16,12``), not a marketing name, so those need translating as well — and
+the friendly name then feeds the Apple Silicon CPU inference in the JumpCloud
+connector ("MacBook Air (13-inch, M4, 2025)" -> "Apple M4").
 
 Unknown identifiers are returned verbatim (never guessed).
 
-Names sourced from the community identifier list at
-https://gist.github.com/adamawolf/3048717 and cross-checked against Apple's
+Mobile names sourced from the community identifier list at
+https://gist.github.com/adamawolf/3048717, cross-checked against Apple's
 marketing names (https://support.apple.com/en-us/108044 iPhone models,
 https://support.apple.com/en-us/108043 iPad models). The community list's
 generation labels for the M-series iPad Pro/Air were reconciled to Apple's
 canonical marketing names.
+
+Mac identifier->model pairs come from EveryMac's per-family "by identifier"
+lists (https://everymac.com/systems/by-identifier/ — e.g.
+all-macbook-air-model-identifiers.html), with the exact marketing-name spelling
+(size / chip / year) taken from Apple's "Identify your <model>" and Tech Specs
+pages: https://support.apple.com/en-us/102869 (MacBook Air),
+https://support.apple.com/en-us/108052 (MacBook Pro),
+https://support.apple.com/en-us/102852 (Mac mini). Where one identifier spans
+several chip tiers Apple publishes a single shared name (kept verbatim here;
+the tiers are noted in comments).
 """
 
 from __future__ import annotations
 
 import re
 
-#: ``^(iPhone|iPad|iPod|Watch)\d+,\d+$`` — an Apple hardware identifier, e.g.
-#: ``iPhone15,3`` / ``iPad14,3``. Marketing names (``iPhone 14 Pro Max``) and
+#: An Apple hardware identifier, e.g. ``iPhone15,3`` / ``iPad14,3`` / ``Mac16,12``
+#: (Apple Silicon's unified ``Mac<n>,<m>`` form) / the pre-2022 per-family forms
+#: ``MacBookPro18,3`` / ``MacBookAir10,1`` / ``Macmini9,1`` / ``iMac21,1`` /
+#: ``MacPro7,1`` / ``MacStudio…``. Marketing names (``iPhone 14 Pro Max``) and
 #: agent-supplied model strings (``MacBook Pro``) deliberately do not match.
-APPLE_MODEL_IDENTIFIER_RE = re.compile(r"^(?:iPhone|iPad|iPod|Watch)\d+,\d+$")
+APPLE_MODEL_IDENTIFIER_RE = re.compile(
+    r"^(?:iPhone|iPad|iPod|Watch"
+    r"|Mac|MacBookPro|MacBookAir|Macmini|iMac|MacPro|MacStudio)\d+,\d+$"
+)
 
 #: Identifier -> marketing name. Entries that vary only by connectivity
 #: (Wi-Fi vs Wi-Fi + Cellular) share one clean marketing name on purpose.
@@ -119,22 +136,102 @@ APPLE_MODEL_NAMES: dict[str, str] = {
     "iPod9,1": "iPod touch (7th generation)",
 }
 
-__all__ = ["APPLE_MODEL_IDENTIFIER_RE", "APPLE_MODEL_NAMES", "prettify_apple_model"]
+#: Mac identifier -> marketing name. Apple Silicon Macs report the identifier
+#: (``Mac16,12``) as ``hardware_model`` via System Insights, so it is translated
+#: here. Entries that share an identifier across chip tiers (Pro/Max, etc.) use
+#: Apple's single published name for that identifier; the tier is noted inline.
+#: Unlisted identifiers fall through to the raw string (never guessed).
+MAC_MODELS: dict[str, str] = {
+    # --- MacBook Air ---
+    "MacBookAir10,1": "MacBook Air (M1, 2020)",
+    "Mac14,2": "MacBook Air (M2, 2022)",  # 13-inch
+    "Mac14,15": "MacBook Air (15-inch, M2, 2023)",
+    "Mac15,12": "MacBook Air (13-inch, M3, 2024)",
+    "Mac15,13": "MacBook Air (15-inch, M3, 2024)",
+    "Mac16,12": "MacBook Air (13-inch, M4, 2025)",
+    "Mac16,13": "MacBook Air (15-inch, M4, 2025)",
+    "Mac17,3": "MacBook Air (13-inch, M5)",  # Apple drops the year on M5 names
+    "Mac17,4": "MacBook Air (15-inch, M5)",
+    # --- MacBook Pro (Apple Silicon) ---
+    "MacBookPro17,1": "MacBook Pro (13-inch, M1, 2020)",
+    "MacBookPro18,3": "MacBook Pro (14-inch, 2021)",  # M1 Pro
+    "MacBookPro18,4": "MacBook Pro (14-inch, 2021)",  # M1 Max
+    "MacBookPro18,1": "MacBook Pro (16-inch, 2021)",  # M1 Pro
+    "MacBookPro18,2": "MacBook Pro (16-inch, 2021)",  # M1 Max
+    "Mac14,7": "MacBook Pro (13-inch, M2, 2022)",
+    "Mac14,5": "MacBook Pro (14-inch, 2023)",  # M2 Max
+    "Mac14,9": "MacBook Pro (14-inch, 2023)",  # M2 Pro
+    "Mac14,6": "MacBook Pro (16-inch, 2023)",  # M2 Max
+    "Mac14,10": "MacBook Pro (16-inch, 2023)",  # M2 Pro
+    "Mac15,3": "MacBook Pro (14-inch, Nov 2023)",  # M3
+    "Mac15,6": "MacBook Pro (14-inch, Nov 2023)",  # M3 Pro
+    "Mac15,8": "MacBook Pro (14-inch, Nov 2023)",  # M3 Max
+    "Mac15,10": "MacBook Pro (14-inch, Nov 2023)",  # M3 Max
+    "Mac15,7": "MacBook Pro (16-inch, Nov 2023)",  # M3 Pro
+    "Mac15,9": "MacBook Pro (16-inch, Nov 2023)",  # M3 Max
+    "Mac15,11": "MacBook Pro (16-inch, Nov 2023)",  # M3 Max
+    "Mac16,1": "MacBook Pro (14-inch, M4, 2024)",
+    "Mac16,6": "MacBook Pro (14-inch, M4 Pro or M4 Max, 2024)",  # M4 Max
+    "Mac16,8": "MacBook Pro (14-inch, M4 Pro or M4 Max, 2024)",  # M4 Pro
+    "Mac16,5": "MacBook Pro (16-inch, 2024)",  # M4 Max (16" has no base-M4 tier)
+    "Mac16,7": "MacBook Pro (16-inch, 2024)",  # M4 Pro
+    "Mac17,2": "MacBook Pro (14-inch, M5)",
+    "Mac17,7": "MacBook Pro (14-inch, M5 Pro or M5 Max)",  # M5 Max
+    "Mac17,9": "MacBook Pro (14-inch, M5 Pro or M5 Max)",  # M5 Pro
+    "Mac17,6": "MacBook Pro (16-inch, M5 Pro or M5 Max)",  # M5 Max
+    "Mac17,8": "MacBook Pro (16-inch, M5 Pro or M5 Max)",  # M5 Pro
+    # --- MacBook Pro (last Intel generations; 13-inch TB-port variants omitted) ---
+    "MacBookPro15,1": "MacBook Pro (15-inch, 2018)",
+    "MacBookPro15,3": "MacBook Pro (15-inch, 2018)",
+    "MacBookPro16,1": "MacBook Pro (16-inch, 2019)",
+    "MacBookPro16,4": "MacBook Pro (16-inch, 2019)",
+    # --- Mac mini ---
+    "Macmini9,1": "Mac mini (M1, 2020)",
+    "Mac14,3": "Mac mini (2023)",  # M2
+    "Mac14,12": "Mac mini (2023)",  # M2 Pro
+    "Mac16,10": "Mac mini (2024)",  # M4
+    "Mac16,11": "Mac mini (2024)",  # M4 Pro
+    # --- iMac (24-inch, Apple Silicon) ---
+    "iMac21,1": "iMac (24-inch, M1, 2021)",
+    "iMac21,2": "iMac (24-inch, M1, 2021)",
+    "Mac15,4": "iMac (24-inch, M3, 2023)",
+    "Mac15,5": "iMac (24-inch, M3, 2023)",
+    "Mac16,2": "iMac (24-inch, M4, 2024)",
+    "Mac16,3": "iMac (24-inch, M4, 2024)",
+    # --- Mac Studio (both chip tiers share Apple's year-only name) ---
+    "Mac13,1": "Mac Studio (2022)",  # M1 Max
+    "Mac13,2": "Mac Studio (2022)",  # M1 Ultra
+    "Mac14,13": "Mac Studio (2023)",  # M2 Max
+    "Mac14,14": "Mac Studio (2023)",  # M2 Ultra
+    "Mac15,14": "Mac Studio (2025)",  # M3 Ultra
+    "Mac16,9": "Mac Studio (2025)",  # M4 Max
+    # --- Mac Pro ---
+    "Mac14,8": "Mac Pro (2023)",  # M2 Ultra
+}
+
+__all__ = [
+    "APPLE_MODEL_IDENTIFIER_RE",
+    "APPLE_MODEL_NAMES",
+    "MAC_MODELS",
+    "prettify_apple_model",
+]
 
 
 def prettify_apple_model(model: str | None) -> str | None:
     """Turn an Apple hardware identifier into a marketing name, keeping the id.
 
-    ``iPhone15,3`` -> ``iPhone 14 Pro Max (iPhone15,3)``. Values that are not
-    Apple identifiers (marketing names, ``MacBook Pro``, ``None``) are returned
-    unchanged; unknown identifiers are returned verbatim so nothing is guessed.
+    ``iPhone15,3`` -> ``iPhone 14 Pro Max (iPhone15,3)``;
+    ``Mac16,12`` -> ``MacBook Air (13-inch, M4, 2025) (Mac16,12)``. Values that
+    are not Apple identifiers (marketing names, ``MacBook Pro``, ``None``) are
+    returned unchanged; unknown identifiers are returned verbatim so nothing is
+    guessed.
     """
     if not model:
         return model
     identifier = model.strip()
     if not APPLE_MODEL_IDENTIFIER_RE.match(identifier):
         return model
-    name = APPLE_MODEL_NAMES.get(identifier)
+    name = APPLE_MODEL_NAMES.get(identifier) or MAC_MODELS.get(identifier)
     if not name:
         return identifier  # documented but unknown to us -> raw identifier
     return f"{name} ({identifier})"
