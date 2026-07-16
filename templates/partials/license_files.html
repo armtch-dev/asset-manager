@@ -12,7 +12,7 @@
         <span class="text-zinc-400">{{ icon('file-text', 'h-5 w-5') }}</span>
         <div class="min-w-0 flex-1">
           <a href="/api/v1/attachments/{{ agreement.id }}/download" target="_blank" rel="noopener"
-             class="block truncate text-sm font-medium text-zinc-800 hover:text-emerald-600 dark:text-zinc-200 dark:hover:text-emerald-400">{{ agreement.filename }}</a>
+             class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ agreement.filename }}</a>
           <p class="text-xs text-zinc-500">{{ (agreement.size_bytes / 1024) | round(0) | int }} KB &middot; {{ agreement.created_at | timeago }}</p>
         </div>
         {{ soft_badge('emerald', 'Agreement') }}
@@ -31,7 +31,7 @@
             x-data="{ hover: false }"
             @dragover.prevent="hover = true" @dragleave.prevent="hover = false"
             @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
-            :class="hover ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10' : 'border-zinc-300 dark:border-zinc-700'"
+            :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
             class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
         <input type="hidden" name="doc_type" value="agreement">
         <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
@@ -57,7 +57,7 @@
             x-data="{ hover: false }"
             @dragover.prevent="hover = true" @dragleave.prevent="hover = false"
             @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
-            :class="hover ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10' : 'border-zinc-300 dark:border-zinc-700'"
+            :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
             class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
         <input type="hidden" name="doc_type" value="invoice">
         <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
@@ -75,7 +75,7 @@
           <span class="text-zinc-400">{{ icon('image' if a.kind == 'image' else 'file-text', 'h-5 w-5') }}</span>
           <div class="min-w-0 flex-1">
             <a href="/api/v1/attachments/{{ a.id }}/download" target="_blank" rel="noopener"
-               class="block truncate text-sm font-medium text-zinc-800 hover:text-emerald-600 dark:text-zinc-200 dark:hover:text-emerald-400">{{ a.filename }}</a>
+               class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ a.filename }}</a>
             <p class="text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</p>
           </div>
           {{ soft_badge('violet' if a.doc_type == 'invoice' else 'zinc', a.doc_type | humanize) }}

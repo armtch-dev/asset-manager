@@ -17,7 +17,7 @@
         <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
             onclick="window.location='/people/{{ person.id }}'">
           <td class="td">
-            <a href="/people/{{ person.id }}" class="font-medium text-zinc-900 hover:text-emerald-600 dark:text-zinc-100 dark:hover:text-emerald-400">{{ person.full_name }}</a>
+            <a href="/people/{{ person.id }}" class="font-medium text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300">{{ person.full_name }}</a>
             <p class="text-xs text-zinc-500">{{ person.email }}</p>
           </td>
           <td class="td">{{ contract_badge(person.contract_type) }}</td>

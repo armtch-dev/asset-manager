@@ -47,7 +47,7 @@
           <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
             <input type="checkbox" name="events" value="{{ event }}"
                    {% if event in selected %}checked{% endif %}
-                   class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+                   class="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-400 dark:border-zinc-700 dark:bg-zinc-900">
             <span class="font-mono text-xs">{{ event }}</span>
           </label>
           {% endfor %}
@@ -57,7 +57,7 @@
       <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
         <input name="enabled" type="checkbox"
                {% if (values and 'enabled' in values) or (editing and webhook.enabled) or not editing %}checked{% endif %}
-               class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+               class="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-400 dark:border-zinc-700 dark:bg-zinc-900">
         Enabled
       </label>
 

@@ -72,7 +72,7 @@
     {% if asset.open_assignment %}
     <div class="card p-5">
       <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Currently assigned to</p>
-      <a href="/people/{{ asset.open_assignment.person_id }}" class="mt-1.5 block text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400">
+      <a href="/people/{{ asset.open_assignment.person_id }}" class="mt-1.5 block text-sm font-medium text-brand-600 hover:underline dark:text-brand-300">
         {{ asset.open_assignment.person.full_name }}
       </a>
       <p class="mt-0.5 text-xs text-zinc-500">since {{ asset.open_assignment.assigned_at | dateformat }}</p>
@@ -89,7 +89,7 @@
       <button type="button" role="tab"
               hx-get="/assets/{{ asset.id }}/tabs/{{ key }}" hx-target="#tab-panel" hx-swap="innerHTML"
               @click="tab = '{{ key }}'"
-              :class="tab === '{{ key }}' ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
+              :class="tab === '{{ key }}' ? 'border-brand-400 text-brand-600 dark:text-brand-300' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
               class="-mb-px flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors">
         {{ icon(icon_name, 'h-4 w-4') }} {{ tab_label }}
       </button>

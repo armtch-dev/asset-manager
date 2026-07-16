@@ -18,7 +18,7 @@
   <div class="card p-4">
     <div class="flex items-center justify-between">
       <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{{ label }}</p>
-      <span class="text-zinc-400 dark:text-zinc-600">{{ icon(icon_name, 'h-4 w-4') }}</span>
+      <span class="{% if warn %}text-amber-500 dark:text-amber-400{% else %}text-brand-400 dark:text-brand-300{% endif %}">{{ icon(icon_name, 'h-4 w-4') }}</span>
     </div>
     <p class="mt-2 text-2xl font-semibold tracking-tight {% if warn and value %}text-amber-600 dark:text-amber-400{% endif %}">{{ value }}</p>
   </div>
@@ -38,12 +38,12 @@
           <span class="font-mono text-zinc-500">{{ row.count }}</span>
         </div>
         <div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-          <div class="h-full rounded-full bg-emerald-500/90"
+          <div class="h-full rounded-full bg-brand-400/90"
                style="width: {{ ((row.count / max_category * 100) if max_category else 0) | round(1) }}%"></div>
         </div>
       </div>
       {% else %}
-      <p class="py-6 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-emerald-600 hover:underline dark:text-emerald-400">Add your first asset</a>.</p>
+      <p class="py-6 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-brand-600 hover:underline dark:text-brand-300">Add your first asset</a>.</p>
       {% endfor %}
     </div>
   </div>

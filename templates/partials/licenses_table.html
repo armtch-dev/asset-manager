@@ -19,7 +19,7 @@
         <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
             onclick="window.location='/licenses/{{ license.id }}'">
           <td class="td">
-            <a href="/licenses/{{ license.id }}" class="font-medium text-zinc-900 hover:text-emerald-600 dark:text-zinc-100 dark:hover:text-emerald-400">{{ license.software_name }}</a>
+            <a href="/licenses/{{ license.id }}" class="font-medium text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300">{{ license.software_name }}</a>
           </td>
           <td class="td text-zinc-500">{{ license.provider.name if license.provider else '—' }}</td>
           <td class="td text-zinc-500">{{ license.company.name if license.company else '—' }}</td>

@@ -67,7 +67,7 @@
         <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
           {% for asset in current_assets %}
           <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40" onclick="window.location='/assets/{{ asset.id }}'">
-            <td class="td font-mono text-xs"><a href="/assets/{{ asset.id }}" class="hover:text-emerald-600 dark:hover:text-emerald-400">{{ asset.asset_tag }}</a></td>
+            <td class="td font-mono text-xs"><a href="/assets/{{ asset.id }}" class="hover:text-brand-600 dark:hover:text-brand-300">{{ asset.asset_tag }}</a></td>
             <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ asset.name }}</td>
             <td class="td">{{ status_badge(asset.status) }}</td>
             <td class="td text-zinc-500">{{ asset.open_assignment.assigned_at | dateformat if asset.open_assignment else '—' }}</td>
@@ -94,7 +94,7 @@
         <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
           {% for a in past_assignments %}
           <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40" onclick="window.location='/assets/{{ a.asset_id }}'">
-            <td class="td font-mono text-xs"><a href="/assets/{{ a.asset_id }}" class="hover:text-emerald-600 dark:hover:text-emerald-400">{{ a.asset.asset_tag if a.asset }}</a></td>
+            <td class="td font-mono text-xs"><a href="/assets/{{ a.asset_id }}" class="hover:text-brand-600 dark:hover:text-brand-300">{{ a.asset.asset_tag if a.asset }}</a></td>
             <td class="td text-zinc-700 dark:text-zinc-300">{{ a.asset.name if a.asset }}</td>
             <td class="td text-zinc-500">{{ a.assigned_at | dateformat }}</td>
             <td class="td text-zinc-500">{{ a.returned_at | dateformat }}</td>
