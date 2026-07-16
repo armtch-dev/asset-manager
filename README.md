@@ -136,17 +136,21 @@ Full interactive API documentation: http://localhost:8080/api/docs
 
 ## Releases
 
-Releases are driven by the `VERSION` file: commit a version bump (e.g. `0.1.0` → `0.2.0`)
-to `main` and the release workflow will run the full test matrix (SQLite + Postgres),
-create the git tag `v0.2.0`, and build & push a multi-arch image
-(`linux/amd64`, `linux/arm64`) to:
+Releases are built locally and pushed to GHCR (there is no CI pipeline):
 
-- `ghcr.io/armtch-dev/asset-manager:0.2.0`
-- `ghcr.io/armtch-dev/asset-manager:0.2`
-- `ghcr.io/armtch-dev/asset-manager:latest`
+```sh
+# one-time: grant the gh token permission to push packages
+gh auth refresh -h github.com -s write:packages
 
-The workflow fails early if the tag for the version already exists. Regular CI (`ruff` +
-`pytest` on both database engines + a no-push Docker build) runs on every push and PR.
+# release the version in ./VERSION
+./scripts/release.sh
+```
+
+The script refuses to run on a dirty tree or an already-tagged version, runs `ruff` +
+`pytest`, builds the multi-arch image (`linux/amd64`, `linux/arm64`) with Docker buildx,
+pushes `ghcr.io/armtch-dev/asset-manager:{VERSION}`, `:{major.minor}`, and `:latest`,
+then creates the `v{VERSION}` git tag and a GitHub release with generated notes.
+To cut a release: bump `VERSION`, commit, push, run the script.
 
 ## Backups (SQLite)
 
