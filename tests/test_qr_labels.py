@@ -1,0 +1,253 @@
+"""Feature B: random hex tags, public QR "found device" page, and print labels."""
+
+import re
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import sessionmaker
+
+from app.config import get_settings
+from app.main import app
+from app.models import Asset, AuditLog, Category, User, Webhook
+from app.services import assets as assets_service
+from app.services import webhooks as webhooks_module
+from app.services.auth import hash_password
+from tests.helpers import create_asset
+
+TAG_RE = re.compile(r"^AT-[0-9A-F]{8}$")
+
+
+# --- Feature A: tag generation -------------------------------------------------------
+
+
+def test_auto_tag_matches_random_hex_format(admin_client):
+    tag = create_asset(admin_client)["asset_tag"]
+    assert TAG_RE.match(tag), tag
+
+
+def test_prefix_override_from_settings(admin_client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "asset_tag_prefix", "acme")
+    tag = create_asset(admin_client)["asset_tag"]
+    assert re.match(r"^ACME-[0-9A-F]{8}$", tag), tag
+
+
+def test_invalid_prefix_falls_back_to_at(admin_client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "asset_tag_prefix", "not valid!")
+    tag = create_asset(admin_client)["asset_tag"]
+    assert TAG_RE.match(tag), tag
+
+
+def test_collision_retry(db, monkeypatch):
+    cat_id = db.scalar(select(Category.id))
+    db.add(Asset(asset_tag="AT-AAAAAAAA", name="Existing", category_id=cat_id))
+    db.commit()
+    # token_hex collides with the existing tag once, then yields a fresh value.
+    values = iter(["aaaaaaaa", "bbbbbbbb"])
+    monkeypatch.setattr(assets_service.secrets, "token_hex", lambda n: next(values))
+    assert assets_service.next_asset_tag(db) == "AT-BBBBBBBB"
+
+
+# --- Public page fixtures ------------------------------------------------------------
+
+
+@pytest.fixture()
+def wh_capture(db, engine, monkeypatch):
+    """Route webhook emission through the test engine with an inline executor."""
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    class InlineExecutor:
+        def submit(self, fn, *args, **kwargs):
+            fn(*args, **kwargs)
+
+    calls: list[dict] = []
+
+    def fake_post(url, *, content=None, headers=None, timeout=None):
+        calls.append({"url": url, "content": content, "headers": headers})
+        return httpx.Response(200)
+
+    monkeypatch.setattr(webhooks_module, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(webhooks_module, "_executor", InlineExecutor())
+    monkeypatch.setattr(webhooks_module, "BACKOFF_SECONDS", (0.0, 0.0))
+    monkeypatch.setattr(httpx, "post", fake_post)
+    return calls
+
+
+def _company_id(admin_client, name: str) -> int:
+    response = admin_client.post("/api/v1/companies", json={"name": name})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def web_viewer_client(db) -> TestClient:
+    db.add(User(email="qr-viewer@test.local", password_hash=hash_password("viewer-pw"),
+                role="viewer"))
+    db.commit()
+    viewer = TestClient(app)
+    response = viewer.post("/login", data={"email": "qr-viewer@test.local",
+                                           "password": "viewer-pw"},
+                           follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return viewer
+
+
+# --- Public page: rendering + owner resolution ---------------------------------------
+
+
+def test_public_page_shows_company_name(admin_client, client):
+    company = _company_id(admin_client, "Globex Corp")
+    tag = create_asset(admin_client, company_id=company)["asset_tag"]
+    page = client.get(f"/t/{tag}")
+    assert page.status_code == 200
+    assert "This device is owned by Globex Corp." in page.text
+    assert tag in page.text
+    assert "please contact the owner" in page.text
+
+
+def test_public_page_falls_back_to_org_name(admin_client, client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "org_name", "Initech")
+    tag = create_asset(admin_client)["asset_tag"]
+    page = client.get(f"/t/{tag}")
+    assert page.status_code == 200
+    assert "owned by Initech." in page.text
+
+
+def test_public_page_falls_back_to_registered_owner(admin_client, client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "org_name", "")
+    tag = create_asset(admin_client)["asset_tag"]
+    page = client.get(f"/t/{tag}")
+    assert page.status_code == 200
+    assert "owned by its registered owner." in page.text
+
+
+def test_public_page_unknown_tag_404(client):
+    assert client.get("/t/AT-DEADBEEF").status_code == 404
+
+
+def test_public_page_needs_no_auth(admin_client):
+    """The public page must render for a completely anonymous visitor."""
+    tag = create_asset(admin_client)["asset_tag"]
+    anon = TestClient(app)  # fresh client, no session cookie
+    assert "session" not in anon.cookies
+    assert anon.get(f"/t/{tag}").status_code == 200
+
+
+# --- Public report POST --------------------------------------------------------------
+
+
+def test_report_sets_flag_audit_and_webhook(admin_client, client, db, wh_capture):
+    tag = create_asset(admin_client)["asset_tag"]
+    db.add(Webhook(name="qr", url="https://n8n.example.com/hook", enabled=True,
+                   events=["asset.report_stolen"]))
+    db.commit()
+
+    response = client.post(f"/t/{tag}/report")
+    assert response.status_code == 200
+    assert "Report received" in response.text
+
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    db.refresh(asset)
+    assert "stolen_report" in asset.custom_fields
+    assert asset.custom_fields["stolen_report"]["reported_at"]
+
+    audit = db.scalars(
+        select(AuditLog).where(AuditLog.entity_type == "asset", AuditLog.action == "update")
+    ).all()
+    report_audits = [a for a in audit if a.actor == "public:qr-report"]
+    assert len(report_audits) == 1
+    assert "stolen_report" in report_audits[0].diff["after"]
+
+    assert [c["url"] for c in wh_capture] == ["https://n8n.example.com/hook"]
+
+
+def test_report_is_idempotent(admin_client, client, db, wh_capture):
+    tag = create_asset(admin_client)["asset_tag"]
+    db.add(Webhook(name="qr", url="https://n8n.example.com/hook", enabled=True,
+                   events=["asset.report_stolen"]))
+    db.commit()
+
+    assert client.post(f"/t/{tag}/report").status_code == 200
+    second = client.post(f"/t/{tag}/report")
+    assert second.status_code == 200
+    assert "already been reported" in second.text
+
+    report_audits = db.scalar(
+        select(func.count()).select_from(AuditLog).where(AuditLog.actor == "public:qr-report")
+    )
+    assert report_audits == 1  # no second audit
+    assert len(wh_capture) == 1  # no second webhook
+
+
+# --- Asset detail banner + dismiss ---------------------------------------------------
+
+
+def _flag_stolen(db, tag: str) -> Asset:
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    asset.custom_fields = {**(asset.custom_fields or {}),
+                           "stolen_report": {"reported_at": "2026-07-16T10:00:00+00:00"}}
+    db.commit()
+    return asset
+
+
+def test_detail_banner_and_admin_dismiss(admin_client, db):
+    result = create_asset(admin_client)
+    tag, asset_id = result["asset_tag"], result["id"]
+    _flag_stolen(db, tag)
+
+    detail = admin_client.get(f"/assets/{asset_id}")
+    assert detail.status_code == 200
+    assert "Reported stolen/found via QR on 2026-07-16" in detail.text
+    assert "Dismiss" in detail.text
+
+    dismissed = admin_client.post(f"/assets/{asset_id}/dismiss-report")
+    assert dismissed.status_code == 200
+    assert dismissed.headers["HX-Redirect"] == f"/assets/{asset_id}"
+
+    asset = db.scalar(select(Asset).where(Asset.id == asset_id))
+    db.refresh(asset)
+    assert "stolen_report" not in (asset.custom_fields or {})
+    assert db.scalar(
+        select(func.count()).select_from(AuditLog).where(
+            AuditLog.entity_id == asset_id, AuditLog.action == "update"
+        )
+    ) >= 1
+
+
+def test_viewer_sees_banner_without_dismiss(admin_client, db):
+    result = create_asset(admin_client)
+    tag, asset_id = result["asset_tag"], result["id"]
+    _flag_stolen(db, tag)
+
+    viewer = web_viewer_client(db)
+    detail = viewer.get(f"/assets/{asset_id}")
+    assert detail.status_code == 200
+    assert "Reported stolen/found via QR" in detail.text
+    assert "dismiss-report" not in detail.text  # no admin dismiss control
+
+
+# --- Label page ----------------------------------------------------------------------
+
+
+def test_label_requires_admin_anonymous_redirects(admin_client):
+    asset_id = create_asset(admin_client)["id"]
+    anon = TestClient(app)  # fresh client, no session cookie
+    response = anon.get(f"/assets/{asset_id}/label", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_label_forbidden_for_viewer(admin_client, db):
+    asset_id = create_asset(admin_client)["id"]
+    viewer = web_viewer_client(db)
+    assert viewer.get(f"/assets/{asset_id}/label").status_code == 403
+
+
+def test_label_renders_svg_and_encoded_url(admin_client):
+    result = create_asset(admin_client)
+    tag, asset_id = result["asset_tag"], result["id"]
+    page = admin_client.get(f"/assets/{asset_id}/label")
+    assert page.status_code == 200
+    assert "<svg" in page.text
+    assert f"/t/{tag}" in page.text
+    assert tag in page.text

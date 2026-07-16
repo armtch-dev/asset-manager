@@ -57,6 +57,7 @@ EVENTS = (
     "asset.created",
     "asset.assigned",
     "asset.returned",
+    "asset.report_stolen",
     "person.created",
     "license.renewal_due",
     "sync.completed",

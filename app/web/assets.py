@@ -1,22 +1,44 @@
+import io
 from typing import Annotated
 from urllib.parse import urlencode
 
+import qrcode
+import qrcode.image.svg
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 
+from app.config import get_settings
 from app.constants import SOURCES
 from app.models import Category, Company, Location, Person, Vendor
 from app.schemas.assets import AssetCreate, AssetUpdate
 from app.services import assets as service
 from app.services import attachments as attachments_service
 from app.services import lookups
+from app.services.audit import build_diff, write_audit
 from app.services.people import list_people
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import form_to_dict, validate
 
 router = APIRouter(prefix="/assets")
+
+#: custom_fields key set by the public QR report page (app.web.public).
+STOLEN_FLAG = "stolen_report"
+
+
+def _qr_svg(data: str) -> str:
+    """Render ``data`` as a crisp, path-based QR SVG for inline embedding.
+
+    SvgPathImage keeps the label sharp at any print size; the XML prologue is
+    stripped so the ``<svg>`` can be dropped straight into an HTML document.
+    """
+    img = qrcode.make(data, image_factory=qrcode.image.svg.SvgPathImage, box_size=20, border=2)
+    buffer = io.BytesIO()
+    img.save(buffer)
+    svg = buffer.getvalue().decode()
+    start = svg.find("<svg")
+    return svg[start:] if start != -1 else svg
 
 PER_PAGE = 25
 PER_PAGE_CHOICES = (25, 50, 100)
@@ -289,6 +311,40 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
             **_history_context(db, asset_id),
         },
     )
+
+
+@router.get("/{asset_id}/label")
+def asset_label(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    asset = service.get_asset(db, asset_id)
+    settings = get_settings()
+    target_url = f"{settings.base_url.rstrip('/')}/t/{asset.asset_tag}"
+    return templates.TemplateResponse(
+        request,
+        "asset_label.html",
+        {
+            "asset": asset,
+            "qr_svg": _qr_svg(target_url),
+            "org_name": (settings.org_name or "").strip(),
+            "target_url": target_url,
+        },
+    )
+
+
+@router.post("/{asset_id}/dismiss-report")
+def asset_dismiss_report(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int
+) -> Response:
+    asset = service.get_asset(db, asset_id)
+    fields = asset.custom_fields or {}
+    if STOLEN_FLAG in fields:
+        before = fields[STOLEN_FLAG]
+        asset.custom_fields = {key: value for key, value in fields.items() if key != STOLEN_FLAG}
+        write_audit(
+            db, actor_for(user), "update", "asset", asset.id,
+            build_diff({STOLEN_FLAG: before}, {STOLEN_FLAG: None}),
+        )
+        db.commit()
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
 
 
 @router.get("/{asset_id}/edit")

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Label · {{ asset.asset_tag }}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; }
+    /* The label itself: a fixed ~40mm-wide block, always light so it prints on
+       any label stock regardless of the viewer's theme. */
+    .label {
+      width: 40mm;
+      background: #fff;
+      color: #000;
+      padding: 2mm;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    .label svg { display: block; width: 100%; height: auto; }
+    .label .tag {
+      margin-top: 1.5mm;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700;
+      font-size: 3.4mm;
+      letter-spacing: 0.02em;
+      word-break: break-all;
+    }
+    .label .org {
+      margin-top: 0.8mm;
+      font-size: 2.4mm;
+      color: #333;
+    }
+    @media print {
+      @page { margin: 0; }
+      .screen-only { display: none !important; }
+      body { background: #fff; }
+      .stage { display: block; padding: 0; }
+      .label { border: 0; }
+    }
+  </style>
+</head>
+<body class="min-h-full bg-brand-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+  <div class="stage flex min-h-full flex-col items-center justify-center gap-6 p-8">
+    <div class="label rounded-md border border-zinc-200">
+      {{ qr_svg | safe }}
+      <div class="tag">{{ asset.asset_tag }}</div>
+      {% if org_name %}<div class="org">{{ org_name }}</div>{% endif %}
+    </div>
+
+    <div class="screen-only flex flex-col items-center gap-3">
+      <button type="button" onclick="window.print()" class="btn-primary">Print label</button>
+      <p class="max-w-xs text-center text-xs text-zinc-500">
+        Prints just the label (set your browser to the label-printer paper size and
+        disable margins/headers). The QR opens
+        <span class="font-mono">{{ target_url }}</span>.
+      </p>
+      <a href="/assets/{{ asset.id }}" class="text-xs text-brand-600 hover:underline dark:text-brand-300">Back to asset</a>
+    </div>
+  </div>
+</body>
+</html>

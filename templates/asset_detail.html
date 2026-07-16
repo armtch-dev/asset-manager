@@ -26,6 +26,7 @@
   </button>
   {% endif %}
   <a href="/assets/{{ asset.id }}/edit" class="btn-secondary">{{ icon('pencil', 'h-4 w-4') }} Edit</a>
+  <a href="/assets/{{ asset.id }}/label" target="_blank" rel="noopener" class="btn-secondary">{{ icon('qr', 'h-4 w-4') }} QR label</a>
   {% if asset.status != 'retired' %}
   <button type="button" class="btn-danger"
           hx-post="/assets/{{ asset.id }}/retire" hx-target="#page-alert" hx-swap="innerHTML"
@@ -37,6 +38,23 @@
 {% endblock %}
 
 {% block content %}
+{% set stolen = (asset.custom_fields or {}).get('stolen_report') %}
+{% if stolen %}
+<div class="mb-6 flex items-start gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+  {{ icon('alert', 'h-5 w-5 mt-0.5 shrink-0') }}
+  <div class="flex-1">
+    <p class="font-semibold">Reported stolen/found via QR on {{ stolen.reported_at[:10] }}</p>
+    <p class="mt-0.5 text-red-600/90 dark:text-red-400/80">A finder flagged this device from its public tag page.</p>
+  </div>
+  {% if user.role == 'admin' %}
+  <button type="button" class="btn-secondary shrink-0"
+          hx-post="/assets/{{ asset.id }}/dismiss-report" hx-target="#page-alert" hx-swap="innerHTML"
+          hx-confirm="Clear the stolen/found report for {{ asset.asset_tag }}?">
+    Dismiss
+  </button>
+  {% endif %}
+</div>
+{% endif %}
 {% set has_system = asset.category and asset.category.is_computer and asset.computer_detail %}
 <div class="grid gap-6 lg:grid-cols-[320px_1fr]">
 
