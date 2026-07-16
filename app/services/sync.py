@@ -27,8 +27,8 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_session_factory
 from app.integrations import CONNECTORS, ExternalDevice, ExternalUser, decrypt_settings
@@ -97,12 +97,26 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         if connector is None:
             raise RuntimeError(f"No connector registered for provider {integration.provider!r}.")
         settings = decrypt_settings(integration.settings_encrypted)
-        for user in connector.fetch_users(settings):
-            _upsert_person(db, integration.provider, user, run, lines)
+        provider = integration.provider
+        # Materialize every connector result before the first DB write of the
+        # run: SQLite holds the write lock from first flush to commit, and the
+        # connectors paginate HTTP lazily — interleaving would block every web
+        # mutation for the duration of a slow tenant's sync. Memory cost is
+        # ~1-2 KB per row, fine at this scale.
+        users = list(connector.fetch_users(settings))
+        devices = list(connector.fetch_devices(settings))
+        # Preload lookup maps once per run and resolve every upsert from them
+        # (maintained as rows are created) instead of 2-4 SELECTs per row; the
+        # old email fallback in particular was an unindexable lower(email)
+        # full-table scan per synced user.
+        people = _PersonMaps(db, provider)
+        assets = _AssetMaps(db, provider)
+        for user in users:
+            _upsert_person(db, provider, user, run, lines, people)
         seen: set[str] = set()
-        for device in connector.fetch_devices(settings):
+        for device in devices:
             seen.add(device.external_id)
-            _upsert_asset(db, integration.provider, device, run, lines)
+            _upsert_asset(db, provider, device, run, lines, assets)
         # Optional connector extension (see app.integrations.base.Connector):
         # surface non-fatal fetch warnings in the run log.
         for warning in getattr(connector, "pop_warnings", lambda: [])():
@@ -154,28 +168,41 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
 # --- People -------------------------------------------------------------------
 
 
+class _PersonMaps:
+    """Per-run lookup maps: one full-table read replaces per-user SELECTs."""
+
+    def __init__(self, db: Session, provider: str) -> None:
+        self.by_external_id: dict[str, Person] = {}
+        self.by_email: dict[str, Person] = {}
+        for person in db.scalars(select(Person)):
+            if person.source == provider and person.external_id:
+                self.by_external_id[person.external_id] = person
+            self.by_email[person.email.lower()] = person
+
+
 def _upsert_person(
-    db: Session, provider: str, ext: ExternalUser, run: SyncRun, lines: list[str]
+    db: Session, provider: str, ext: ExternalUser, run: SyncRun, lines: list[str],
+    maps: _PersonMaps,
 ) -> None:
     if not ext.email:
         run.skipped_count += 1
         lines.append(f"user {ext.external_id} skipped (no email)")
         return
-    person = db.scalar(
-        select(Person).where(Person.source == provider, Person.external_id == ext.external_id)
-    )
+    email = ext.email.lower()  # emails are stored lowercased (see app.services.people)
+    person = maps.by_external_id.get(ext.external_id)
     changed = False
     if person is None:
-        person = db.scalar(select(Person).where(func.lower(Person.email) == ext.email.lower()))
+        person = maps.by_email.get(email)
         if person is not None:  # adopt the manual record
             person.source = provider
             person.external_id = ext.external_id
+            maps.by_external_id[ext.external_id] = person
             changed = True
             lines.append(f"person {person.email} linked by email")
     if person is None:
         person = Person(
             full_name=ext.full_name,
-            email=ext.email,
+            email=email,
             department=ext.department,
             is_active=ext.is_active,
             source=provider,
@@ -183,6 +210,8 @@ def _upsert_person(
         )
         db.add(person)
         db.flush()
+        maps.by_external_id[ext.external_id] = person
+        maps.by_email[email] = person
         run.created_count += 1
         lines.append(f"person {person.email} created")
         return
@@ -199,19 +228,41 @@ def _upsert_person(
 # --- Assets ---------------------------------------------------------------------
 
 
+class _AssetMaps:
+    """Per-run lookup maps: one full-table read replaces per-device SELECTs.
+
+    ``computer_detail`` is eager-loaded so ``_upsert_detail`` never lazy-loads
+    per asset on later runs.
+    """
+
+    def __init__(self, db: Session, provider: str) -> None:
+        self.by_external_id: dict[str, Asset] = {}
+        self.by_serial: dict[str, Asset] = {}
+        for asset in db.scalars(select(Asset).options(selectinload(Asset.computer_detail))):
+            if asset.source == provider and asset.external_id:
+                self.by_external_id[asset.external_id] = asset
+            if asset.serial_number:
+                self.by_serial[asset.serial_number] = asset
+        # Pin every Category for the run: the identity map only holds weak
+        # references, so without a strong ref the per-device
+        # ``db.get(Category, ...)`` in ``_maybe_correct_category`` re-SELECTs
+        # the same row for every device.
+        self._pinned_categories = db.scalars(select(Category)).all()
+
+
 def _upsert_asset(
-    db: Session, provider: str, device: ExternalDevice, run: SyncRun, lines: list[str]
+    db: Session, provider: str, device: ExternalDevice, run: SyncRun, lines: list[str],
+    maps: _AssetMaps,
 ) -> None:
-    asset = db.scalar(
-        select(Asset).where(Asset.source == provider, Asset.external_id == device.external_id)
-    )
+    asset = maps.by_external_id.get(device.external_id)
     created = False
     changed = False
     if asset is None and device.serial_number:
-        asset = db.scalar(select(Asset).where(Asset.serial_number == device.serial_number))
+        asset = maps.by_serial.get(device.serial_number)
         if asset is not None:  # adopt the manual record instead of duplicating it
             asset.source = provider
             asset.external_id = device.external_id
+            maps.by_external_id[device.external_id] = asset
             changed = True
             lines.append(f"asset {asset.asset_tag} linked by serial")
     hint = device.category_hint or "Laptop"
@@ -230,6 +281,9 @@ def _upsert_asset(
         )
         db.add(asset)
         db.flush()
+        maps.by_external_id[device.external_id] = asset
+        if device.serial_number:
+            maps.by_serial[device.serial_number] = asset
         created = True
         lines.append(f"asset {asset.asset_tag} created")
     if not created:

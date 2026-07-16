@@ -263,7 +263,9 @@ def _build_asset(db: Session, payload: BaseModel) -> Asset:
 
 
 def _build_person(db: Session, payload: BaseModel) -> Person:
-    return Person(**payload.model_dump())
+    data = payload.model_dump()
+    data["email"] = data["email"].lower()  # emails are stored lowercased
+    return Person(**data)
 
 
 def _build_license(db: Session, payload: BaseModel) -> License:

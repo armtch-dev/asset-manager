@@ -6,6 +6,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Numeric,
     String,
     Text,
@@ -26,8 +27,8 @@ class Asset(TimestampMixin, Base):
     asset_tag: Mapped[str] = mapped_column(String(50), unique=True)
     serial_number: Mapped[str | None] = mapped_column(String(100), unique=True)
     name: Mapped[str] = mapped_column(String(200))
-    category_id: Mapped[int] = mapped_column(ForeignKey("category.id"))
-    status: Mapped[str] = mapped_column(String(20), default="in_stock")
+    category_id: Mapped[int] = mapped_column(ForeignKey("category.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="in_stock", index=True)
     condition: Mapped[str | None] = mapped_column(String(20))
     brand: Mapped[str | None] = mapped_column(String(100))
     model: Mapped[str | None] = mapped_column(String(150))
@@ -37,13 +38,13 @@ class Asset(TimestampMixin, Base):
     warranty_expires: Mapped[date | None] = mapped_column(Date)
     end_of_life_date: Mapped[date | None] = mapped_column(Date)
     vendor_id: Mapped[int | None] = mapped_column(ForeignKey("vendor.id"))
-    location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id"))
-    company_id: Mapped[int | None] = mapped_column(ForeignKey("company.id"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id"), index=True)
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("company.id"), index=True)
     notes: Mapped[str | None] = mapped_column(Text)
     custom_fields: Mapped[dict] = mapped_column(JSON, default=dict)
     source: Mapped[str] = mapped_column(String(20), default="manual")
     external_id: Mapped[str | None] = mapped_column(String(100))
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
     category: Mapped[Category] = relationship()
     vendor: Mapped[Vendor | None] = relationship()
@@ -82,6 +83,12 @@ class ComputerDetail(TimestampMixin, Base):
 
 class Assignment(TimestampMixin, Base):
     __tablename__ = "assignment"
+    # Composites serve both the FK lookup and the open-assignment filter
+    # (`returned_at IS NULL`) used by every assign/return and list render.
+    __table_args__ = (
+        Index("ix_assignment_asset_id_returned_at", "asset_id", "returned_at"),
+        Index("ix_assignment_person_id_returned_at", "person_id", "returned_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"))

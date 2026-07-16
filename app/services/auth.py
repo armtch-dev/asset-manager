@@ -3,7 +3,7 @@ import hashlib
 import io
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pyotp
 import qrcode
@@ -27,6 +27,10 @@ PREAUTH_MAX_ATTEMPTS = 3
 
 TOTP_ISSUER = "Asset Manager"
 TOTP_INVALID_MESSAGE = "That code is not valid. Check your authenticator app and try again."
+
+#: last_used_at is informational; refreshing it at most every 5 minutes keeps
+#: chatty API automations from turning every request into a WAL write.
+LAST_USED_REFRESH = timedelta(minutes=5)
 
 _hasher = PasswordHasher()
 
@@ -58,6 +62,11 @@ def _session_max_age() -> int:
     return get_settings().session_ttl_hours * 3600
 
 
+def _cookie_secure() -> bool:
+    """Mark auth cookies Secure whenever the app is served over HTTPS."""
+    return get_settings().base_url.startswith("https")
+
+
 def set_session_cookie(response: Response, user: User) -> None:
     response.set_cookie(
         SESSION_COOKIE,
@@ -65,11 +74,12 @@ def set_session_cookie(response: Response, user: User) -> None:
         max_age=_session_max_age(),
         httponly=True,
         samesite="lax",
+        secure=_cookie_secure(),
     )
 
 
 def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="lax")
+    response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="lax", secure=_cookie_secure())
 
 
 def resolve_session(db: Session, cookie_value: str) -> User | None:
@@ -257,11 +267,12 @@ def set_preauth_cookie(response: Response, user: User, attempts: int = 0) -> Non
         max_age=PREAUTH_MAX_AGE,
         httponly=True,
         samesite="lax",
+        secure=_cookie_secure(),
     )
 
 
 def clear_preauth_cookie(response: Response) -> None:
-    response.delete_cookie(PREAUTH_COOKIE, httponly=True, samesite="lax")
+    response.delete_cookie(PREAUTH_COOKIE, httponly=True, samesite="lax", secure=_cookie_secure())
 
 
 def _token_hash(plaintext: str) -> str:
@@ -290,6 +301,13 @@ def resolve_api_token(db: Session, plaintext: str) -> ApiToken | None:
             expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at <= utcnow():
             return None
-    token.last_used_at = utcnow()
-    db.commit()
+    # Refresh last_used_at only when stale: it is informational, and writing it
+    # on every bearer request made API automation the busiest writer in the app.
+    last_used = token.last_used_at
+    if last_used is not None and last_used.tzinfo is None:
+        last_used = last_used.replace(tzinfo=UTC)  # SQLite round-trips as naive UTC
+    now = utcnow()
+    if last_used is None or now - last_used > LAST_USED_REFRESH:
+        token.last_used_at = now
+        db.commit()
     return token

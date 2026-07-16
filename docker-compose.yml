@@ -7,8 +7,9 @@ services:
     volumes:
       - asset_data:/data
     environment:
-      # REQUIRED — replace with a long random string, e.g. `openssl rand -hex 32`.
-      # The app refuses to start in production without it.
+      # REQUIRED — do NOT deploy with the placeholder below; the app enforces
+      # that SECRET_KEY is set but cannot detect this known value.
+      # Generate a real one: `openssl rand -hex 32`
       SECRET_KEY: change-me-to-a-long-random-string
       # Seed the first admin account on startup (only when no users exist yet):
       # ADMIN_EMAIL: admin@example.com

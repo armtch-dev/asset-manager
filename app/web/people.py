@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
 
 from app.models import Assignment, Location
 from app.schemas.people import PersonCreate, PersonUpdate
@@ -127,6 +128,7 @@ def person_detail(request: Request, db: DbSession, user: WebUser, person_id: int
     past_assignments = list(
         db.scalars(
             select(Assignment)
+            .options(selectinload(Assignment.asset))  # template reads a.asset per row
             .where(Assignment.person_id == person.id, Assignment.returned_at.is_not(None))
             .order_by(Assignment.returned_at.desc())
             .limit(50)

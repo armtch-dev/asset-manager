@@ -55,6 +55,9 @@ def _check_unique_email(db: Session, email: str, exclude_id: int | None = None) 
 
 def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
     data = payload.model_dump()
+    # Emails are stored lowercased everywhere (here, imports, sync) so lookups
+    # can compare == on the raw column instead of an unindexable lower(email).
+    data["email"] = data["email"].lower()
     _check_unique_email(db, data["email"])
     person = Person(**data)
     db.add(person)
@@ -70,6 +73,7 @@ def update_person(db: Session, person_id: int, payload: PersonUpdate, actor: Act
     person = get_person(db, person_id)
     data = payload.model_dump(exclude_unset=True)
     if "email" in data:
+        data["email"] = data["email"].lower()  # emails are stored lowercased
         _check_unique_email(db, data["email"], exclude_id=person.id)
     before = {key: getattr(person, key) for key in data}
     for key, value in data.items():
