@@ -8,6 +8,17 @@ available through a clean REST API. Ships as a single Docker container with SQLi
 default (Postgres optional) — one image, one volume, trivial backups. UI and API are served
 by the same process on a single port (8080); there is no separate frontend service.
 
+Since v0.3.0:
+
+- **Bulk actions** — multi-select assets to change status, category, or location, or
+  soft-delete them, with guardrails around actively assigned assets.
+- **Richer filtering** — filter assets by location, company, vendor, condition, source,
+  and brand; CSV exports honor the active filters; choose 25/50/100 rows per page.
+- **Mobile device sync** — JumpCloud Apple MDM enrichment supplies model names,
+  capacity, and Wi-Fi MACs for phones/tablets (requires MDM read scope on the API key).
+- **Performance** — query indexes, an efficient sync engine, and multi-worker-safe
+  scheduling.
+
 Since v0.2.0:
 
 - **TOTP two-factor authentication** — users enroll from their account page (QR or manual
