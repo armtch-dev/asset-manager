@@ -40,6 +40,10 @@ class ExternalDevice:
     model: str | None = None
     brand: str | None = None
     category_hint: str | None = None  # e.g. "Laptop" / "Desktop" / "Mobile Phone" / "Tablet"
+    #: Provider user id (``ExternalUser.external_id``) the device is bound to
+    #: upstream, when the provider exposes exactly one such binding. The sync
+    #: engine turns it into an assignment (create-only; see services.sync).
+    assigned_user_external_id: str | None = None
     raw: dict = field(default_factory=dict)
 
 

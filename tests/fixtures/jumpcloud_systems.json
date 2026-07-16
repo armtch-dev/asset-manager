@@ -16,9 +16,20 @@
         "hardwareModel": "MacBook Pro (14-inch, Nov 2023)",
         "make": "Apple",
         "networkInterfaces": [
-          {"name": "en0", "family": "IPv4", "address": "192.168.4.21"},
-          {"name": "en0", "family": "mac", "address": "a4:83:e7:11:22:33"}
-        ]
+          {
+            "name": "en0",
+            "family": "IPv4",
+            "address": "192.168.4.21"
+          },
+          {
+            "name": "en0",
+            "family": "mac",
+            "address": "a4:83:e7:11:22:33"
+          }
+        ],
+        "primarySystemUser": {
+          "id": "jc-user-001"
+        }
       },
       {
         "_id": "jc-sys-002",
@@ -34,8 +45,15 @@
         "hardwareModel": "ThinkStation P3 Tower",
         "make": "Lenovo",
         "networkInterfaces": [
-          {"name": "eth0", "family": "mac", "address": "3c:ec:ef:44:55:66"}
-        ]
+          {
+            "name": "eth0",
+            "family": "mac",
+            "address": "3c:ec:ef:44:55:66"
+          }
+        ],
+        "primarySystemUser": {
+          "id": null
+        }
       }
     ]
   },
@@ -66,7 +84,11 @@
         "hardwareModel": "MacBook Air (13-inch, M2, 2022)",
         "make": "Apple",
         "networkInterfaces": [
-          {"name": "en0", "family": "mac", "address": "f4:d4:88:12:34:56"}
+          {
+            "name": "en0",
+            "family": "mac",
+            "address": "f4:d4:88:12:34:56"
+          }
         ]
       }
     ]

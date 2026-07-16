@@ -235,17 +235,22 @@ def _open_assignment(db: Session, asset_id: int) -> Assignment | None:
     )
 
 
-def assign_asset(
-    db: Session, asset_id: int, person_id: int, note: str | None, actor: Actor
-) -> Asset:
-    asset = get_asset(db, asset_id)
-    if asset.status in ("retired", "disposed"):
-        problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be assigned.")
-    if _open_assignment(db, asset.id) is not None:
-        problem(409, f"Asset {asset.asset_tag} already has an open assignment.")
-    person = db.get(Person, person_id)
-    if person is None:
-        problem(404, f"Person {person_id} not found.")
+#: Statuses an asset can never be assigned from (shared by the API assign flow,
+#: which turns them into a 409, and the sync engine, which skips with a log line).
+UNASSIGNABLE_STATUSES = ("retired", "disposed")
+
+
+def apply_assignment(
+    db: Session, asset: Asset, person: Person, note: str | None, actor: Actor
+) -> Assignment:
+    """Core assign mechanics: create the assignment row, flip the status to
+    ``assigned`` and write the audit entry. Shared by :func:`assign_asset` and
+    the sync engine's device-binding step so the rules live in one place.
+
+    Does not commit and does not emit webhooks; callers must first ensure the
+    asset has no open assignment and is not in an ``UNASSIGNABLE_STATUSES``
+    state.
+    """
     before_status = asset.status
     assignment = Assignment(person_id=person.id, assigned_by=actor.label, note=note)
     assignment.asset = asset
@@ -258,6 +263,21 @@ def assign_asset(
             {"status": "assigned", "assigned_to": person.id},
         ),
     )
+    return assignment
+
+
+def assign_asset(
+    db: Session, asset_id: int, person_id: int, note: str | None, actor: Actor
+) -> Asset:
+    asset = get_asset(db, asset_id)
+    if asset.status in UNASSIGNABLE_STATUSES:
+        problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be assigned.")
+    if _open_assignment(db, asset.id) is not None:
+        problem(409, f"Asset {asset.asset_tag} already has an open assignment.")
+    person = db.get(Person, person_id)
+    if person is None:
+        problem(404, f"Person {person_id} not found.")
+    apply_assignment(db, asset, person, note, actor)
     db.commit()
     asset = get_asset(db, asset.id)
     emit("asset.assigned", AssetRead.from_model(asset).model_dump(mode="json"))

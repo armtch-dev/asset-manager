@@ -1,6 +1,6 @@
 [
   {
-    "totalCount": 4,
+    "totalCount": 5,
     "results": [
       {
         "_id": "jc-ios-001",
@@ -15,7 +15,9 @@
         "mdm": {
           "vendor": "external",
           "enrollmentType": "user",
-          "internal": {"deviceId": "UDID-AAA-0001"}
+          "internal": {
+            "deviceId": "UDID-AAA-0001"
+          }
         },
         "networkInterfaces": []
       },
@@ -31,7 +33,9 @@
         "mdm": {
           "vendor": "external",
           "enrollmentType": "automated device",
-          "internal": {"deviceId": "UDID-BBB-0002"}
+          "internal": {
+            "deviceId": "UDID-BBB-0002"
+          }
         },
         "networkInterfaces": []
       },
@@ -44,7 +48,10 @@
         "version": "16.7",
         "osFamily": "iOS",
         "lastContact": null,
-        "mdm": {"vendor": "external", "enrollmentType": "device"},
+        "mdm": {
+          "vendor": "external",
+          "enrollmentType": "device"
+        },
         "networkInterfaces": []
       },
       {
@@ -56,7 +63,29 @@
         "version": "18.5",
         "osFamily": "iOS",
         "lastContact": "2026-07-14T09:20:00.000Z",
-        "mdm": {"vendor": "external", "enrollmentType": "user"},
+        "mdm": {
+          "vendor": "external",
+          "enrollmentType": "user"
+        },
+        "networkInterfaces": []
+      },
+      {
+        "_id": "jc-mac-005",
+        "displayName": "kai-macbook-air",
+        "hostname": "Kais-MacBook-Air",
+        "serialNumber": "MACAAA555",
+        "os": "Mac OS X",
+        "version": "15.5",
+        "osFamily": "macOS",
+        "agentVersion": "",
+        "lastContact": "2026-07-14T11:00:00.000Z",
+        "mdm": {
+          "vendor": "internal",
+          "enrollmentType": "automated device",
+          "internal": {
+            "deviceId": "UDID-MAC-0005"
+          }
+        },
         "networkInterfaces": []
       }
     ]

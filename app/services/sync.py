@@ -16,6 +16,12 @@ non-destructive:
   create and corrected on update only when the user demonstrably never chose
   the current category (see ``_maybe_correct_category``).
 - Devices that disappear upstream are flagged, never deleted.
+- Upstream device->user bindings (``ExternalDevice.assigned_user_external_id``)
+  create assignments — create-only. An assignment is created only when the
+  asset has no open assignment and the bound person exists and is active. The
+  sync never auto-returns, never reassigns over an open assignment (logged when
+  the upstream binding points elsewhere) and never unassigns when the upstream
+  binding disappears: offboarding returns are a human decision.
 
 ``run_sync`` executes synchronously in the caller's session; the API layer uses
 ``create_run`` + ``execute_run`` so the run id can be returned immediately (202)
@@ -41,7 +47,7 @@ from app.models import (
     SyncRun,
     utcnow,
 )
-from app.services.assets import next_asset_tag
+from app.services.assets import UNASSIGNABLE_STATUSES, apply_assignment, next_asset_tag
 from app.services.audit import write_audit
 from app.services.auth import Actor
 from app.services.webhooks import emit
@@ -56,6 +62,10 @@ SYNCED_HINT_FIELD = "synced_category_hint"
 COMPUTER_HINTS = ("Laptop", "Desktop", "Server")
 
 _SYSTEM_ACTOR = Actor(kind="system", id=0, label="sync", role="admin")
+
+#: Human-facing provider names for assignment notes ("Synced from JumpCloud
+#: device binding"); unknown providers fall back to the raw provider key.
+_PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Intune"}
 
 
 def create_run(db: Session, integration: Integration) -> SyncRun:
@@ -117,6 +127,11 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         for device in devices:
             seen.add(device.external_id)
             _upsert_asset(db, provider, device, run, lines, assets)
+        # Bindings run after every upsert so both maps are complete: a device
+        # can be bound to a user that appears later in the same run.
+        for device in devices:
+            if device.assigned_user_external_id:
+                _sync_assignment(db, provider, device, lines, people, assets)
         # Optional connector extension (see app.integrations.base.Connector):
         # surface non-fatal fetch warnings in the run log.
         for warning in getattr(connector, "pop_warnings", lambda: [])():
@@ -232,13 +247,18 @@ class _AssetMaps:
     """Per-run lookup maps: one full-table read replaces per-device SELECTs.
 
     ``computer_detail`` is eager-loaded so ``_upsert_detail`` never lazy-loads
-    per asset on later runs.
+    per asset on later runs; ``assignments`` likewise for the
+    ``open_assignment`` checks in ``_sync_assignment``.
     """
 
     def __init__(self, db: Session, provider: str) -> None:
         self.by_external_id: dict[str, Asset] = {}
         self.by_serial: dict[str, Asset] = {}
-        for asset in db.scalars(select(Asset).options(selectinload(Asset.computer_detail))):
+        for asset in db.scalars(
+            select(Asset).options(
+                selectinload(Asset.computer_detail), selectinload(Asset.assignments)
+            )
+        ):
             if asset.source == provider and asset.external_id:
                 self.by_external_id[asset.external_id] = asset
             if asset.serial_number:
@@ -314,6 +334,65 @@ def _upsert_asset(
         lines.append(f"asset {asset.asset_tag} updated")
     else:
         run.skipped_count += 1
+
+
+def _sync_assignment(
+    db: Session,
+    provider: str,
+    device: ExternalDevice,
+    lines: list[str],
+    people: _PersonMaps,
+    assets: _AssetMaps,
+) -> None:
+    """Turn an upstream device->user binding into an assignment — create-only.
+
+    An assignment is created ONLY when the asset has no open assignment and the
+    bound person exists and is active (same mechanics as the API assign flow via
+    ``services.assets.apply_assignment``: status flips to ``assigned``, audit
+    entry with actor "sync"). Everything else is a logged skip: the sync never
+    auto-returns, never reassigns over an open assignment — even to a different
+    person — and a disappeared upstream binding never closes an open assignment
+    (people offboard messily; humans decide returns). No ``asset.assigned``
+    webhook is emitted here — the run itself emits ``sync.completed`` after
+    commit.
+    """
+    asset = assets.by_external_id.get(device.external_id)
+    if asset is None:  # defensive: the device upsert phase always registers it
+        return
+    person = people.by_external_id.get(device.assigned_user_external_id)
+    open_assignment = asset.open_assignment
+    if open_assignment is not None:
+        if person is not None and open_assignment.person_id == person.id:
+            return  # already assigned to the bound person — idempotent, silent
+        bound = person.email if person is not None else device.assigned_user_external_id
+        lines.append(
+            f"asset {asset.asset_tag} bound to {bound} upstream "
+            "but already assigned locally — skipped"
+        )
+        return
+    if person is None:
+        lines.append(
+            f"asset {asset.asset_tag} bound to unknown user "
+            f"{device.assigned_user_external_id} upstream — assignment skipped"
+        )
+        return
+    if not person.is_active:
+        lines.append(
+            f"asset {asset.asset_tag} bound to {person.email} upstream "
+            "but person is inactive — assignment skipped"
+        )
+        return
+    if asset.status in UNASSIGNABLE_STATUSES:
+        lines.append(
+            f"asset {asset.asset_tag} is {asset.status} — "
+            f"assignment to {person.email} skipped"
+        )
+        return
+    label = _PROVIDER_LABELS.get(provider, provider)
+    apply_assignment(
+        db, asset, person, f"Synced from {label} device binding", _SYSTEM_ACTOR
+    )
+    lines.append(f"asset {asset.asset_tag} assigned to {person.email}")
 
 
 def _upsert_detail(db: Session, asset: Asset, device: ExternalDevice) -> bool:

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,7 +15,7 @@ from app.integrations import jumpcloud as jumpcloud_module
 from app.integrations.base import ExternalDevice, ExternalUser, guess_category
 from app.integrations.intune import IntuneConnector
 from app.integrations.jumpcloud import JumpCloudConnector
-from app.models import Asset, AuditLog, Category, Integration, Person, SyncRun
+from app.models import Asset, Assignment, AuditLog, Category, Integration, Person, SyncRun
 from app.services import sync as sync_module
 from app.services.sync import run_sync
 
@@ -72,16 +73,36 @@ INSIGHTS_FIXTURES = {
 }
 
 
+ASSOCIATIONS_RE = re.compile(r"^/api/v2/systems/([^/]+)/associations$")
+
+
 def jumpcloud_client(
     insights_failures: dict[str, int] | None = None,
-) -> tuple[httpx.Client, list[str]]:
+    bindings_status: int | None = None,
+    associations: dict[str, list] | None = None,
+) -> tuple[httpx.Client, list[str], list[str]]:
     systems_pages = load_fixture("jumpcloud_systems.json")
     users_pages = load_fixture("jumpcloud_users.json")
     insights_rows = {path: load_fixture(name) for path, name in INSIGHTS_FIXTURES.items()}
+    associations_map = (
+        associations if associations is not None
+        else load_fixture("jumpcloud_system_associations.json")
+    )
     api_keys: list[str] = []
+    binding_calls: list[str] = []  # system ids whose associations endpoint was hit
 
     def handler(request: httpx.Request) -> httpx.Response:
         api_keys.append(request.headers.get("x-api-key", ""))
+        association_match = ASSOCIATIONS_RE.match(request.url.path)
+        if association_match:
+            binding_calls.append(association_match.group(1))
+            if bindings_status is not None:
+                return httpx.Response(bindings_status)
+            assert request.url.params.get("targets") == "user"
+            rows = associations_map.get(association_match.group(1), [])
+            skip = int(request.url.params.get("skip", 0))
+            limit = int(request.url.params.get("limit", 100))
+            return httpx.Response(200, json=rows[skip : skip + limit])
         if request.url.path == "/api/v2/applemdms":
             return httpx.Response(200, json=[])  # no Apple MDM configured here
         if request.url.path in insights_rows:
@@ -110,7 +131,7 @@ def jumpcloud_client(
     client = httpx.Client(
         transport=httpx.MockTransport(handler), base_url="https://console.jumpcloud.com"
     )
-    return client, api_keys
+    return client, api_keys, binding_calls
 
 
 def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
@@ -118,7 +139,7 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     # serve full pages followed by a short page (e.g. interface_details: 2+2+2+1),
     # proving the bare-array pagination loop terminates without a totalCount.
     monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
-    client, api_keys = jumpcloud_client()
+    client, api_keys, binding_calls = jumpcloud_client()
     connector = JumpCloudConnector(client=client)
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
 
@@ -131,6 +152,18 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
     ]
     assert api_keys and all(key == "jc-key" for key in api_keys)
     assert connector.pop_warnings() == []
+
+    # Bindings: jc-sys-001 comes from primarySystemUser in the base payload —
+    # no associations call for it; the rest (null/absent primary) are looked up
+    # via the direct-association graph endpoint, one call each.
+    assert [d.assigned_user_external_id for d in devices] == [
+        "jc-user-001",  # primarySystemUser
+        "jc-user-002",  # direct association
+        None,
+        None,
+        None,
+    ]
+    assert sorted(set(binding_calls)) == ["jc-sys-002", "jc-sys-003", "jc-sys-004", "jc-sys-005"]
 
     mac = devices[0]
     assert mac.serial_number == "C02XL0GYJGH5"
@@ -190,7 +223,7 @@ def test_jumpcloud_devices_mapping_and_pagination(monkeypatch):
 
 
 def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
-    client, _ = jumpcloud_client(
+    client, _, _ = jumpcloud_client(
         insights_failures={"/api/v2/systeminsights/system_info": 403}
     )
     connector = JumpCloudConnector(client=client)
@@ -221,7 +254,7 @@ def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
 
 
 def test_jumpcloud_users_mapping_skips_users_without_email():
-    client, _ = jumpcloud_client()
+    client, _, _ = jumpcloud_client()
     connector = JumpCloudConnector(client=client)
     users = list(connector.fetch_users({"api_key": "jc-key"}))
 
@@ -235,7 +268,7 @@ def test_jumpcloud_users_mapping_skips_users_without_email():
 
 
 def test_jumpcloud_test_connection():
-    client, _ = jumpcloud_client()
+    client, _, _ = jumpcloud_client()
     assert JumpCloudConnector(client=client).test_connection({"api_key": "jc-key"})[0] is True
 
     denied = httpx.Client(
@@ -245,6 +278,90 @@ def test_jumpcloud_test_connection():
     ok, message = JumpCloudConnector(client=denied).test_connection({"api_key": "bad"})
     assert ok is False
     assert "401" in message
+
+
+# --- JumpCloud device->user bindings ----------------------------------------------
+#
+# Binding sources (see JumpCloudConnector._fetch_bindings): primarySystemUser
+# from the base /api/systems payload first (zero calls), then the per-system
+# direct-association graph endpoint GET /api/v2/systems/{id}/associations
+# ?targets=user (bare array, limit/skip) for systems without a primary user.
+
+
+def test_jumpcloud_multi_user_binding_is_ambiguous_and_paginates(monkeypatch):
+    # Three directly-bound users with PAGE_SIZE=2 force the associations sweep
+    # to paginate 2+1; the "3 bound users" warning proves all pages were read,
+    # and the binding is dropped as ambiguous.
+    monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
+    client, _, _ = jumpcloud_client(
+        associations={
+            "jc-sys-002": [
+                {"to": {"id": "jc-user-001", "type": "user"}},
+                {"to": {"id": "jc-user-002", "type": "user"}},
+                {"to": {"id": "jc-user-003", "type": "user"}},
+            ],
+        }
+    )
+    connector = JumpCloudConnector(client=client)
+    devices = {d.external_id: d for d in connector.fetch_devices({"api_key": "jc-key"})}
+
+    assert devices["jc-sys-002"].assigned_user_external_id is None  # ambiguous
+    assert devices["jc-sys-001"].assigned_user_external_id == "jc-user-001"  # primary untouched
+    assert connector.pop_warnings() == [
+        "device build-tower has 3 bound users upstream — ambiguous, assignment not synced"
+    ]
+
+
+def test_jumpcloud_bindings_denied_degrades_with_warning_and_stops_sweep():
+    client, _, binding_calls = jumpcloud_client(bindings_status=403)
+    connector = JumpCloudConnector(client=client)
+    devices = {d.external_id: d for d in connector.fetch_devices({"api_key": "jc-key"})}
+
+    # Devices still sync; only the association-derived bindings are lost —
+    # the primarySystemUser binding needs no extra call and survives.
+    assert len(devices) == 5
+    assert devices["jc-sys-001"].assigned_user_external_id == "jc-user-001"
+    assert devices["jc-sys-002"].assigned_user_external_id is None
+    assert connector.pop_warnings() == [
+        "Device-user bindings unavailable (HTTP 403) — assignments not synced. "
+        "Grant the API key read access to system-user associations in JumpCloud."
+    ]
+    # The sweep stops on the first denial instead of collecting one 403 per system.
+    assert len(binding_calls) == 1
+
+
+# --- JumpCloud Apple Silicon CPU inference ----------------------------------------
+#
+# Agentless (MDM-only) Macs have no System Insights rows (the agent collects
+# them: https://jumpcloud.com/support/system-insights) and Apple MDM's
+# DeviceInformation has no CPU/RAM keys (https://support.apple.com/guide/
+# deployment/device-information-queries-depa9e8e14a4/web), so the chip is
+# inferred from the Apple Silicon designator in the marketing model name.
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("MacBook Air (15-inch, M4, 2025)", "Apple M4"),
+        ("MacBook Pro (16-inch, M3 Pro, Nov 2023)", "Apple M3 Pro"),
+        ("MacBook Pro (16-inch, 2019)", None),  # Intel Mac: SKU unknowable, never guessed
+        ("ThinkPad X1 Carbon", None),
+        ("Latitude M4400", None),  # "M4" inside a word never matches
+    ],
+)
+def test_apple_silicon_cpu_inference_from_model(model, expected):
+    device = jumpcloud_module._map_device(
+        {"_id": "sys-x", "os": "Mac OS X", "hardwareModel": model}
+    )
+    assert device.cpu == expected
+
+
+def test_cpu_inference_never_overrides_real_insights_cpu():
+    device = jumpcloud_module._map_device(
+        {"_id": "sys-x", "os": "Mac OS X", "hardwareModel": "MacBook Air (15-inch, M4, 2025)"},
+        info={"cpu_brand": "Apple M4 (10 cores)"},
+    )
+    assert device.cpu == "Apple M4 (10 cores)"  # insights wins; inference is last
 
 
 # --- JumpCloud mobile (Apple MDM) enrichment ------------------------------------
@@ -280,6 +397,8 @@ def jumpcloud_mobile_client(mdms_status: int | None = None) -> httpx.Client:
             return slice_array(applemdms, request)
         if path == APPLE_MDM_DEVICES_PATH:
             return slice_array(mdm_devices, request)
+        if ASSOCIATIONS_RE.match(path):
+            return httpx.Response(200, json=[])  # nobody bound in this tenant
         if path.startswith("/api/v2/systeminsights/"):
             return httpx.Response(200, json=[])  # agentless mobiles have no insights
         if path == "/api/systems":
@@ -298,13 +417,31 @@ def jumpcloud_mobile_client(mdms_status: int | None = None) -> httpx.Client:
 
 
 def test_jumpcloud_apple_mdm_enrichment(monkeypatch):
-    # PAGE_SIZE=2 forces the /applemdms/{id}/devices sweep (3 rows) to paginate
-    # 2+1, proving the bare-array pager terminates on the short page.
+    # PAGE_SIZE=2 forces the /applemdms/{id}/devices sweep (4 rows) to paginate
+    # 2+2(+empty), proving the bare-array pager terminates.
     monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
     connector = JumpCloudConnector(client=jumpcloud_mobile_client())
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
     by_id = {d.external_id: d for d in devices}
-    assert connector.pop_warnings() == []
+    # The only warning is the MDM-only info line, exactly once, counting the
+    # agentless Mac but NOT the iPhones/iPads (which can never run the agent).
+    assert connector.pop_warnings() == [
+        "1 device(s) are MDM-only (no JumpCloud agent) — "
+        "CPU/memory unavailable; install the agent for full hardware data"
+    ]
+
+    # Live-evidence case: an MDM-enrolled MacBook Air (M4, 2025) without the
+    # agent — model/storage/Wi-Fi MAC from Apple MDM, CPU inferred from the
+    # Apple Silicon designator in the marketing name, memory genuinely
+    # unavailable (no System Insights, no RAM key in Apple MDM).
+    mac = by_id["jc-mac-005"]
+    assert mac.model == "MacBook Air (15-inch, M4, 2025)"
+    assert mac.cpu == "Apple M4"
+    assert mac.memory_gb is None
+    assert mac.storage_gb == 245.1
+    assert mac.mac_addresses == ["aa:bb:cc:77:88:99"]
+    assert mac.brand == "Apple"
+    assert mac.category_hint == "Laptop"
 
     # Enriched from Apple MDM by serial: friendly marketing name, GB capacity
     # (deviceCapacity is already GB, not bytes), Wi-Fi MAC. No CPU/memory: the
@@ -353,6 +490,7 @@ def test_jumpcloud_apple_mdm_denied_degrades_with_warning(status):
         "jc-ios-002",
         "jc-ios-003",
         "jc-ios-004",
+        "jc-mac-005",
     ]
     iphone = devices[0]
     assert iphone.model is None
@@ -360,10 +498,17 @@ def test_jumpcloud_apple_mdm_denied_degrades_with_warning(status):
     assert iphone.brand == "Apple"  # still inferred from os
     assert iphone.category_hint == "Mobile Phone"
 
+    # Without MDM data the agentless Mac has no model, so no chip to infer.
+    mac = devices[4]
+    assert mac.model is None
+    assert mac.cpu is None
+
     assert connector.pop_warnings() == [
         f"Apple MDM device details unavailable (HTTP {status}) — "
         "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
-        "Grant the API key MDM read access in JumpCloud."
+        "Grant the API key MDM read access in JumpCloud.",
+        "1 device(s) are MDM-only (no JumpCloud agent) — "
+        "CPU/memory unavailable; install the agent for full hardware data",
     ]
 
 
@@ -733,6 +878,113 @@ def test_connector_warnings_reach_the_sync_run_log(db, fake_connector, integrati
     # Warnings were drained; a clean follow-up run logs none.
     second = run_sync(db, integration)
     assert "warning:" not in second.log
+
+
+# --- Sync engine: device->user binding assignments ---------------------------------
+
+
+def test_sync_creates_assignment_from_device_binding(db, fake_connector, integration):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
+    person = db.scalar(select(Person).where(Person.email == "ada@example.com"))
+    assert asset.status == "assigned"
+    assignment = asset.open_assignment
+    assert assignment is not None
+    assert assignment.person_id == person.id
+    assert assignment.assigned_by == "sync"
+    assert assignment.note == "Synced from fake device binding"
+    assert f"asset {asset.asset_tag} assigned to ada@example.com" in run.log
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "assign"))
+    assert audit is not None
+    assert audit.actor == "system:sync"
+    assert audit.entity_id == asset.id
+    assert audit.diff["after"]["status"] == "assigned"
+
+
+def test_sync_assignment_is_idempotent_across_runs(db, fake_connector, integration):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run_sync(db, integration)
+    second = run_sync(db, integration)
+
+    assert second.status == "success"
+    assert "assigned to" not in second.log  # silent: already assigned to the bound person
+    assignments = db.scalars(select(Assignment)).all()
+    assert len(assignments) == 1  # no duplicate assignment
+    assert assignments[0].returned_at is None
+
+
+def test_sync_never_reassigns_locally_assigned_asset(db, fake_connector, integration):
+    # Locally the asset is assigned to Bob; upstream binds it to Ada. The local
+    # assignment always wins — the sync only logs the divergence.
+    asset = synced_asset(db, "Laptop")
+    bob = Person(full_name="Bob Stone", email="bob@example.com")
+    db.add(bob)
+    db.flush()
+    db.add(Assignment(asset_id=asset.id, person_id=bob.id, assigned_by="admin"))
+    asset.status = "assigned"
+    db.commit()
+
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert (
+        f"asset {asset.asset_tag} bound to ada@example.com upstream "
+        "but already assigned locally — skipped"
+    ) in run.log
+    assignments = db.scalars(select(Assignment)).all()
+    assert len(assignments) == 1
+    assert assignments[0].person_id == bob.id
+    assert assignments[0].returned_at is None  # never auto-returned
+
+
+def test_sync_skips_binding_to_unknown_person(db, fake_connector, integration):
+    fake_connector.devices = [make_device(assigned_user_external_id="u-404")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert "bound to unknown user u-404 upstream — assignment skipped" in run.log
+    assert db.scalars(select(Assignment)).all() == []
+    assert db.scalar(select(Asset).where(Asset.external_id == "dev-1")).status == "in_stock"
+
+
+def test_sync_skips_binding_to_inactive_person(db, fake_connector, integration):
+    fake_connector.users = [make_user(is_active=False)]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert "bound to ada@example.com upstream but person is inactive — assignment skipped" in (
+        run.log
+    )
+    assert db.scalars(select(Assignment)).all() == []
+
+
+def test_sync_leaves_open_assignment_when_upstream_binding_disappears(
+    db, fake_connector, integration
+):
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+    run_sync(db, integration)
+
+    fake_connector.devices = [make_device()]  # binding gone upstream
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
+    assert asset.status == "assigned"  # humans decide returns, never the sync
+    assignment = asset.open_assignment
+    assert assignment is not None
+    assert assignment.returned_at is None
 
 
 def test_connector_error_marks_run_error_without_raising(db, fake_connector, integration):

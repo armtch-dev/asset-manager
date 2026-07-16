@@ -65,6 +65,10 @@ def _map_device(item: dict) -> ExternalDevice:
         model=model,
         brand=item.get("manufacturer"),
         category_hint=guess_category(item.get("operatingSystem"), device_name, model),
+        # TODO: populate from managedDevice ``userId`` (the enrolled Azure AD
+        # user) once assignment sync is wanted for Intune; None keeps the
+        # sync engine's assignment step inert for this provider.
+        assigned_user_external_id=None,
         raw=item,
     )
 

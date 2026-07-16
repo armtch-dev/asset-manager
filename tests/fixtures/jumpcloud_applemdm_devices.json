@@ -43,5 +43,24 @@
     "deviceInformation": {
       "modelName": "iPhone99,9"
     }
+  },
+  {
+    "id": "amd-004",
+    "serialNumber": "MACAAA555",
+    "udid": "UDID-MAC-0005",
+    "osVersion": "15.5",
+    "enrolled": true,
+    "modelFamily": "Mac",
+    "deviceInformation": {
+      "isSupervised": true,
+      "deviceCapacity": 245.11,
+      "availableDeviceCapacity": 180.2,
+      "wifiMac": "AA:BB:CC:77:88:99",
+      "modelName": "Mac16,13",
+      "modelMarketingName": "MacBook Air (15-inch, M4, 2025)",
+      "modelNumber": "MC7A4LL/A",
+      "osMarketingName": "macOS 15.5",
+      "isAppleSilicon": true
+    }
   }
 ]

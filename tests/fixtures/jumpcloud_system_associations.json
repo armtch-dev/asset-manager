@@ -1,0 +1,14 @@
+{
+  "jc-sys-002": [
+    {
+      "to": {
+        "id": "jc-user-002",
+        "type": "user"
+      },
+      "attributes": null
+    }
+  ],
+  "jc-sys-003": [],
+  "jc-sys-004": [],
+  "jc-sys-005": []
+}

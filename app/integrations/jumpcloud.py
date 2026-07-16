@@ -19,7 +19,21 @@ model / storage / Wi-Fi MAC come instead from the Apple MDM enrichment sweep:
 (``apple-mdm-device``: ``modelMarketingName``/``modelName``, ``deviceCapacity``
 in GB, ``wifiMac``, ``osVersion``), joined back onto systems by serial/udid.
 
-Both enrichment sweeps degrade gracefully: when an endpoint is disabled or
+MDM-only (agentless) Macs sit in between: the base payload has os/hostname/
+lastContact and the Apple MDM sweep supplies model/storage, but JumpCloud has
+no CPU or memory source for them — System Insights requires the agent
+(https://jumpcloud.com/support/system-insights) and Apple MDM's
+DeviceInformation queries carry no RAM/CPU keys
+(https://support.apple.com/guide/deployment/device-information-queries-depa9e8e14a4/web).
+For Apple Silicon Macs the CPU is inferred from the marketing model name
+("MacBook Air (15-inch, M4, 2025)" -> "Apple M4"); memory stays empty and a
+run-log info line counts the MDM-only Macs.
+
+Device->user bindings resolve from ``primarySystemUser`` in the base payload
+(zero extra calls) with a per-system fallback to the direct-association graph
+endpoint — see ``_fetch_bindings`` for the full decision record.
+
+All enrichment sweeps degrade gracefully: when an endpoint is disabled or
 forbidden (401/402/403/404) devices still sync with whatever the base payload
 carries and a warning is queued for the sync run log (see ``pop_warnings``).
 """
@@ -27,6 +41,7 @@ carries and a warning is queued for the sync run log (see ``pop_warnings``).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -62,10 +77,18 @@ APPLE_MDMS_PATH = "/api/v2/applemdms"
 #: os / osFamily substrings that identify an Apple platform (brand "Apple").
 _APPLE_OS_HINTS = ("ios", "ipados", "macos", "mac os", "tvos", "watchos")
 
+#: os / osFamily substrings that identify a Mac (for the MDM-only info line;
+#: iPhones/iPads are excluded on purpose — they can never run the agent).
+_MAC_OS_HINTS = ("macos", "mac os")
+
 #: Pseudo-filesystems in the mounts table that never represent real storage.
 _IGNORED_MOUNT_TYPES = ("devfs", "autofs")
 
 _HEX_DIGITS = set("0123456789abcdef")
+
+#: Apple Silicon designator in a marketing model name: "M1".."M5", optionally
+#: followed by Pro/Max/Ultra, as a whole word ("M4400" never matches).
+_APPLE_SILICON_RE = re.compile(r"\b(M[1-5](?:\s+(?:Pro|Max|Ultra))?)\b")
 
 
 def _clean(value: object) -> str | None:
@@ -110,6 +133,35 @@ def _apple_mdm_denied_warning(status_code: int) -> str:
     )
 
 
+def _bindings_denied_warning(status_code: int) -> str:
+    return (
+        f"Device-user bindings unavailable (HTTP {status_code}) — "
+        "assignments not synced. Grant the API key read access to "
+        "system-user associations in JumpCloud."
+    )
+
+
+def _infer_apple_silicon_cpu(model: str | None) -> str | None:
+    """Infer the CPU from an Apple Silicon marketing model name.
+
+    Agentless (MDM-only) Macs have no System Insights rows and Apple MDM's
+    DeviceInformation has no CPU key, but for Apple Silicon Macs the marketing
+    name carries the chip: "MacBook Air (15-inch, M4, 2025)" -> "Apple M4".
+    Used only when no real CPU value exists; Intel Macs (no designator in the
+    name, unknowable SKU) are never guessed.
+    """
+    match = _APPLE_SILICON_RE.search(model or "")
+    if match is None:
+        return None
+    return "Apple " + " ".join(match.group(1).split())
+
+
+def _is_agentless_mac(item: dict) -> bool:
+    """A Mac managed via MDM only (no JumpCloud agent installed)."""
+    text = f"{item.get('os') or ''} {item.get('osFamily') or ''}".lower()
+    return any(hint in text for hint in _MAC_OS_HINTS) and not _clean(item.get("agentVersion"))
+
+
 def _capacity_to_gb(value: object) -> float | None:
     """Apple MDM ``deviceCapacity`` is a float already in GB (not bytes)."""
     try:
@@ -142,6 +194,7 @@ def _map_device(
     insight_disk_bytes: float | None = None,
     insight_macs: list[str] | None = None,
     mdm_device: dict | None = None,
+    assigned_user_external_id: str | None = None,
 ) -> ExternalDevice:
     # /api/systems payloads vary by agent/OS; read hardware fields defensively.
     # Precedence for each field: System Insights (agent devices) -> base payload
@@ -189,6 +242,10 @@ def _map_device(
             or item.get("processor")
             or insights.get("cpu")
             or insights.get("processor")
+            # Agentless Macs have no CPU source anywhere in JumpCloud; infer
+            # Apple Silicon chips from the marketing model name (never
+            # overrides a real value — it is the last fallback).
+            or _infer_apple_silicon_cpu(model)
         ),
         memory_gb=bytes_to_gb(info.get("physical_memory")) or bytes_to_gb(memory),
         storage_gb=(
@@ -209,6 +266,7 @@ def _map_device(
             or _infer_brand(item, apple_mdm=bool(mdm_device))
         ),
         category_hint=guess_category(item.get("os"), item.get("displayName"), model),
+        assigned_user_external_id=assigned_user_external_id,
         raw=item,
     )
 
@@ -287,6 +345,7 @@ class JumpCloudConnector:
         settings: dict,
         path: str,
         denied_warning: Callable[[int], str],
+        params: dict | None = None,
     ) -> list[dict]:
         """Page through a v2 list endpoint that returns a bare JSON array.
 
@@ -300,7 +359,7 @@ class JumpCloudConnector:
         while True:
             response = client.get(
                 path,
-                params={"limit": PAGE_SIZE, "skip": skip},
+                params={**(params or {}), "limit": PAGE_SIZE, "skip": skip},
                 headers=self._headers(settings),
             )
             # Enrichment endpoints must never fail the whole sync: any 4xx
@@ -412,6 +471,74 @@ class JumpCloudConnector:
                 device_macs.append(mac)
         return info, disk_bytes, macs
 
+    def _fetch_bindings(self, settings: dict, systems: list[dict]) -> dict[str, str]:
+        """Resolve each system's bound user (system_id -> user id), cheaply.
+
+        Two sources, in precedence order:
+
+        1. ``primarySystemUser.id`` straight from the ``/api/systems`` payload —
+           JumpCloud's explicit device-owner designation (set automatically by
+           Self-Service Account Provisioning / Automated Device Enrollment, or
+           by admins; see https://jumpcloud.com/support/automate-device-primary-user-assignment-with-powershell).
+           Zero extra HTTP calls.
+        2. For systems without a primary user:
+           ``GET /api/v2/systems/{system_id}/associations?targets=user``
+           (https://docs.jumpcloud.com/api/2.0/index.html#operation/graph_systemAssociationsList)
+           — the *direct* system<->user bindings, one call per remaining system
+           (bare-array ``limit``/``skip`` pagination).
+
+        Why this endpoint: JumpCloud has no bulk graph read, so some per-entity
+        sweep is unavoidable. The system->user direction costs ~1 call per
+        device (~200 here) vs ~1 per user (~2000) in the user->systems
+        direction. The ``/systems/{id}/users`` traversal endpoint was rejected
+        because it also returns *indirect* (group-derived) access, which makes
+        every group-managed device look multi-user; and the Apple MDM device
+        payload carries no user binding at all (``apple-mdm-device`` schema in
+        https://docs.jumpcloud.com/api/2.0/index.yaml).
+
+        A system with several directly-bound users is ambiguous and skipped
+        with a queued run-log line. The first 4xx aborts the association sweep
+        (every later call would be denied identically): devices still sync,
+        a warning is queued, and only primary-user bindings survive.
+        """
+        bindings: dict[str, str] = {}
+        remaining: list[dict] = []
+        for item in systems:
+            primary = (item.get("primarySystemUser") or {}).get("id")
+            if primary:
+                bindings[item["_id"]] = primary
+            else:
+                remaining.append(item)
+        if not remaining:
+            return bindings
+        with self._http() as client:
+            for item in remaining:
+                warnings_before = len(self.last_warnings)
+                rows = self._paged_array(
+                    client,
+                    settings,
+                    f"/api/v2/systems/{item['_id']}/associations",
+                    _bindings_denied_warning,
+                    params={"targets": "user"},
+                )
+                if len(self.last_warnings) > warnings_before:
+                    break  # denied — every remaining system would fail identically
+                user_ids: list[str] = []
+                for row in rows:
+                    target = row.get("to") or {}
+                    if target.get("type") == "user" and target.get("id"):
+                        if target["id"] not in user_ids:
+                            user_ids.append(target["id"])
+                if len(user_ids) == 1:
+                    bindings[item["_id"]] = user_ids[0]
+                elif user_ids:
+                    name = item.get("displayName") or item.get("hostname") or item["_id"]
+                    self.last_warnings.append(
+                        f"device {name} has {len(user_ids)} bound users upstream — "
+                        "ambiguous, assignment not synced"
+                    )
+        return bindings
+
     def test_connection(self, settings: dict) -> tuple[bool, str]:
         try:
             with self._http() as client:
@@ -429,8 +556,13 @@ class JumpCloudConnector:
         with self._http() as client:
             info, disk_bytes, macs = self._fetch_insights(client, settings)
             mdm_devices = self._fetch_apple_mdm(client, settings)
-        for item in self._paginate(settings, "/api/systems"):
+        systems = list(self._paginate(settings, "/api/systems"))
+        bindings = self._fetch_bindings(settings, systems)
+        mdm_only_macs = 0
+        for item in systems:
             system_id = item["_id"]
+            if _is_agentless_mac(item):
+                mdm_only_macs += 1
             serial = _clean(item.get("serialNumber"))
             udid = _clean(((item.get("mdm") or {}).get("internal") or {}).get("deviceId"))
             mdm_device = None
@@ -444,6 +576,15 @@ class JumpCloudConnector:
                 insight_disk_bytes=disk_bytes.get(system_id),
                 insight_macs=macs.get(system_id),
                 mdm_device=mdm_device,
+                assigned_user_external_id=bindings.get(system_id),
+            )
+        if mdm_only_macs:
+            # Informational, not an error: JumpCloud genuinely has no CPU/RAM
+            # source for agentless Macs (see the module docstring). One deduped
+            # line per run via the ordinary warning channel.
+            self.last_warnings.append(
+                f"{mdm_only_macs} device(s) are MDM-only (no JumpCloud agent) — "
+                "CPU/memory unavailable; install the agent for full hardware data"
             )
 
     def fetch_users(self, settings: dict) -> Iterator[ExternalUser]:
