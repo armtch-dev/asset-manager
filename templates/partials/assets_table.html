@@ -1,4 +1,4 @@
-{% from "partials/_macros.html" import status_badge, success_banner, pagination, icon %}
+{% from "partials/_macros.html" import status_badge, success_banner, pagination, icon, category_icon %}
 {% if bulk_cleared is defined and bulk_cleared %}
 {# On a successful bulk action, replace the banner region: show a success message
    when one was set, otherwise clear any stale error banner left above the table. #}
@@ -51,7 +51,11 @@
           <td class="td font-medium">
             <a href="/assets/{{ asset.id }}" class="text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300" @click.stop>{{ asset.name }}</a>
           </td>
-          <td class="td text-zinc-500">{{ asset.category.name if asset.category }}</td>
+          <td class="td text-zinc-500">
+            {% if asset.category %}
+            <span class="inline-flex items-center gap-1.5">{{ category_icon(asset.category.name, 'h-4 w-4 text-zinc-400 dark:text-zinc-500') }}{{ asset.category.name }}</span>
+            {% endif %}
+          </td>
           <td class="td">{{ status_badge(asset.status) }}</td>
           <td class="td">
             {% if asset.open_assignment %}{{ asset.open_assignment.person.full_name }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}

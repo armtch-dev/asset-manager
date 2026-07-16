@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, action_badge %}
+{% from "partials/_macros.html" import icon, action_badge, category_icon %}
 
 {% block title %}Dashboard · Asset Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
@@ -34,7 +34,7 @@
       {% for row in stats.assets_by_category %}
       <div>
         <div class="mb-1 flex items-center justify-between text-xs">
-          <span class="font-medium text-zinc-700 dark:text-zinc-300">{{ row.name }}</span>
+          <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">{{ category_icon(row.name, 'h-4 w-4 text-zinc-400 dark:text-zinc-500') }}{{ row.name }}</span>
           <span class="font-mono text-zinc-500">{{ row.count }}</span>
         </div>
         <div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">

@@ -146,6 +146,37 @@ def test_assets_table_container_is_busy_dim(web_admin):
     assert "busy-dim" in response.text
 
 
+# --- per-category type icons -----------------------------------------------------
+
+
+def test_assets_table_renders_category_icon(web_admin):
+    # The Type cell pairs the category name with an inline lucide-style svg. A
+    # default "Laptop" asset gets the laptop glyph.
+    create_asset(web_admin, name="Iconic Laptop")
+    response = web_admin.get("/assets", headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    body = response.text
+    assert "Iconic Laptop" in body
+    assert '<span class="inline-flex items-center gap-1.5">' in body
+    assert "<svg" in body
+    assert "M20 16V7a2 2" in body  # laptop glyph path fragment
+
+
+def test_assets_table_custom_category_uses_fallback_icon(web_admin):
+    # A user-created category (created here via the admin lookup service) has no
+    # bespoke glyph, so the Type cell must still render the generic box fallback.
+    resp = web_admin.post("/api/v1/categories", json={"name": "Weather Balloon"})
+    assert resp.status_code == 201, resp.text
+    cat_id = resp.json()["id"]
+    create_asset(web_admin, name="Custom Cat Asset", category_id=cat_id)
+
+    response = web_admin.get("/assets", headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    body = response.text
+    assert "Custom Cat Asset" in body
+    assert "m3.3 7 8.7 5 8.7-5" in body  # generic 'box' fallback glyph fragment
+
+
 def test_assign_modal_submit_button_has_spinner(web_admin):
     asset = create_asset(web_admin, name="Spinner Target")
     person = create_person(web_admin, full_name="Grace Hopper", email="grace@example.com")

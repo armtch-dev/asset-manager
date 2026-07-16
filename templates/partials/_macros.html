@@ -37,10 +37,34 @@
   'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
   'undo': '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
   'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  'monitor': '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
+  'tower': '<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M9 6h6"/><path d="M9 10h6"/><path d="M15 14h.01"/>',
+  'smartphone': '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  'tablet': '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  'mouse': '<rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/>',
+  'server': '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
 } %}
 
 {% macro icon(name, cls='h-4 w-4') -%}
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="{{ cls }}" aria-hidden="true">{{ ICON_PATHS.get(name, ICON_PATHS['box']) | safe }}</svg>
+{%- endmacro %}
+
+{# Maps category NAMES (case-insensitive) to icon keys above. User-created
+   categories with no match fall back to the generic 'box'. Native <select>
+   options can't hold SVGs, so category dropdowns don't use this. #}
+{% set CATEGORY_ICONS = {
+  'laptop': 'laptop',
+  'desktop': 'tower',
+  'monitor': 'monitor',
+  'dock': 'plug',
+  'mobile phone': 'smartphone',
+  'tablet': 'tablet',
+  'accessories': 'mouse',
+  'it infrastructure': 'server',
+} %}
+
+{% macro category_icon(name, cls='h-4 w-4') -%}
+{{ icon(CATEGORY_ICONS.get((name or '') | lower, 'box'), cls) }}
 {%- endmacro %}
 
 {% set BADGE_COLORS = {

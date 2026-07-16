@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, status_badge %}
+{% from "partials/_macros.html" import icon, status_badge, category_icon %}
 
 {% block title %}{{ asset.asset_tag }} · Asset Manager{% endblock %}
 {% block page_title %}
@@ -64,7 +64,11 @@
         {% for label, value, mono in rows %}
         <div class="flex items-center justify-between gap-4 py-2.5">
           <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
-          <dd class="truncate text-right text-sm {{ 'font-mono text-xs' if mono }} text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
+          <dd class="truncate text-right text-sm {{ 'font-mono text-xs' if mono }} text-zinc-800 dark:text-zinc-200" title="{{ value }}">
+            {%- if label == 'Category' and asset.category -%}
+            <span class="inline-flex items-center gap-1.5">{{ category_icon(asset.category.name, 'h-4 w-4 text-zinc-400 dark:text-zinc-500') }}{{ value }}</span>
+            {%- else -%}{{ value }}{%- endif -%}
+          </dd>
         </div>
         {% endfor %}
       </dl>
