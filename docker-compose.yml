@@ -1,0 +1,41 @@
+services:
+  app:
+    build: .
+    image: ghcr.io/armtch-dev/asset-manager:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - asset_data:/data
+    environment:
+      # REQUIRED — replace with a long random string, e.g. `openssl rand -hex 32`.
+      # The app refuses to start in production without it.
+      SECRET_KEY: change-me-to-a-long-random-string
+      # Seed the first admin account on startup (only when no users exist yet):
+      # ADMIN_EMAIL: admin@example.com
+      # ADMIN_PASSWORD: change-me
+      # Optional tuning:
+      # BASE_URL: http://localhost:8080
+      # MAX_UPLOAD_MB: "25"
+      # SESSION_TTL_HOURS: "72"
+      # LOG_LEVEL: info
+      # WEB_WORKERS: "1"
+      #
+      # To use Postgres instead of the default SQLite, uncomment the postgres
+      # service below and this line:
+      # DATABASE_URL: postgresql+psycopg://assets:assets@db:5432/assets
+    restart: unless-stopped
+
+  # --- Optional: Postgres instead of the default SQLite ----------------------
+  # db:
+  #   image: postgres:16-alpine
+  #   environment:
+  #     POSTGRES_USER: assets
+  #     POSTGRES_PASSWORD: assets
+  #     POSTGRES_DB: assets
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   restart: unless-stopped
+
+volumes:
+  asset_data:
+  # postgres_data:
