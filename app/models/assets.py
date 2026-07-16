@@ -1,0 +1,95 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, TimestampMixin, utcnow
+from app.models.lookups import Category, Company, Location, Vendor
+from app.models.people import Person
+
+
+class Asset(TimestampMixin, Base):
+    __tablename__ = "asset"
+    __table_args__ = (UniqueConstraint("source", "external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_tag: Mapped[str] = mapped_column(String(50), unique=True)
+    serial_number: Mapped[str | None] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category_id: Mapped[int] = mapped_column(ForeignKey("category.id"))
+    status: Mapped[str] = mapped_column(String(20), default="in_stock")
+    condition: Mapped[str | None] = mapped_column(String(20))
+    brand: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str | None] = mapped_column(String(150))
+    purchase_date: Mapped[date | None] = mapped_column(Date)
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    warranty_expires: Mapped[date | None] = mapped_column(Date)
+    end_of_life_date: Mapped[date | None] = mapped_column(Date)
+    vendor_id: Mapped[int | None] = mapped_column(ForeignKey("vendor.id"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id"))
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("company.id"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    custom_fields: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    external_id: Mapped[str | None] = mapped_column(String(100))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    category: Mapped[Category] = relationship()
+    vendor: Mapped[Vendor | None] = relationship()
+    location: Mapped[Location | None] = relationship()
+    company: Mapped[Company | None] = relationship()
+    computer_detail: Mapped["ComputerDetail | None"] = relationship(
+        back_populates="asset", uselist=False, cascade="all, delete-orphan"
+    )
+    assignments: Mapped[list["Assignment"]] = relationship(
+        back_populates="asset", cascade="all, delete-orphan", order_by="Assignment.assigned_at.desc()"
+    )
+
+    @property
+    def open_assignment(self) -> "Assignment | None":
+        return next((a for a in self.assignments if a.returned_at is None), None)
+
+
+class ComputerDetail(TimestampMixin, Base):
+    __tablename__ = "computer_detail"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), unique=True)
+    hostname: Mapped[str | None] = mapped_column(String(150))
+    os: Mapped[str | None] = mapped_column(String(100))
+    os_version: Mapped[str | None] = mapped_column(String(100))
+    cpu: Mapped[str | None] = mapped_column(String(150))
+    memory_gb: Mapped[float | None] = mapped_column()
+    storage_gb: Mapped[float | None] = mapped_column()
+    mac_addresses: Mapped[list] = mapped_column(JSON, default=list)
+    agent_version: Mapped[str | None] = mapped_column(String(50))
+    last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    asset: Mapped[Asset] = relationship(back_populates="computer_detail")
+
+
+class Assignment(TimestampMixin, Base):
+    __tablename__ = "assignment"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"))
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id"))
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_by: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+
+    asset: Mapped[Asset] = relationship(back_populates="assignments")
+    person: Mapped[Person] = relationship()

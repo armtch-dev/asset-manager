@@ -1,0 +1,60 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from sqlalchemy import inspect
+
+from app.config import get_settings
+from app.db import get_engine, get_session_factory
+from app.models import Base
+from app.seed import seed_defaults
+
+
+def _dev_bootstrap() -> None:
+    """In non-production environments create missing tables directly.
+
+    Production relies on `alembic upgrade head` in the container entrypoint.
+    """
+    engine = get_engine()
+    if not inspect(engine).has_table("asset"):
+        Base.metadata.create_all(engine)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    logging.basicConfig(level=settings.log_level.upper())
+    if settings.environment == "test":
+        # Test fixtures manage their own engine, schema, and seed data.
+        yield
+        return
+    if not settings.is_production:
+        _dev_bootstrap()
+    with get_session_factory()() as db:
+        seed_defaults(db)
+    yield
+
+
+def app_version() -> str:
+    version_file = Path(__file__).resolve().parent.parent / "VERSION"
+    return version_file.read_text().strip() if version_file.exists() else "0.0.0"
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Asset Manager",
+        version=app_version(),
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+
+    @app.get("/api/v1/healthz", include_in_schema=False)
+    def healthz() -> dict:
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()
