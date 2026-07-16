@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog
@@ -41,3 +42,19 @@ def write_audit(
     )
     db.add(entry)
     return entry
+
+
+def list_audit(
+    db: Session,
+    *,
+    entity_type: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
+) -> tuple[list[AuditLog], int]:
+    """Paginated audit-log listing (newest first), used by the web audit viewer."""
+    stmt = select(AuditLog)
+    if entity_type:
+        stmt = stmt.where(AuditLog.entity_type == entity_type)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    stmt = stmt.order_by(AuditLog.id.desc()).offset((page - 1) * per_page).limit(per_page)
+    return list(db.scalars(stmt).all()), total

@@ -1,0 +1,20 @@
+{% from "partials/_macros.html" import run_badge %}
+<tr id="run-{{ run.id }}"
+    {% if run.status == 'running' %}hx-get="/integrations/runs/{{ run.id }}/row" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
+    class="align-top">
+  <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ run.integration.name if run.integration }}</td>
+  <td class="td whitespace-nowrap text-zinc-500" title="{{ run.started_at }}">{{ run.started_at | timeago }}</td>
+  <td class="td">{{ run_badge(run.status) }}</td>
+  <td class="td font-mono text-xs">{{ run.created_count }}</td>
+  <td class="td font-mono text-xs">{{ run.updated_count }}</td>
+  <td class="td font-mono text-xs">{{ run.skipped_count }}</td>
+  <td class="td font-mono text-xs {{ 'text-red-600 dark:text-red-400' if run.error_count }}">{{ run.error_count }}</td>
+  <td class="td max-w-[280px]">
+    {% if run.log %}
+    <details>
+      <summary class="cursor-pointer select-none text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200">View log</summary>
+      <pre class="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-3 font-mono text-[11px] leading-relaxed text-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300">{{ run.log }}</pre>
+    </details>
+    {% else %}<span class="text-xs text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
+  </td>
+</tr>

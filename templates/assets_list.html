@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon %}
+
+{% block title %}Assets · Asset Manager{% endblock %}
+{% block page_title %}Assets{% endblock %}
+
+{% block page_actions %}
+  <a href="/api/v1/export/assets.csv" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
+  {% if user.role == 'admin' %}
+  <a href="/assets/new" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} New asset</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<form class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+  <div class="relative">
+    <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
+    <input type="search" name="q" value="{{ q }}" placeholder="Search tag, serial, name, hostname…"
+           class="input w-72 pl-9"
+           hx-get="/assets" hx-trigger="input changed delay:300ms, search"
+           hx-include="closest form" hx-target="#assets-table" hx-swap="outerHTML">
+  </div>
+  <select name="status" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All statuses</option>
+    {% for s in ASSET_STATUSES %}
+    <option value="{{ s }}" {% if status == s %}selected{% endif %}>{{ s | humanize }}</option>
+    {% endfor %}
+  </select>
+  <select name="category_id" class="input w-44"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All categories</option>
+    {% for cat in categories %}
+    <option value="{{ cat.id }}" {% if category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
+    {% endfor %}
+  </select>
+</form>
+
+{% include "partials/assets_table.html" %}
+{% endblock %}

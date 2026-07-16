@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, error_banner, field_error %}
+
+{% set editing = person is not none %}
+{% block title %}{{ 'Edit person' if editing else 'New person' }} · Asset Manager{% endblock %}
+{% block page_title %}{{ 'Edit ' ~ person.full_name if editing else 'New person' }}{% endblock %}
+
+{% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
+{% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
+{% macro label(for_id, text, required=false) -%}
+<label for="{{ for_id }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ text }}{% if required %} <span class="text-red-500">*</span>{% endif %}</label>
+{%- endmacro %}
+
+{% block content %}
+<form method="post" action="{{ '/people/' ~ person.id ~ '/edit' if editing else '/people/new' }}" class="max-w-2xl space-y-6">
+  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+
+  <div class="card p-5">
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('full_name', 'Full name', true) }}
+        <input id="full_name" name="full_name" required value="{{ val('full_name') }}" class="input" placeholder="Ada Lovelace">
+        {{ field_error(errors, 'full_name') }}
+      </div>
+      <div>
+        {{ label('email', 'Email', true) }}
+        <input id="email" name="email" type="email" required value="{{ val('email') }}" class="input" placeholder="ada@company.com">
+        {{ field_error(errors, 'email') }}
+      </div>
+      <div>
+        {{ label('contract_type', 'Contract type') }}
+        <select id="contract_type" name="contract_type" class="input">
+          {% for ct in CONTRACT_TYPES %}
+          <option value="{{ ct }}" {{ sel('contract_type', ct) }}>{{ CONTRACT_TYPE_LABELS.get(ct, ct) }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'contract_type') }}
+      </div>
+      <div>
+        {{ label('department', 'Department') }}
+        <input id="department" name="department" value="{{ val('department') }}" class="input" placeholder="Engineering">
+        {{ field_error(errors, 'department') }}
+      </div>
+      <div>
+        {{ label('title', 'Job title') }}
+        <input id="title" name="title" value="{{ val('title') }}" class="input" placeholder="Staff Engineer">
+        {{ field_error(errors, 'title') }}
+      </div>
+      <div>
+        {{ label('location_id', 'Location') }}
+        <select id="location_id" name="location_id" class="input">
+          <option value="">—</option>
+          {% for l in locations %}
+          <option value="{{ l.id }}" {{ sel('location_id', l.id) }}>{{ l.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'location_id') }}
+      </div>
+      <div class="sm:col-span-2">
+        {{ label('notes', 'Notes') }}
+        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        {{ field_error(errors, 'notes') }}
+      </div>
+      {% if editing %}
+      <div class="flex items-center gap-2 sm:col-span-2">
+        <input id="is_active" name="is_active" type="checkbox" {% if values.get('is_active') %}checked{% endif %}
+               class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+        <label for="is_active" class="text-sm text-zinc-700 dark:text-zinc-300">Active</label>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="flex items-center justify-end gap-3">
+    <a href="{{ '/people/' ~ person.id if editing else '/people' }}" class="btn-secondary">Cancel</a>
+    <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Create person' }}</button>
+  </div>
+</form>
+{% endblock %}

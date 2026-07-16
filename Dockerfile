@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1
 
-# NOTE: a node stage compiling Tailwind CSS is added in the UI phase
+# --- Stage: assets — compile Tailwind CSS -------------------------------------
+FROM node:20-alpine AS assets
+
+WORKDIR /build/tailwind
+COPY tailwind/package.json tailwind/package-lock.json* ./
+RUN npm ci || npm install
+COPY tailwind/ ./
+COPY templates/ /build/templates/
+RUN mkdir -p /out && npx tailwindcss -i input.css -o /out/app.css --minify
 
 # --- Stage: deps — build the runtime virtualenv -------------------------------
 FROM python:3.12-slim AS deps
@@ -31,9 +39,10 @@ WORKDIR /srv/asset-manager
 COPY --chown=app:app app/ ./app/
 COPY --chown=app:app alembic/ ./alembic/
 COPY --chown=app:app alembic.ini VERSION ./
-# templates/ and static/ are placeholders until the UI phase (see .gitkeep files)
 COPY --chown=app:app templates/ ./templates/
+# static/ holds committed fonts + vendored JS; the compiled CSS comes from the assets stage
 COPY --chown=app:app static/ ./static/
+COPY --from=assets --chown=app:app /out/app.css ./static/css/app.css
 COPY --chown=app:app docker/entrypoint.sh /entrypoint.sh
 
 USER app

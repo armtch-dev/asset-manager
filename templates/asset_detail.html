@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, status_badge %}
+
+{% block title %}{{ asset.asset_tag }} · Asset Manager{% endblock %}
+{% block page_title %}
+<span class="flex items-center gap-3">
+  <a href="/assets" class="text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200" aria-label="Back to assets">{{ icon('arrow-left', 'h-4 w-4') }}</a>
+  <span class="font-mono text-sm text-zinc-500">{{ asset.asset_tag }}</span>
+  <span>{{ asset.name }}</span>
+  {{ status_badge(asset.status) }}
+</span>
+{% endblock %}
+
+{% block page_actions %}
+{% if user.role == 'admin' %}
+  {% if asset.open_assignment %}
+  <button type="button" class="btn-secondary"
+          hx-post="/assets/{{ asset.id }}/return" hx-target="#page-alert" hx-swap="innerHTML"
+          hx-confirm="Return this asset to stock?">
+    {{ icon('undo', 'h-4 w-4') }} Return
+  </button>
+  {% elif asset.status not in ('retired', 'disposed') %}
+  <button type="button" class="btn-primary"
+          hx-get="/assets/{{ asset.id }}/assign" hx-target="#modal" hx-swap="innerHTML">
+    {{ icon('user', 'h-4 w-4') }} Assign
+  </button>
+  {% endif %}
+  <a href="/assets/{{ asset.id }}/edit" class="btn-secondary">{{ icon('pencil', 'h-4 w-4') }} Edit</a>
+  {% if asset.status != 'retired' %}
+  <button type="button" class="btn-danger"
+          hx-post="/assets/{{ asset.id }}/retire" hx-target="#page-alert" hx-swap="innerHTML"
+          hx-confirm="Retire {{ asset.asset_tag }}? It can no longer be assigned.">
+    {{ icon('archive', 'h-4 w-4') }} Retire
+  </button>
+  {% endif %}
+{% endif %}
+{% endblock %}
+
+{% block content %}
+{% set has_system = asset.category and asset.category.is_computer and asset.computer_detail %}
+<div class="grid gap-6 lg:grid-cols-[320px_1fr]">
+
+  <div class="space-y-6">
+    <div class="card">
+      <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+        <h2 class="text-sm font-semibold">Properties</h2>
+      </div>
+      <dl class="divide-y divide-zinc-100 px-5 dark:divide-zinc-800/60">
+        {% set rows = [
+          ('Brand', asset.brand or '—', false),
+          ('Model', asset.model or '—', false),
+          ('Serial number', asset.serial_number or '—', true),
+          ('Category', asset.category.name if asset.category else '—', false),
+          ('Condition', asset.condition | humanize if asset.condition else '—', false),
+          ('Cost', (asset.cost | money ~ ' ' ~ asset.currency) if asset.cost is not none else '—', false),
+          ('Purchase date', asset.purchase_date | dateformat, false),
+          ('Warranty expires', asset.warranty_expires | dateformat, false),
+          ('End of life', asset.end_of_life_date | dateformat, false),
+          ('Vendor', asset.vendor.name if asset.vendor else '—', false),
+          ('Location', asset.location.name if asset.location else '—', false),
+          ('Company', asset.company.name if asset.company else '—', false),
+          ('Source', asset.source | humanize, false),
+        ] %}
+        {% for label, value, mono in rows %}
+        <div class="flex items-center justify-between gap-4 py-2.5">
+          <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
+          <dd class="truncate text-right text-sm {{ 'font-mono text-xs' if mono }} text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+    </div>
+    {% if asset.open_assignment %}
+    <div class="card p-5">
+      <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Currently assigned to</p>
+      <a href="/people/{{ asset.open_assignment.person_id }}" class="mt-1.5 block text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400">
+        {{ asset.open_assignment.person.full_name }}
+      </a>
+      <p class="mt-0.5 text-xs text-zinc-500">since {{ asset.open_assignment.assigned_at | dateformat }}</p>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card" x-data="{ tab: 'history' }">
+    <div class="flex items-center gap-1 border-b border-zinc-200 px-3 dark:border-zinc-800" role="tablist">
+      {% set tabs = [('history', 'History', 'history'), ('attachments', 'Attachments', 'paperclip')] %}
+      {% if has_system %}{% set tabs = tabs + [('system', 'System info', 'cpu')] %}{% endif %}
+      {% set tabs = tabs + [('notes', 'Notes', 'file-text')] %}
+      {% for key, tab_label, icon_name in tabs %}
+      <button type="button" role="tab"
+              hx-get="/assets/{{ asset.id }}/tabs/{{ key }}" hx-target="#tab-panel" hx-swap="innerHTML"
+              @click="tab = '{{ key }}'"
+              :class="tab === '{{ key }}' ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
+              class="-mb-px flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors">
+        {{ icon(icon_name, 'h-4 w-4') }} {{ tab_label }}
+      </button>
+      {% endfor %}
+    </div>
+    <div id="tab-panel" class="p-5">
+      {% include "partials/asset_tab_history.html" %}
+    </div>
+  </div>
+</div>
+{% endblock %}

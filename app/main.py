@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
 
 from app.api import api_router
@@ -12,6 +13,7 @@ from app.errors import register_error_handlers
 from app.models import Base
 from app.scheduler import start_scheduler, stop_scheduler
 from app.seed import seed_defaults
+from app.web.routes import web_router
 
 
 def _dev_bootstrap() -> None:
@@ -57,6 +59,12 @@ def create_app() -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(api_router)
+    app.include_router(web_router)
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "static")),
+        name="static",
+    )
 
     @app.get("/api/v1/healthz", include_in_schema=False)
     def healthz() -> dict:

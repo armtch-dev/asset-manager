@@ -1,0 +1,319 @@
+from typing import Annotated
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi.exceptions import HTTPException
+from fastapi.responses import RedirectResponse, Response
+
+from app.models import Category, Company, Location, Person, Vendor
+from app.schemas.assets import AssetCreate, AssetUpdate
+from app.services import assets as service
+from app.services import attachments as attachments_service
+from app.services import lookups
+from app.services.people import list_people
+from app.web import templates
+from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
+from app.web.forms import form_to_dict, validate
+
+router = APIRouter(prefix="/assets")
+
+PER_PAGE = 25
+TABS = ("history", "attachments", "system", "notes")
+ASSET_DOC_TYPES = attachments_service.DOC_TYPES["asset"]
+
+_FORM_FIELDS = (
+    "asset_tag", "serial_number", "name", "category_id", "status", "condition",
+    "brand", "model", "purchase_date", "cost", "currency", "warranty_expires",
+    "end_of_life_date", "vendor_id", "location_id", "company_id", "notes",
+)
+
+
+def _select_options(db: DbSession) -> dict:
+    return {
+        "categories": lookups.list_items(db, Category),
+        "vendors": lookups.list_items(db, Vendor),
+        "locations": lookups.list_items(db, Location),
+        "companies": lookups.list_items(db, Company),
+    }
+
+
+def _query_string(**params) -> str:
+    return urlencode({key: value for key, value in params.items() if value not in (None, "")})
+
+
+@router.get("")
+def assets_list(
+    request: Request,
+    db: DbSession,
+    user: WebUser,
+    q: str = "",
+    status: str = "",
+    category_id: Annotated[int | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    items, total = service.list_assets(
+        db,
+        q=q or None,
+        status=status or None,
+        category_id=category_id,
+        page=page,
+        per_page=PER_PAGE,
+    )
+    context = {
+        "user": user,
+        "active_nav": "assets",
+        "assets": items,
+        "total": total,
+        "page": page,
+        "per_page": PER_PAGE,
+        "q": q,
+        "status": status,
+        "category_id": category_id,
+        "base_qs": _query_string(q=q, status=status, category_id=category_id),
+        "categories": lookups.list_items(db, Category),
+    }
+    template = (
+        "partials/assets_table.html" if request.headers.get("HX-Request") else "assets_list.html"
+    )
+    return templates.TemplateResponse(request, template, context)
+
+
+def _form_page(
+    request: Request,
+    db: DbSession,
+    user,
+    *,
+    asset=None,
+    values: dict | None = None,
+    errors: dict | None = None,
+    status_code: int = 200,
+) -> Response:
+    if values is None:
+        values = (
+            {field: getattr(asset, field) for field in _FORM_FIELDS} if asset is not None else {}
+        )
+    return templates.TemplateResponse(
+        request,
+        "asset_form.html",
+        {
+            "user": user,
+            "active_nav": "assets",
+            "asset": asset,
+            "values": values,
+            "errors": errors or {},
+            **_select_options(db),
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/new")
+def asset_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    return _form_page(request, db, user)
+
+
+@router.post("/new")
+async def asset_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    data = form_to_dict(form, drop_empty=True)
+    payload, errors = validate(AssetCreate, data)
+    if payload is None:
+        return _form_page(request, db, user, values=data, errors=errors, status_code=422)
+    try:
+        asset = service.create_asset(db, payload, actor_for(user))
+    except HTTPException as exc:
+        errors = {"__all__": str(exc.detail)}
+        return _form_page(request, db, user, values=data, errors=errors,
+                          status_code=exc.status_code)
+    return RedirectResponse(f"/assets/{asset.id}", status_code=303)
+
+
+@router.get("/{asset_id}")
+def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) -> Response:
+    asset = service.get_asset(db, asset_id)
+    return templates.TemplateResponse(
+        request,
+        "asset_detail.html",
+        {
+            "user": user,
+            "active_nav": "assets",
+            "asset": asset,
+            **_history_context(db, asset_id),
+        },
+    )
+
+
+@router.get("/{asset_id}/edit")
+def asset_edit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    asset = service.get_asset(db, asset_id)
+    return _form_page(request, db, user, asset=asset)
+
+
+@router.post("/{asset_id}/edit")
+async def asset_update(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    asset = service.get_asset(db, asset_id)
+    form = await request.form()
+    data = form_to_dict(form, drop_empty=False)
+    payload, errors = validate(AssetUpdate, data)
+    if payload is None:
+        return _form_page(request, db, user, asset=asset, values=data, errors=errors,
+                          status_code=422)
+    try:
+        service.update_asset(db, asset_id, payload, actor_for(user))
+    except HTTPException as exc:
+        errors = {"__all__": str(exc.detail)}
+        return _form_page(request, db, user, asset=asset, values=data, errors=errors,
+                          status_code=exc.status_code)
+    return RedirectResponse(f"/assets/{asset_id}", status_code=303)
+
+
+# --- Detail tabs -----------------------------------------------------------------
+
+
+def _history_context(db: DbSession, asset_id: int) -> dict:
+    assignments, audit = service.asset_history(db, asset_id)
+    return {"tab": "history", "assignments": assignments, "audit": audit}
+
+
+def _attachments_context(db: DbSession, asset_id: int, *, error: str | None = None) -> dict:
+    items = attachments_service.list_for_entity(db, "asset", asset_id)
+    return {
+        "tab": "attachments",
+        "attachments": items,
+        "doc_types": ASSET_DOC_TYPES,
+        "error": error,
+    }
+
+
+@router.get("/{asset_id}/tabs/{tab}")
+def asset_tab(
+    request: Request, db: DbSession, user: WebUser, asset_id: int, tab: str
+) -> Response:
+    asset = service.get_asset(db, asset_id)
+    if tab not in TABS:
+        tab = "history"
+    context: dict = {"user": user, "asset": asset, "tab": tab}
+    if tab == "history":
+        context.update(_history_context(db, asset_id))
+    elif tab == "attachments":
+        context.update(_attachments_context(db, asset_id))
+    return templates.TemplateResponse(request, f"partials/asset_tab_{tab}.html", context)
+
+
+# --- Quick actions ---------------------------------------------------------------
+
+
+def _active_people(db: DbSession) -> list[Person]:
+    people, _ = list_people(db, per_page=1000)
+    return [person for person in people if person.is_active]
+
+
+@router.get("/{asset_id}/assign")
+def assign_modal(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    asset = service.get_asset(db, asset_id)
+    return templates.TemplateResponse(
+        request,
+        "partials/assign_modal.html",
+        {"user": user, "asset": asset, "people": _active_people(db)},
+    )
+
+
+@router.post("/{asset_id}/assign")
+def assign_submit(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    person_id: Annotated[int | None, Form()] = None,
+    note: Annotated[str, Form()] = "",
+) -> Response:
+    asset = service.get_asset(db, asset_id)
+    error = None
+    if person_id is None:
+        error = "Choose a person to assign this asset to."
+    else:
+        try:
+            service.assign_asset(db, asset_id, person_id, note.strip() or None, actor_for(user))
+        except HTTPException as exc:
+            error = str(exc.detail)
+    if error is not None:
+        return templates.TemplateResponse(
+            request,
+            "partials/assign_modal.html",
+            {"user": user, "asset": asset, "people": _active_people(db), "error": error},
+            status_code=409,
+        )
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
+def _action_error(request: Request, exc: HTTPException) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "partials/alert.html",
+        {"message": str(exc.detail)},
+        status_code=exc.status_code,
+    )
+
+
+@router.post("/{asset_id}/return")
+def return_submit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    try:
+        service.return_asset(db, asset_id, actor_for(user))
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
+@router.post("/{asset_id}/retire")
+def retire_submit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+    try:
+        service.update_asset(db, asset_id, AssetUpdate(status="retired"), actor_for(user))
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
+# --- Attachments -----------------------------------------------------------------
+
+
+@router.post("/{asset_id}/attachments")
+def attachment_upload(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    file: Annotated[UploadFile, File()],
+    doc_type: Annotated[str, Form()] = "other",
+) -> Response:
+    asset = service.get_asset(db, asset_id)
+    error = None
+    status_code = 200
+    try:
+        attachments_service.create_attachment(db, "asset", asset_id, file, doc_type,
+                                              actor_for(user))
+    except HTTPException as exc:
+        error, status_code = str(exc.detail), exc.status_code
+    context = {"user": user, "asset": asset, **_attachments_context(db, asset_id, error=error)}
+    return templates.TemplateResponse(
+        request, "partials/asset_tab_attachments.html", context, status_code=status_code
+    )
+
+
+@router.post("/{asset_id}/attachments/{attachment_id}/delete")
+def attachment_delete(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int, attachment_id: int
+) -> Response:
+    asset = service.get_asset(db, asset_id)
+    error = None
+    status_code = 200
+    try:
+        attachment = attachments_service.get_attachment(db, attachment_id)
+        if attachment.entity_type != "asset" or attachment.entity_id != asset_id:
+            raise HTTPException(status_code=404, detail="Attachment does not belong to this asset.")
+        attachments_service.delete_attachment(db, attachment_id, actor_for(user))
+    except HTTPException as exc:
+        error, status_code = str(exc.detail), exc.status_code
+    context = {"user": user, "asset": asset, **_attachments_context(db, asset_id, error=error)}
+    return templates.TemplateResponse(
+        request, "partials/asset_tab_attachments.html", context, status_code=status_code
+    )

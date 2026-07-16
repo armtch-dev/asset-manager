@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon %}
+
+{% block title %}Licenses · Asset Manager{% endblock %}
+{% block page_title %}Licenses{% endblock %}
+
+{% block page_actions %}
+  <a href="/api/v1/export/licenses.csv" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
+  {% if user.role == 'admin' %}
+  <a href="/licenses/new" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} New license</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<form class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+  <div class="relative">
+    <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
+    <input type="search" name="q" value="{{ q }}" placeholder="Search software or provider…"
+           class="input w-72 pl-9"
+           hx-get="/licenses" hx-trigger="input changed delay:300ms, search"
+           hx-include="closest form" hx-target="#licenses-table" hx-swap="outerHTML">
+  </div>
+  <select name="billing_cycle" class="input w-40"
+          hx-get="/licenses" hx-trigger="change" hx-include="closest form"
+          hx-target="#licenses-table" hx-swap="outerHTML">
+    <option value="">All billing cycles</option>
+    {% for bc in BILLING_CYCLES %}
+    <option value="{{ bc }}" {% if billing_cycle == bc %}selected{% endif %}>{{ bc | humanize }}</option>
+    {% endfor %}
+  </select>
+</form>
+
+{% include "partials/licenses_table.html" %}
+{% endblock %}

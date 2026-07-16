@@ -1,0 +1,86 @@
+{% from "partials/_macros.html" import icon, soft_badge, error_banner %}
+{% set DOC_COLORS = {'photo': 'sky', 'invoice': 'violet', 'agreement': 'emerald', 'other': 'zinc'} %}
+<div class="space-y-5">
+  {% if error %}{{ error_banner(error) }}{% endif %}
+
+  {% if user.role == 'admin' %}
+  <form hx-post="/assets/{{ asset.id }}/attachments" hx-target="#tab-panel" hx-swap="innerHTML"
+        hx-encoding="multipart/form-data"
+        x-data="{ hover: false }"
+        @dragover.prevent="hover = true" @dragleave.prevent="hover = false"
+        @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
+        :class="hover ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10' : 'border-zinc-300 dark:border-zinc-700'"
+        class="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
+    <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+    <div class="min-w-0 flex-1">
+      <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Drop a file here, or choose one</p>
+      <p class="text-xs text-zinc-500">Images (JPEG/PNG/WebP) and PDFs</p>
+    </div>
+    <select name="doc_type" class="input w-32">
+      {% for dt in doc_types %}<option value="{{ dt }}">{{ dt | humanize }}</option>{% endfor %}
+    </select>
+    <input type="file" name="file" x-ref="file" required
+           accept="image/jpeg,image/png,image/webp,application/pdf"
+           @change="$el.form.requestSubmit()"
+           class="max-w-[210px] text-xs text-zinc-500 file:mr-2 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-300">
+  </form>
+  {% endif %}
+
+  {% set images = attachments | selectattr('kind', 'equalto', 'image') | list %}
+  {% set docs = attachments | rejectattr('kind', 'equalto', 'image') | list %}
+
+  {% if images %}
+  <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+    {% for a in images %}
+    <figure class="group overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
+      <a href="/api/v1/attachments/{{ a.id }}/download" target="_blank" rel="noopener">
+        <img src="/api/v1/attachments/{{ a.id }}/thumbnail" alt="{{ a.filename }}"
+             class="aspect-square w-full bg-zinc-100 object-cover dark:bg-zinc-800" loading="lazy">
+      </a>
+      <figcaption class="flex items-center justify-between gap-2 px-2.5 py-2">
+        <span class="truncate text-xs text-zinc-600 dark:text-zinc-400" title="{{ a.filename }}">{{ a.filename }}</span>
+        <span class="flex shrink-0 items-center gap-1.5">
+          {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
+          {% if user.role == 'admin' %}
+          <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+                  hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
+                  hx-target="#tab-panel" hx-swap="innerHTML"
+                  hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
+            {{ icon('trash', 'h-3.5 w-3.5') }}
+          </button>
+          {% endif %}
+        </span>
+      </figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if docs %}
+  <ul class="divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800/60 dark:border-zinc-800">
+    {% for a in docs %}
+    <li class="flex items-center gap-3 px-4 py-3">
+      <span class="text-zinc-400">{{ icon('file-text', 'h-5 w-5') }}</span>
+      <div class="min-w-0 flex-1">
+        <a href="/api/v1/attachments/{{ a.id }}/download" target="_blank" rel="noopener"
+           class="block truncate text-sm font-medium text-zinc-800 hover:text-emerald-600 dark:text-zinc-200 dark:hover:text-emerald-400">{{ a.filename }}</a>
+        <p class="text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</p>
+      </div>
+      {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
+      {% if user.role == 'admin' %}
+      <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+              hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
+              hx-target="#tab-panel" hx-swap="innerHTML"
+              hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
+        {{ icon('trash', 'h-4 w-4') }}
+      </button>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if not attachments %}
+  <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">No attachments yet.</p>
+  {% endif %}
+</div>

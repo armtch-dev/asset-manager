@@ -4,14 +4,34 @@ from typing import NoReturn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
 
+class LoginRequiredError(Exception):
+    """Raised by web-route dependencies when no valid session cookie is present."""
+
+
 def problem(status: int, detail: str, headers: dict[str, str] | None = None) -> NoReturn:
     raise HTTPException(status_code=status, detail=detail, headers=headers)
+
+
+def _wants_html(request: Request) -> bool:
+    """Web routes render HTML error pages; the JSON API keeps problem+json."""
+    return not request.url.path.startswith(("/api/", "/static/"))
+
+
+def _html_error_response(request: Request, status: int, detail: str) -> Response:
+    from app.web import templates  # imported lazily to avoid a circular import
+
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {"status": status, "title": HTTPStatus(status).phrase, "detail": detail},
+        status_code=status,
+    )
 
 
 def _problem_response(
@@ -32,8 +52,14 @@ def _problem_response(
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(LoginRequiredError)
+    async def login_required_handler(request: Request, exc: LoginRequiredError) -> Response:
+        return RedirectResponse("/login", status_code=303)
+
     @app.exception_handler(StarletteHTTPException)
-    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
+        if _wants_html(request):
+            return _html_error_response(request, exc.status_code, str(exc.detail))
         return _problem_response(exc.status_code, str(exc.detail), headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)

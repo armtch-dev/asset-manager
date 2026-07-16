@@ -1,0 +1,12 @@
+{
+  "name": "asset-manager-ui",
+  "private": true,
+  "description": "Tailwind CSS build for the Asset Manager web UI.",
+  "scripts": {
+    "build": "tailwindcss -i input.css -o ../static/css/app.css --minify",
+    "watch": "tailwindcss -i input.css -o ../static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.0"
+  }
+}

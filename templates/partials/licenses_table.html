@@ -1,0 +1,54 @@
+{% from "partials/_macros.html" import cycle_badge, soft_badge, license_status_badge, pagination, icon %}
+<div id="licenses-table" class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th class="th">Software</th>
+          <th class="th">Provider</th>
+          <th class="th">Company</th>
+          <th class="th">Billing</th>
+          <th class="th">Model</th>
+          <th class="th">Total cost</th>
+          <th class="th">Renewal</th>
+          <th class="th">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+        {% for license in licenses %}
+        <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+            onclick="window.location='/licenses/{{ license.id }}'">
+          <td class="td">
+            <a href="/licenses/{{ license.id }}" class="font-medium text-zinc-900 hover:text-emerald-600 dark:text-zinc-100 dark:hover:text-emerald-400">{{ license.software_name }}</a>
+          </td>
+          <td class="td text-zinc-500">{{ license.provider.name if license.provider else '—' }}</td>
+          <td class="td text-zinc-500">{{ license.company.name if license.company else '—' }}</td>
+          <td class="td">{{ cycle_badge(license.billing_cycle) }}</td>
+          <td class="td text-zinc-500">
+            {% if license.license_model == 'per_user' %}Per user{% if license.seat_count %} × {{ license.seat_count }}{% endif %}{% else %}Per license{% endif %}
+          </td>
+          <td class="td whitespace-nowrap font-mono text-xs">{% if license.total_cost is not none %}{{ license.total_cost | money }} {{ license.currency }}{% else %}—{% endif %}</td>
+          <td class="td whitespace-nowrap">
+            {% if license.renewal_date %}
+              {% if (license.renewal_date - today()).days <= RENEWAL_WARN_DAYS %}
+                {{ soft_badge('amber', license.renewal_date | dateformat) }}
+              {% else %}
+                <span class="text-zinc-500">{{ license.renewal_date | dateformat }}</span>
+              {% endif %}
+            {% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
+          </td>
+          <td class="td">{{ license_status_badge(license.status) }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="px-4 py-14 text-center">
+            <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('key', 'h-5 w-5') }}</span>
+            <p class="text-sm text-zinc-500">No licenses found.</p>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, per_page, total, '/licenses', base_qs, 'licenses-table') }}
+</div>

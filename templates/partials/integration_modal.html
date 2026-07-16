@@ -1,0 +1,89 @@
+{% from "partials/_macros.html" import icon, error_banner %}
+{% set editing = integration is not none %}
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
+     x-data="{ provider: '{{ values.get('provider') or (integration.provider if editing) or 'jumpcloud' }}' }"
+     @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
+     @click.self="document.getElementById('modal').innerHTML = ''">
+  <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+    <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">{{ 'Edit ' ~ integration.name if editing else 'Add integration' }}</h2>
+      <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+    <form hx-post="{{ '/integrations/' ~ integration.id ~ '/edit' if editing else '/integrations/new' }}"
+          hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
+      {% if error %}{{ error_banner(error) }}{% endif %}
+
+      <div>
+        <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Provider</label>
+        {% if editing %}
+        <p class="input flex items-center gap-2 bg-zinc-50 dark:bg-zinc-800/60">
+          {{ icon('cloud' if integration.provider == 'jumpcloud' else 'hexagon', 'h-4 w-4 text-zinc-400') }}
+          {{ provider_labels.get(integration.provider, integration.provider) }}
+        </p>
+        {% else %}
+        <select name="provider" x-model="provider" class="input">
+          <option value="jumpcloud">JumpCloud</option>
+          <option value="intune">Microsoft Intune</option>
+        </select>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="int-name" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Name <span class="text-red-500">*</span></label>
+        <input id="int-name" name="name" required value="{{ values.get('name') or (integration.name if editing) or '' }}" class="input" placeholder="Production JumpCloud">
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label for="int-interval" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Sync interval (minutes)</label>
+          <input id="int-interval" name="sync_interval_minutes" type="number" min="1"
+                 value="{{ values.get('sync_interval_minutes') or (integration.sync_interval_minutes if editing) or 360 }}" class="input">
+        </div>
+        <div class="flex items-end pb-2.5">
+          <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            <input name="enabled" type="checkbox"
+                   {% if (values and 'enabled' in values) or (editing and integration.enabled) or not editing %}checked{% endif %}
+                   class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+            Enabled
+          </label>
+        </div>
+      </div>
+
+      <div x-show="provider === 'jumpcloud'" x-cloak class="space-y-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+        <div>
+          <label for="int-api-key" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">API key {% if not editing %}<span class="text-red-500">*</span>{% endif %}</label>
+          <input id="int-api-key" name="api_key" type="password" autocomplete="off" class="input font-mono"
+                 placeholder="{{ masked.get('api_key', 'JumpCloud API key') }}">
+          {% if editing %}<p class="mt-1 text-xs text-zinc-500">Leave blank to keep the stored key.</p>{% endif %}
+        </div>
+      </div>
+
+      <div x-show="provider === 'intune'" x-cloak class="space-y-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+        <div>
+          <label for="int-tenant" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Tenant ID {% if not editing %}<span class="text-red-500">*</span>{% endif %}</label>
+          <input id="int-tenant" name="tenant_id" autocomplete="off" class="input font-mono"
+                 placeholder="{{ masked.get('tenant_id', '00000000-0000-0000-0000-000000000000') }}">
+        </div>
+        <div>
+          <label for="int-client" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Client ID {% if not editing %}<span class="text-red-500">*</span>{% endif %}</label>
+          <input id="int-client" name="client_id" autocomplete="off" class="input font-mono"
+                 placeholder="{{ masked.get('client_id', 'Application (client) ID') }}">
+        </div>
+        <div>
+          <label for="int-secret" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Client secret {% if not editing %}<span class="text-red-500">*</span>{% endif %}</label>
+          <input id="int-secret" name="client_secret" type="password" autocomplete="off" class="input font-mono"
+                 placeholder="{{ masked.get('client_secret', 'Client secret value') }}">
+        </div>
+        {% if editing %}<p class="text-xs text-zinc-500">Values are stored encrypted and shown masked. Only re-entered fields are overwritten.</p>{% endif %}
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-1">
+        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
+        <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Add integration' }}</button>
+      </div>
+    </form>
+  </div>
+</div>

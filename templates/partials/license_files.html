@@ -1,0 +1,98 @@
+{% from "partials/_macros.html" import icon, soft_badge, error_banner %}
+<div id="license-files" class="space-y-6">
+  {% if files_error %}{{ error_banner(files_error) }}{% endif %}
+
+  <div class="card">
+    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Agreement</h2>
+    </div>
+    <div class="p-5">
+      {% if agreement %}
+      <div class="flex items-center gap-3 rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-800">
+        <span class="text-zinc-400">{{ icon('file-text', 'h-5 w-5') }}</span>
+        <div class="min-w-0 flex-1">
+          <a href="/api/v1/attachments/{{ agreement.id }}/download" target="_blank" rel="noopener"
+             class="block truncate text-sm font-medium text-zinc-800 hover:text-emerald-600 dark:text-zinc-200 dark:hover:text-emerald-400">{{ agreement.filename }}</a>
+          <p class="text-xs text-zinc-500">{{ (agreement.size_bytes / 1024) | round(0) | int }} KB &middot; {{ agreement.created_at | timeago }}</p>
+        </div>
+        {{ soft_badge('emerald', 'Agreement') }}
+        {% if user.role == 'admin' %}
+        <button type="button" class="btn-danger !px-2.5 !py-1.5 text-xs"
+                hx-post="/licenses/{{ license.id }}/attachments/{{ agreement.id }}/delete"
+                hx-target="#license-files" hx-swap="outerHTML"
+                hx-confirm="Replace flow: delete the current agreement, then upload a new one. Delete {{ agreement.filename }}?">
+          {{ icon('trash', 'h-3.5 w-3.5') }} Replace
+        </button>
+        {% endif %}
+      </div>
+      {% elif user.role == 'admin' %}
+      <form hx-post="/licenses/{{ license.id }}/attachments" hx-target="#license-files" hx-swap="outerHTML"
+            hx-encoding="multipart/form-data"
+            x-data="{ hover: false }"
+            @dragover.prevent="hover = true" @dragleave.prevent="hover = false"
+            @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
+            :class="hover ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10' : 'border-zinc-300 dark:border-zinc-700'"
+            class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
+        <input type="hidden" name="doc_type" value="agreement">
+        <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+        <p class="flex-1 text-sm text-zinc-600 dark:text-zinc-400">Upload the signed agreement (PDF)</p>
+        <input type="file" name="file" x-ref="file" required accept="application/pdf"
+               @change="$el.form.requestSubmit()"
+               class="max-w-[210px] text-xs text-zinc-500 file:mr-2 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-300">
+      </form>
+      {% else %}
+      <p class="text-sm text-zinc-500">No agreement on file.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Invoices <span class="ml-1 font-normal text-zinc-400">{{ invoices | length }}</span></h2>
+    </div>
+    <div class="space-y-4 p-5">
+      {% if user.role == 'admin' %}
+      <form hx-post="/licenses/{{ license.id }}/attachments" hx-target="#license-files" hx-swap="outerHTML"
+            hx-encoding="multipart/form-data"
+            x-data="{ hover: false }"
+            @dragover.prevent="hover = true" @dragleave.prevent="hover = false"
+            @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
+            :class="hover ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10' : 'border-zinc-300 dark:border-zinc-700'"
+            class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
+        <input type="hidden" name="doc_type" value="invoice">
+        <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+        <p class="flex-1 text-sm text-zinc-600 dark:text-zinc-400">Drop an invoice here (PDF or image)</p>
+        <input type="file" name="file" x-ref="file" required accept="image/jpeg,image/png,image/webp,application/pdf"
+               @change="$el.form.requestSubmit()"
+               class="max-w-[210px] text-xs text-zinc-500 file:mr-2 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-300">
+      </form>
+      {% endif %}
+
+      {% if invoices %}
+      <ul class="divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800/60 dark:border-zinc-800">
+        {% for a in invoices %}
+        <li class="flex items-center gap-3 px-4 py-3">
+          <span class="text-zinc-400">{{ icon('image' if a.kind == 'image' else 'file-text', 'h-5 w-5') }}</span>
+          <div class="min-w-0 flex-1">
+            <a href="/api/v1/attachments/{{ a.id }}/download" target="_blank" rel="noopener"
+               class="block truncate text-sm font-medium text-zinc-800 hover:text-emerald-600 dark:text-zinc-200 dark:hover:text-emerald-400">{{ a.filename }}</a>
+            <p class="text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</p>
+          </div>
+          {{ soft_badge('violet' if a.doc_type == 'invoice' else 'zinc', a.doc_type | humanize) }}
+          {% if user.role == 'admin' %}
+          <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+                  hx-post="/licenses/{{ license.id }}/attachments/{{ a.id }}/delete"
+                  hx-target="#license-files" hx-swap="outerHTML"
+                  hx-confirm="Delete {{ a.filename }}?" aria-label="Delete invoice">
+            {{ icon('trash', 'h-4 w-4') }}
+          </button>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-6 text-center text-sm text-zinc-500 dark:border-zinc-800">No invoices uploaded.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>

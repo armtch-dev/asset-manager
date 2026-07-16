@@ -1,0 +1,41 @@
+{% from "partials/_macros.html" import contract_badge, soft_badge, pagination, icon %}
+<div id="people-table" class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th class="th">Name</th>
+          <th class="th">Contract</th>
+          <th class="th">Department</th>
+          <th class="th">Location</th>
+          <th class="th">Assets</th>
+          <th class="th">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+        {% for person in people %}
+        <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+            onclick="window.location='/people/{{ person.id }}'">
+          <td class="td">
+            <a href="/people/{{ person.id }}" class="font-medium text-zinc-900 hover:text-emerald-600 dark:text-zinc-100 dark:hover:text-emerald-400">{{ person.full_name }}</a>
+            <p class="text-xs text-zinc-500">{{ person.email }}</p>
+          </td>
+          <td class="td">{{ contract_badge(person.contract_type) }}</td>
+          <td class="td text-zinc-500">{{ person.department or '—' }}</td>
+          <td class="td text-zinc-500">{{ person.location.name if person.location else '—' }}</td>
+          <td class="td font-mono text-xs">{{ assigned_counts.get(person.id, 0) }}</td>
+          <td class="td">{% if person.is_active %}{{ soft_badge('emerald', 'Active') }}{% else %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-4 py-14 text-center">
+            <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('users', 'h-5 w-5') }}</span>
+            <p class="text-sm text-zinc-500">No people found.</p>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, per_page, total, '/people', base_qs, 'people-table') }}
+</div>

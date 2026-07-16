@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, action_badge %}
+
+{% block title %}Dashboard · Asset Manager{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+{% set cards = [
+  ('Total assets', stats.assets.total, 'laptop', false),
+  ('Assigned', stats.assets.assigned, 'users', false),
+  ('In stock', stats.assets.in_stock, 'box', false),
+  ('In repair', stats.assets.in_repair, 'settings', false),
+  ('Warranty / EOL ≤ 60d', stats.assets.expiring_within_60_days, 'clock', true),
+  ('Renewals ≤ 60d', stats.license_renewals_within_60_days, 'key', true),
+] %}
+<div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+  {% for label, value, icon_name, warn in cards %}
+  <div class="card p-4">
+    <div class="flex items-center justify-between">
+      <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{{ label }}</p>
+      <span class="text-zinc-400 dark:text-zinc-600">{{ icon(icon_name, 'h-4 w-4') }}</span>
+    </div>
+    <p class="mt-2 text-2xl font-semibold tracking-tight {% if warn and value %}text-amber-600 dark:text-amber-400{% endif %}">{{ value }}</p>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-2">
+  <div class="card">
+    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Assets by category</h2>
+    </div>
+    <div class="space-y-3.5 p-5">
+      {% for row in stats.assets_by_category %}
+      <div>
+        <div class="mb-1 flex items-center justify-between text-xs">
+          <span class="font-medium text-zinc-700 dark:text-zinc-300">{{ row.name }}</span>
+          <span class="font-mono text-zinc-500">{{ row.count }}</span>
+        </div>
+        <div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+          <div class="h-full rounded-full bg-emerald-500/90"
+               style="width: {{ ((row.count / max_category * 100) if max_category else 0) | round(1) }}%"></div>
+        </div>
+      </div>
+      {% else %}
+      <p class="py-6 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-emerald-600 hover:underline dark:text-emerald-400">Add your first asset</a>.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Recent activity</h2>
+    </div>
+    <ul class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+      {% for entry in stats.recent_activity %}
+      <li class="flex items-center gap-3 px-5 py-2.5">
+        {{ action_badge(entry.action) }}
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-sm text-zinc-700 dark:text-zinc-300">
+            <span class="font-medium">{{ entry.actor.split(':', 1) | last }}</span>
+            <span class="text-zinc-500">&middot;</span>
+            {{ entry.entity_type | humanize | lower }}{% if entry.entity_id %} <span class="font-mono text-xs text-zinc-500">#{{ entry.entity_id }}</span>{% endif %}
+          </p>
+        </div>
+        <span class="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{{ entry.created_at | timeago }}</span>
+      </li>
+      {% else %}
+      <li class="px-5 py-6 text-center text-sm text-zinc-500">No activity yet.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}

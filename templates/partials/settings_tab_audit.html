@@ -1,0 +1,47 @@
+{% from "partials/_macros.html" import icon, action_badge, pagination %}
+<div id="audit-wrap">
+  <div class="mb-4 flex items-center gap-3">
+    <select name="entity_type" class="input w-48"
+            hx-get="/settings/tabs/audit" hx-trigger="change"
+            hx-target="#settings-panel" hx-swap="innerHTML"
+            hx-push-url="false">
+      <option value="">All entity types</option>
+      {% for et in entity_types %}
+      <option value="{{ et }}" {% if entity_type == et %}selected{% endif %}>{{ et | humanize }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div id="audit-table" class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-zinc-200 dark:border-zinc-800">
+            <th class="th">When</th>
+            <th class="th">Actor</th>
+            <th class="th">Action</th>
+            <th class="th">Entity</th>
+            <th class="th">Changes</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+          {% for entry in entries %}
+          <tr>
+            <td class="td whitespace-nowrap text-zinc-500" title="{{ entry.created_at }}">{{ entry.created_at | timeago }}</td>
+            <td class="td text-zinc-700 dark:text-zinc-300">{{ entry.actor.split(':', 1) | last }}</td>
+            <td class="td">{{ action_badge(entry.action) }}</td>
+            <td class="td whitespace-nowrap text-zinc-500">{{ entry.entity_type | humanize }}{% if entry.entity_id %} <span class="font-mono text-xs">#{{ entry.entity_id }}</span>{% endif %}</td>
+            <td class="td max-w-[320px] truncate text-xs text-zinc-500" title="{{ entry.diff | tojson }}">
+              {% if entry.diff.get('after') %}{{ entry.diff['after'].keys() | join(', ') }}{% else %}—{% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="px-4 py-10 text-center text-sm text-zinc-500">No audit entries.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ pagination(page, per_page, total, '/settings/tabs/audit',
+                  ('entity_type=' ~ entity_type if entity_type else ''), 'audit-wrap') }}
+  </div>
+</div>

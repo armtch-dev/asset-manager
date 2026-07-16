@@ -1,0 +1,7 @@
+{% if asset.notes %}
+<p class="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{{ asset.notes }}</p>
+{% else %}
+<p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">
+  No notes.{% if user.role == 'admin' %} <a href="/assets/{{ asset.id }}/edit" class="text-emerald-600 hover:underline dark:text-emerald-400">Add one</a>.{% endif %}
+</p>
+{% endif %}

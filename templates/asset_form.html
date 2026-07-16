@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, error_banner, field_error %}
+
+{% set editing = asset is not none %}
+{% block title %}{{ 'Edit asset' if editing else 'New asset' }} · Asset Manager{% endblock %}
+{% block page_title %}{{ 'Edit ' ~ asset.asset_tag if editing else 'New asset' }}{% endblock %}
+
+{% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
+{% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
+{% macro label(for_id, text, required=false) -%}
+<label for="{{ for_id }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ text }}{% if required %} <span class="text-red-500">*</span>{% endif %}</label>
+{%- endmacro %}
+
+{% block content %}
+<form method="post" action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="max-w-3xl space-y-6">
+  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+
+  <div class="card p-5">
+    <h2 class="mb-4 text-sm font-semibold">Identity</h2>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('name', 'Name', true) }}
+        <input id="name" name="name" required value="{{ val('name') }}" class="input" placeholder="MacBook Pro 14&quot;">
+        {{ field_error(errors, 'name') }}
+      </div>
+      <div>
+        {{ label('category_id', 'Category', true) }}
+        <select id="category_id" name="category_id" required class="input">
+          <option value="">Choose a category…</option>
+          {% for cat in categories %}
+          <option value="{{ cat.id }}" {{ sel('category_id', cat.id) }}>{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'category_id') }}
+      </div>
+      <div>
+        {{ label('asset_tag', 'Asset tag') }}
+        <input id="asset_tag" name="asset_tag" value="{{ val('asset_tag') }}" class="input font-mono" placeholder="Auto-generated (IT-0001) if empty">
+        {{ field_error(errors, 'asset_tag') }}
+      </div>
+      <div>
+        {{ label('serial_number', 'Serial number') }}
+        <input id="serial_number" name="serial_number" value="{{ val('serial_number') }}" class="input font-mono">
+        {{ field_error(errors, 'serial_number') }}
+      </div>
+      <div>
+        {{ label('status', 'Status') }}
+        <select id="status" name="status" class="input">
+          {% for s in ASSET_STATUSES %}
+          <option value="{{ s }}" {{ sel('status', s) }}>{{ s | humanize }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'status') }}
+      </div>
+      <div>
+        {{ label('condition', 'Condition') }}
+        <select id="condition" name="condition" class="input">
+          <option value="">—</option>
+          {% for c in ASSET_CONDITIONS %}
+          <option value="{{ c }}" {{ sel('condition', c) }}>{{ c | humanize }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'condition') }}
+      </div>
+    </div>
+  </div>
+
+  <div class="card p-5">
+    <h2 class="mb-4 text-sm font-semibold">Purchase</h2>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('brand', 'Brand') }}
+        <input id="brand" name="brand" value="{{ val('brand') }}" class="input" placeholder="Apple">
+        {{ field_error(errors, 'brand') }}
+      </div>
+      <div>
+        {{ label('model', 'Model') }}
+        <input id="model" name="model" value="{{ val('model') }}" class="input" placeholder="A2918">
+        {{ field_error(errors, 'model') }}
+      </div>
+      <div>
+        {{ label('purchase_date', 'Purchase date') }}
+        <input id="purchase_date" name="purchase_date" type="date" value="{{ val('purchase_date') }}" class="input">
+        {{ field_error(errors, 'purchase_date') }}
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div class="col-span-2">
+          {{ label('cost', 'Cost') }}
+          <input id="cost" name="cost" type="number" step="0.01" min="0" value="{{ val('cost') }}" class="input">
+          {{ field_error(errors, 'cost') }}
+        </div>
+        <div>
+          {{ label('currency', 'Currency') }}
+          <input id="currency" name="currency" maxlength="3" value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
+          {{ field_error(errors, 'currency') }}
+        </div>
+      </div>
+      <div>
+        {{ label('vendor_id', 'Vendor') }}
+        <select id="vendor_id" name="vendor_id" class="input">
+          <option value="">—</option>
+          {% for v in vendors %}
+          <option value="{{ v.id }}" {{ sel('vendor_id', v.id) }}>{{ v.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'vendor_id') }}
+      </div>
+    </div>
+  </div>
+
+  <div class="card p-5">
+    <h2 class="mb-4 text-sm font-semibold">Lifecycle &amp; placement</h2>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('warranty_expires', 'Warranty expires') }}
+        <input id="warranty_expires" name="warranty_expires" type="date" value="{{ val('warranty_expires') }}" class="input">
+        {{ field_error(errors, 'warranty_expires') }}
+      </div>
+      <div>
+        {{ label('end_of_life_date', 'End of life') }}
+        <input id="end_of_life_date" name="end_of_life_date" type="date" value="{{ val('end_of_life_date') }}" class="input">
+        {{ field_error(errors, 'end_of_life_date') }}
+      </div>
+      <div>
+        {{ label('location_id', 'Location') }}
+        <select id="location_id" name="location_id" class="input">
+          <option value="">—</option>
+          {% for l in locations %}
+          <option value="{{ l.id }}" {{ sel('location_id', l.id) }}>{{ l.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'location_id') }}
+      </div>
+      <div>
+        {{ label('company_id', 'Company') }}
+        <select id="company_id" name="company_id" class="input">
+          <option value="">—</option>
+          {% for c in companies %}
+          <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'company_id') }}
+      </div>
+      <div class="sm:col-span-2">
+        {{ label('notes', 'Notes') }}
+        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        {{ field_error(errors, 'notes') }}
+      </div>
+    </div>
+  </div>
+
+  <div class="flex items-center justify-end gap-3">
+    <a href="{{ '/assets/' ~ asset.id if editing else '/assets' }}" class="btn-secondary">Cancel</a>
+    <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Create asset' }}</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,87 @@
+{% from "partials/_macros.html" import icon, soft_badge, error_banner %}
+{% set is_admin = user.role == 'admin' %}
+<div class="max-w-3xl">
+  {% if error %}{{ error_banner(error) }}{% endif %}
+
+  {% if is_admin %}
+  <form hx-post="/settings/lookups/{{ kind }}" hx-target="#settings-panel" hx-swap="innerHTML"
+        class="mb-4 flex flex-wrap items-end gap-3">
+    {% for field in meta.fields %}
+    <div class="{{ 'w-56' if loop.first else 'w-44' }}">
+      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ field | humanize }}{% if loop.first %} <span class="text-red-500">*</span>{% endif %}</label>
+      <input name="{{ field }}" {% if loop.first %}required{% endif %} class="input" placeholder="New {{ meta.singular }} {{ field }}">
+    </div>
+    {% endfor %}
+    {% for box in meta.checkboxes %}
+    <label class="flex items-center gap-2 pb-2.5 text-sm text-zinc-700 dark:text-zinc-300">
+      <input name="{{ box }}" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+      Computer type
+    </label>
+    {% endfor %}
+    <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Add</button>
+  </form>
+  {% endif %}
+
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          {% for field in meta.fields %}<th class="th">{{ field | humanize }}</th>{% endfor %}
+          {% for box in meta.checkboxes %}<th class="th">Computer type</th>{% endfor %}
+          {% if is_admin %}<th class="th w-24 text-right">Actions</th>{% endif %}
+        </tr>
+      </thead>
+      {% for item in items %}
+      <tbody x-data="{ editing: false }" class="border-b border-zinc-100 last:border-0 dark:border-zinc-800/60">
+        <tr x-show="!editing" class="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+          {% for field in meta.fields %}
+          <td class="td {{ 'font-medium text-zinc-900 dark:text-zinc-100' if loop.first else 'text-zinc-500' }}">{{ item[field] or '—' }}</td>
+          {% endfor %}
+          {% for box in meta.checkboxes %}
+          <td class="td">{% if item[box] %}{{ soft_badge('emerald', 'Yes') }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">No</span>{% endif %}</td>
+          {% endfor %}
+          {% if is_admin %}
+          <td class="td text-right">
+            <span class="inline-flex items-center gap-1.5">
+              <button type="button" class="text-zinc-400 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100"
+                      @click="editing = true" aria-label="Edit {{ item.name }}">{{ icon('pencil', 'h-4 w-4') }}</button>
+              <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+                      hx-post="/settings/lookups/{{ kind }}/{{ item.id }}/delete"
+                      hx-target="#settings-panel" hx-swap="innerHTML"
+                      hx-confirm="Delete {{ meta.singular }} {{ item.name }}?" aria-label="Delete {{ item.name }}">{{ icon('trash', 'h-4 w-4') }}</button>
+            </span>
+          </td>
+          {% endif %}
+        </tr>
+        {% if is_admin %}
+        <tr x-show="editing" x-cloak>
+          <td colspan="{{ meta.fields | length + meta.checkboxes | length + 1 }}" class="px-4 py-3">
+            <form hx-post="/settings/lookups/{{ kind }}/{{ item.id }}/edit"
+                  hx-target="#settings-panel" hx-swap="innerHTML"
+                  class="flex flex-wrap items-center gap-3">
+              {% for field in meta.fields %}
+              <input name="{{ field }}" value="{{ item[field] or '' }}" {% if loop.first %}required{% endif %}
+                     class="input {{ 'w-56' if loop.first else 'w-44' }}" placeholder="{{ field | humanize }}">
+              {% endfor %}
+              {% for box in meta.checkboxes %}
+              <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                <input name="{{ box }}" type="checkbox" {% if item[box] %}checked{% endif %}
+                       class="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-900">
+                Computer type
+              </label>
+              {% endfor %}
+              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">{{ icon('check', 'h-3.5 w-3.5') }} Save</button>
+              <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="editing = false">Cancel</button>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
+      </tbody>
+      {% else %}
+      <tbody>
+        <tr><td colspan="5" class="px-4 py-10 text-center text-sm text-zinc-500">No {{ meta.label | lower }} yet.</td></tr>
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</div>

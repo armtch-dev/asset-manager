@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, error_banner, field_error %}
+
+{% set editing = license is not none %}
+{% block title %}{{ 'Edit license' if editing else 'New license' }} · Asset Manager{% endblock %}
+{% block page_title %}{{ 'Edit ' ~ license.software_name if editing else 'New license' }}{% endblock %}
+
+{% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
+{% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
+{% macro label(for_id, text, required=false) -%}
+<label for="{{ for_id }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ text }}{% if required %} <span class="text-red-500">*</span>{% endif %}</label>
+{%- endmacro %}
+
+{% block content %}
+<form method="post" action="{{ '/licenses/' ~ license.id ~ '/edit' if editing else '/licenses/new' }}" class="max-w-2xl space-y-6"
+      x-data="{
+        model: '{{ values.get('license_model') or 'per_license' }}',
+        cpu: {{ values.get('cost_per_user') or 0 }},
+        seats: {{ values.get('seat_count') or 0 }},
+        computed() { return (this.cpu * this.seats).toFixed(2); }
+      }">
+  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+
+  <div class="card p-5">
+    <h2 class="mb-4 text-sm font-semibold">Software</h2>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('software_name', 'Software name', true) }}
+        <input id="software_name" name="software_name" required value="{{ val('software_name') }}" class="input" placeholder="Slack">
+        {{ field_error(errors, 'software_name') }}
+      </div>
+      <div>
+        {{ label('provider_id', 'Provider') }}
+        <select id="provider_id" name="provider_id" class="input">
+          <option value="">—</option>
+          {% for v in vendors %}
+          <option value="{{ v.id }}" {{ sel('provider_id', v.id) }}>{{ v.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'provider_id') }}
+      </div>
+      <div>
+        {{ label('company_id', 'Company') }}
+        <select id="company_id" name="company_id" class="input">
+          <option value="">—</option>
+          {% for c in companies %}
+          <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'company_id') }}
+      </div>
+      <div>
+        {{ label('status', 'Status') }}
+        <select id="status" name="status" class="input">
+          {% for s in LICENSE_STATUSES %}
+          <option value="{{ s }}" {{ sel('status', s) }}>{{ s | humanize }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'status') }}
+      </div>
+    </div>
+  </div>
+
+  <div class="card p-5">
+    <h2 class="mb-4 text-sm font-semibold">Billing</h2>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        {{ label('billing_cycle', 'Billing cycle') }}
+        <select id="billing_cycle" name="billing_cycle" class="input">
+          {% for bc in BILLING_CYCLES %}
+          <option value="{{ bc }}" {{ sel('billing_cycle', bc) }}>{{ bc | humanize }}</option>
+          {% endfor %}
+        </select>
+        {{ field_error(errors, 'billing_cycle') }}
+      </div>
+      <div>
+        {{ label('license_model', 'License model') }}
+        <select id="license_model" name="license_model" x-model="model" class="input">
+          <option value="per_license">Per license</option>
+          <option value="per_user">Per user</option>
+        </select>
+        {{ field_error(errors, 'license_model') }}
+      </div>
+      <div x-show="model === 'per_user'" x-cloak>
+        {{ label('cost_per_user', 'Cost per user') }}
+        <input id="cost_per_user" name="cost_per_user" type="number" step="0.01" min="0"
+               value="{{ val('cost_per_user') }}" x-model.number="cpu" class="input">
+        {{ field_error(errors, 'cost_per_user') }}
+      </div>
+      <div x-show="model === 'per_user'" x-cloak>
+        {{ label('seat_count', 'Seats') }}
+        <input id="seat_count" name="seat_count" type="number" min="0" step="1"
+               value="{{ val('seat_count') }}" x-model.number="seats" class="input">
+        {{ field_error(errors, 'seat_count') }}
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div class="col-span-2">
+          {{ label('total_cost', 'Total cost') }}
+          <template x-if="model === 'per_user'">
+            <input type="text" :value="computed()" disabled
+                   class="input cursor-not-allowed bg-zinc-50 font-mono dark:bg-zinc-800/60">
+          </template>
+          <template x-if="model !== 'per_user'">
+            <input id="total_cost" name="total_cost" type="number" step="0.01" min="0"
+                   value="{{ val('total_cost') }}" class="input">
+          </template>
+          {{ field_error(errors, 'total_cost') }}
+        </div>
+        <div>
+          {{ label('currency', 'Currency') }}
+          <input id="currency" name="currency" maxlength="3" value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
+          {{ field_error(errors, 'currency') }}
+        </div>
+      </div>
+      <p x-show="model === 'per_user'" x-cloak class="text-xs text-zinc-500 sm:col-span-2">
+        <span x-text="cpu ? cpu.toFixed(2) : '0.00'"></span> / user &times; <span x-text="seats || 0"></span> seats =
+        <span class="font-mono font-medium text-zinc-700 dark:text-zinc-300" x-text="computed()"></span>
+        &mdash; the total is computed automatically for per-user licenses.
+      </p>
+      <div>
+        {{ label('renewal_date', 'Renewal date') }}
+        <input id="renewal_date" name="renewal_date" type="date" value="{{ val('renewal_date') }}" class="input">
+        {{ field_error(errors, 'renewal_date') }}
+      </div>
+      <div class="sm:col-span-2">
+        {{ label('notes', 'Notes') }}
+        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        {{ field_error(errors, 'notes') }}
+      </div>
+    </div>
+  </div>
+
+  <div class="flex items-center justify-end gap-3">
+    <a href="{{ '/licenses/' ~ license.id if editing else '/licenses' }}" class="btn-secondary">Cancel</a>
+    <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Create license' }}</button>
+  </div>
+</form>
+{% endblock %}

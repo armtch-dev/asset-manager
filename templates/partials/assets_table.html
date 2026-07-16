@@ -1,0 +1,44 @@
+{% from "partials/_macros.html" import status_badge, pagination, icon %}
+<div id="assets-table" class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th class="th">Tag</th>
+          <th class="th">Name</th>
+          <th class="th">Type</th>
+          <th class="th">Status</th>
+          <th class="th">Assignee</th>
+          <th class="th">Location</th>
+          <th class="th">Updated</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+        {% for asset in assets %}
+        <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+            onclick="window.location='/assets/{{ asset.id }}'">
+          <td class="td whitespace-nowrap font-mono text-xs">
+            <a href="/assets/{{ asset.id }}" class="text-zinc-600 hover:text-emerald-600 dark:text-zinc-400 dark:hover:text-emerald-400">{{ asset.asset_tag }}</a>
+          </td>
+          <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ asset.name }}</td>
+          <td class="td text-zinc-500">{{ asset.category.name if asset.category }}</td>
+          <td class="td">{{ status_badge(asset.status) }}</td>
+          <td class="td">
+            {% if asset.open_assignment %}{{ asset.open_assignment.person.full_name }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
+          </td>
+          <td class="td text-zinc-500">{{ asset.location.name if asset.location else '—' }}</td>
+          <td class="td whitespace-nowrap text-zinc-500">{{ asset.updated_at | timeago }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="px-4 py-14 text-center">
+            <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('laptop', 'h-5 w-5') }}</span>
+            <p class="text-sm text-zinc-500">No assets found.</p>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, per_page, total, '/assets', base_qs, 'assets-table') }}
+</div>
