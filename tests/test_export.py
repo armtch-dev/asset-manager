@@ -24,6 +24,24 @@ def test_assets_csv(admin_client):
     assert record["serial_number"] == "SN-42"
 
 
+def test_assets_csv_filtered_returns_only_matching_rows(admin_client):
+    location_id = admin_client.post("/api/v1/locations", json={"name": "HQ"}).json()["id"]
+    other_location_id = admin_client.post("/api/v1/locations", json={"name": "Remote"}).json()["id"]
+    create_asset(admin_client, name="Match Me", serial_number="SN-100", location_id=location_id)
+    create_asset(admin_client, name="Other Match", serial_number="SN-200", location_id=location_id)
+    create_asset(admin_client, name="Wrong location", serial_number="SN-300",
+                 location_id=other_location_id)
+
+    response = admin_client.get(
+        "/api/v1/export/assets.csv", params={"q": "SN-100", "location_id": location_id}
+    )
+    assert response.status_code == 200
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert len(rows) == 2
+    record = dict(zip(rows[0], rows[1]))
+    assert record["name"] == "Match Me"
+
+
 def test_licenses_csv(admin_client):
     vendor = admin_client.post("/api/v1/vendors", json={"name": "Slack Inc"}).json()
     create_license(admin_client, provider_id=vendor["id"], total_cost=120.0)

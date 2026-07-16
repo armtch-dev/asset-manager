@@ -5,7 +5,6 @@
 {% block page_title %}Assets{% endblock %}
 
 {% block page_actions %}
-  <a href="/api/v1/export/assets.csv" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary" hx-get="/import/assets" hx-target="#modal" hx-swap="innerHTML">
     {{ icon('upload', 'h-4 w-4') }} Import CSV
@@ -15,7 +14,7 @@
 {% endblock %}
 
 {% block content %}
-<form class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+<form id="asset-filters" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
   <div class="relative">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
     <input type="search" name="q" value="{{ q }}" placeholder="Search tag, serial, name, hostname…"
@@ -39,6 +38,42 @@
     <option value="{{ cat.id }}" {% if category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
     {% endfor %}
   </select>
+  <select name="location_id" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All locations</option>
+    {% for loc in locations %}
+    <option value="{{ loc.id }}" {% if location_id == loc.id %}selected{% endif %}>{{ loc.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="company_id" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All companies</option>
+    {% for co in companies %}
+    <option value="{{ co.id }}" {% if company_id == co.id %}selected{% endif %}>{{ co.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="source" class="input w-36"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All sources</option>
+    {% for src in sources %}
+    <option value="{{ src }}" {% if source == src %}selected{% endif %}>{{ src | humanize }}</option>
+    {% endfor %}
+  </select>
+  <select name="condition" class="input w-36"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form"
+          hx-target="#assets-table" hx-swap="outerHTML">
+    <option value="">All conditions</option>
+    {% for c in ASSET_CONDITIONS %}
+    <option value="{{ c }}" {% if condition == c %}selected{% endif %}>{{ c | humanize }}</option>
+    {% endfor %}
+  </select>
+  <input type="text" name="brand" value="{{ brand }}" placeholder="Brand…"
+         class="input w-36"
+         hx-get="/assets" hx-trigger="input changed delay:300ms" hx-include="closest form"
+         hx-target="#assets-table" hx-swap="outerHTML">
 </form>
 
 {% include "partials/assets_table.html" %}

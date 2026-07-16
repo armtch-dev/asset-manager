@@ -2,6 +2,7 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.schemas.assets import (
+    AssetCondition,
     AssetCreate,
     AssetHistory,
     AssetRead,
@@ -9,6 +10,7 @@ from app.schemas.assets import (
     AssetUpdate,
     AssignmentRead,
     AssignRequest,
+    Source,
 )
 from app.schemas.common import AuditEntryRead, Page
 from app.services import assets as service
@@ -25,6 +27,11 @@ def list_assets(
     category_id: int | None = None,
     assigned_to: int | None = None,
     company_id: int | None = None,
+    location_id: int | None = None,
+    vendor_id: int | None = None,
+    condition: AssetCondition | None = None,
+    source: Source | None = None,
+    brand: str | None = None,
     include_deleted: bool = False,
     sort: str = "-updated_at",
     page: int = Query(1, ge=1),
@@ -37,6 +44,11 @@ def list_assets(
         category_id=category_id,
         assigned_to=assigned_to,
         company_id=company_id,
+        location_id=location_id,
+        vendor_id=vendor_id,
+        condition=condition,
+        source=source,
+        brand=brand,
         include_deleted=include_deleted,
         sort=sort,
         page=page,

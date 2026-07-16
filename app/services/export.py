@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Asset, Assignment, License
+from app.services.assets import _assets_query
 
 ASSET_COLUMNS = (
     "asset_tag", "name", "category", "status", "condition", "brand", "model",
@@ -26,11 +27,10 @@ def _csv_line(row: list) -> str:
     return buffer.getvalue()
 
 
-def assets_csv(db: Session) -> Iterator[str]:
+def assets_csv(db: Session, filters: dict | None = None) -> Iterator[str]:
     yield _csv_line(list(ASSET_COLUMNS))
     stmt = (
-        select(Asset)
-        .where(Asset.deleted_at.is_(None))
+        _assets_query(db, filters or {})
         .options(
             selectinload(Asset.category),
             selectinload(Asset.company),

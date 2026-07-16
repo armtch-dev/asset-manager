@@ -1,4 +1,13 @@
+import pytest
+
+from app.models import Asset
 from tests.helpers import create_asset, create_person
+
+
+def _lookup_id(admin_client, prefix: str, name: str) -> int:
+    response = admin_client.post(f"/api/v1/{prefix}", json={"name": name})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
 
 
 def test_create_asset_with_auto_tag(admin_client):
@@ -143,6 +152,80 @@ def test_history_contains_assignments_and_audit(admin_client):
     assert history["assignments"][0]["returned_at"] is not None
     actions = [entry["action"] for entry in history["audit"]]
     assert actions == ["return", "assign", "create"]
+
+
+@pytest.mark.parametrize(
+    "prefix, field",
+    [("locations", "location_id"), ("companies", "company_id"), ("vendors", "vendor_id")],
+)
+def test_list_filters_by_lookup_field(admin_client, prefix, field):
+    match_id = _lookup_id(admin_client, prefix, "Match")
+    other_id = _lookup_id(admin_client, prefix, "Other")
+    create_asset(admin_client, name="Matching asset", **{field: match_id})
+    create_asset(admin_client, name="Other asset", **{field: other_id})
+
+    result = admin_client.get("/api/v1/assets", params={field: match_id}).json()
+    assert result["total"] == 1
+    assert result["items"][0]["name"] == "Matching asset"
+
+
+@pytest.mark.parametrize("condition", ["new", "good", "fair", "poor"])
+def test_list_filters_by_condition(admin_client, condition):
+    other = "poor" if condition != "poor" else "new"
+    create_asset(admin_client, name="Conditioned", condition=condition)
+    create_asset(admin_client, name="Different", condition=other)
+
+    result = admin_client.get("/api/v1/assets", params={"condition": condition}).json()
+    assert result["total"] == 1
+    assert result["items"][0]["name"] == "Conditioned"
+
+
+def test_list_filters_by_source(admin_client, db):
+    matching = create_asset(admin_client, name="Synced asset")
+    create_asset(admin_client, name="Manual asset")
+
+    asset = db.get(Asset, matching["id"])
+    asset.source = "jumpcloud"
+    db.commit()
+
+    result = admin_client.get("/api/v1/assets", params={"source": "jumpcloud"}).json()
+    assert result["total"] == 1
+    assert result["items"][0]["name"] == "Synced asset"
+
+
+def test_list_filters_by_brand_case_insensitive_substring(admin_client):
+    create_asset(admin_client, name="Apple laptop", brand="Apple")
+    create_asset(admin_client, name="Dell laptop", brand="Dell")
+
+    result = admin_client.get("/api/v1/assets", params={"brand": "app"}).json()
+    assert result["total"] == 1
+    assert result["items"][0]["name"] == "Apple laptop"
+
+
+def test_list_filters_combine_with_and(admin_client):
+    location_id = _lookup_id(admin_client, "locations", "HQ")
+    other_location_id = _lookup_id(admin_client, "locations", "Remote")
+    create_asset(
+        admin_client, name="Target", brand="Apple", location_id=location_id, condition="good"
+    )
+    create_asset(
+        admin_client, name="Wrong brand", brand="Dell", location_id=location_id, condition="good"
+    )
+    create_asset(
+        admin_client, name="Wrong location", brand="Apple", location_id=other_location_id,
+        condition="good",
+    )
+    create_asset(
+        admin_client, name="Wrong condition", brand="Apple", location_id=location_id,
+        condition="poor",
+    )
+
+    result = admin_client.get(
+        "/api/v1/assets",
+        params={"brand": "apple", "location_id": location_id, "condition": "good"},
+    ).json()
+    assert result["total"] == 1
+    assert result["items"][0]["name"] == "Target"
 
 
 def test_viewer_can_read_but_not_mutate(admin_client, viewer_client):

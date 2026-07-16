@@ -1,5 +1,10 @@
 {% from "partials/_macros.html" import status_badge, pagination, icon %}
 <div id="assets-table" class="card overflow-hidden">
+  <div class="flex items-center justify-end border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
+    <a href="/api/v1/export/assets.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">
+      {{ icon('download', 'h-4 w-4') }} Export CSV
+    </a>
+  </div>
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead>
@@ -39,6 +44,16 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="flex items-center justify-end gap-2 border-t border-zinc-200 px-4 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+    <label for="per_page">Rows per page</label>
+    <select id="per_page" name="per_page" class="input h-7 w-20 py-0 text-xs"
+            hx-get="/assets" hx-trigger="change" hx-include="#asset-filters"
+            hx-target="#assets-table" hx-swap="outerHTML">
+      {% for choice in per_page_choices %}
+      <option value="{{ choice }}" {% if per_page == choice %}selected{% endif %}>{{ choice }}</option>
+      {% endfor %}
+    </select>
   </div>
   {{ pagination(page, per_page, total, '/assets', base_qs, 'assets-table') }}
 </div>

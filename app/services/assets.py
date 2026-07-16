@@ -25,22 +25,13 @@ _LOAD_OPTIONS = (
 )
 
 
-def list_assets(
-    db: Session,
-    *,
-    q: str | None = None,
-    status: str | None = None,
-    category_id: int | None = None,
-    assigned_to: int | None = None,
-    company_id: int | None = None,
-    include_deleted: bool = False,
-    page: int = 1,
-    per_page: int = 50,
-    sort: str = "-updated_at",
-) -> tuple[list[Asset], int]:
+def _assets_query(db: Session, filters: dict):
+    """Build the filtered (unordered, unpaginated) Asset select shared by list_assets
+    and the CSV export, so filter logic lives in exactly one place."""
     stmt = select(Asset)
-    if not include_deleted:
+    if not filters.get("include_deleted"):
         stmt = stmt.where(Asset.deleted_at.is_(None))
+    q = filters.get("q")
     if q:
         like = f"%{q}%"
         stmt = stmt.outerjoin(ComputerDetail, ComputerDetail.asset_id == Asset.id).where(
@@ -52,16 +43,63 @@ def list_assets(
                 ComputerDetail.hostname.ilike(like),
             )
         )
-    if status:
-        stmt = stmt.where(Asset.status == status)
-    if category_id:
-        stmt = stmt.where(Asset.category_id == category_id)
-    if company_id:
-        stmt = stmt.where(Asset.company_id == company_id)
-    if assigned_to:
+    if filters.get("status"):
+        stmt = stmt.where(Asset.status == filters["status"])
+    if filters.get("category_id"):
+        stmt = stmt.where(Asset.category_id == filters["category_id"])
+    if filters.get("company_id"):
+        stmt = stmt.where(Asset.company_id == filters["company_id"])
+    if filters.get("location_id"):
+        stmt = stmt.where(Asset.location_id == filters["location_id"])
+    if filters.get("vendor_id"):
+        stmt = stmt.where(Asset.vendor_id == filters["vendor_id"])
+    if filters.get("condition"):
+        stmt = stmt.where(Asset.condition == filters["condition"])
+    if filters.get("source"):
+        stmt = stmt.where(Asset.source == filters["source"])
+    if filters.get("brand"):
+        stmt = stmt.where(Asset.brand.ilike(f"%{filters['brand']}%"))
+    if filters.get("assigned_to"):
         stmt = stmt.join(Assignment, Assignment.asset_id == Asset.id).where(
-            Assignment.person_id == assigned_to, Assignment.returned_at.is_(None)
+            Assignment.person_id == filters["assigned_to"], Assignment.returned_at.is_(None)
         )
+    return stmt
+
+
+def list_assets(
+    db: Session,
+    *,
+    q: str | None = None,
+    status: str | None = None,
+    category_id: int | None = None,
+    assigned_to: int | None = None,
+    company_id: int | None = None,
+    location_id: int | None = None,
+    vendor_id: int | None = None,
+    condition: str | None = None,
+    source: str | None = None,
+    brand: str | None = None,
+    include_deleted: bool = False,
+    page: int = 1,
+    per_page: int = 50,
+    sort: str = "-updated_at",
+) -> tuple[list[Asset], int]:
+    stmt = _assets_query(
+        db,
+        {
+            "q": q,
+            "status": status,
+            "category_id": category_id,
+            "assigned_to": assigned_to,
+            "company_id": company_id,
+            "location_id": location_id,
+            "vendor_id": vendor_id,
+            "condition": condition,
+            "source": source,
+            "brand": brand,
+            "include_deleted": include_deleted,
+        },
+    )
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 

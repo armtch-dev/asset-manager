@@ -5,6 +5,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 
+from app.constants import SOURCES
 from app.models import Category, Company, Location, Person, Vendor
 from app.schemas.assets import AssetCreate, AssetUpdate
 from app.services import assets as service
@@ -18,6 +19,8 @@ from app.web.forms import form_to_dict, validate
 router = APIRouter(prefix="/assets")
 
 PER_PAGE = 25
+PER_PAGE_CHOICES = (25, 50, 100)
+PER_PAGE_MAX = 100
 TABS = ("history", "attachments", "system", "notes")
 ASSET_DOC_TYPES = attachments_service.DOC_TYPES["asset"]
 
@@ -41,6 +44,19 @@ def _query_string(**params) -> str:
     return urlencode({key: value for key, value in params.items() if value not in (None, "")})
 
 
+def _int_or_none(value: str) -> int | None:
+    """Tolerate the empty string a select's "All ___" option submits."""
+    return int(value) if value.isdigit() else None
+
+
+def _clamped_per_page(value: str) -> int:
+    if value.isdigit():
+        parsed = int(value)
+        if parsed > 0:
+            return min(parsed, PER_PAGE_MAX)
+    return PER_PAGE
+
+
 @router.get("")
 def assets_list(
     request: Request,
@@ -49,16 +65,30 @@ def assets_list(
     q: str = "",
     status: str = "",
     category_id: str = "",  # "" when the "All categories" option is selected
+    location_id: str = "",
+    company_id: str = "",
+    condition: str = "",
+    source: str = "",
+    brand: str = "",
     page: Annotated[int, Query(ge=1)] = 1,
+    per_page: str = "",
 ) -> Response:
-    category_filter = int(category_id) if category_id.isdigit() else None
+    category_filter = _int_or_none(category_id)
+    location_filter = _int_or_none(location_id)
+    company_filter = _int_or_none(company_id)
+    per_page_value = _clamped_per_page(per_page)
     items, total = service.list_assets(
         db,
         q=q or None,
         status=status or None,
         category_id=category_filter,
+        location_id=location_filter,
+        company_id=company_filter,
+        condition=condition or None,
+        source=source or None,
+        brand=brand or None,
         page=page,
-        per_page=PER_PAGE,
+        per_page=per_page_value,
     )
     context = {
         "user": user,
@@ -66,12 +96,29 @@ def assets_list(
         "assets": items,
         "total": total,
         "page": page,
-        "per_page": PER_PAGE,
+        "per_page": per_page_value,
+        "per_page_choices": PER_PAGE_CHOICES,
         "q": q,
         "status": status,
         "category_id": category_filter,
-        "base_qs": _query_string(q=q, status=status, category_id=category_filter),
-        "categories": lookups.list_items(db, Category),
+        "location_id": location_filter,
+        "company_id": company_filter,
+        "condition": condition,
+        "source": source,
+        "brand": brand,
+        "base_qs": _query_string(
+            q=q,
+            status=status,
+            category_id=category_filter,
+            location_id=location_filter,
+            company_id=company_filter,
+            condition=condition,
+            source=source,
+            brand=brand,
+            per_page=per_page_value,
+        ),
+        "sources": SOURCES,
+        **_select_options(db),
     }
     template = (
         "partials/assets_table.html" if request.headers.get("HX-Request") else "assets_list.html"
