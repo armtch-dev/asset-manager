@@ -3,7 +3,7 @@
 import pytest
 
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
-from tests.helpers import create_asset
+from tests.helpers import create_asset, create_person
 
 
 def web_login(client, email, password):
@@ -103,3 +103,57 @@ def test_export_csv_link_carries_applied_filters(web_admin):
     )
     assert response.status_code == 200
     assert f'/api/v1/export/assets.csv?location_id={location_id}' in response.text
+
+
+# --- ux-review-2026-07 C2/C3: filter race fix + loading feedback -----------------
+
+
+def test_assets_filter_bar_carries_hx_sync(web_admin):
+    # Every element that can trigger a table swap (search, each select, brand,
+    # per-page) must synchronize on the same "#asset-filters:replace" coordinator
+    # so a stale response from an earlier request can never overwrite a later one.
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    body = response.text
+    assert body.count('hx-sync="#asset-filters:replace"') >= 8
+    # search input, status/category/location/company/source/condition selects,
+    # brand input, and per-page select all carry it.
+    assert 'name="q"' in body and 'hx-sync="#asset-filters:replace"' in body
+    assert 'id="per_page"' in body
+
+
+def test_assets_pagination_carries_hx_sync(web_admin):
+    for i in range(30):
+        create_asset(web_admin, name=f"Page filler {i}")
+    response = web_admin.get("/assets", params={"per_page": "25"}, headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    assert 'hx-sync="#asset-filters:replace"' in response.text
+
+
+def test_assets_filter_bar_has_spinner_indicator(web_admin):
+    response = web_admin.get("/assets")
+    assert response.status_code == 200
+    body = response.text
+    assert 'id="assets-spinner"' in body
+    assert 'class="spinner htmx-indicator' in body
+    assert 'hx-indicator="#assets-table, #assets-spinner"' in body
+
+
+def test_assets_table_container_is_busy_dim(web_admin):
+    response = web_admin.get("/assets", headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    assert 'id="assets-table"' in response.text
+    assert "busy-dim" in response.text
+
+
+def test_assign_modal_submit_button_has_spinner(web_admin):
+    asset = create_asset(web_admin, name="Spinner Target")
+    person = create_person(web_admin, full_name="Grace Hopper", email="grace@example.com")
+
+    response = web_admin.get(f"/assets/{asset['id']}/assign")
+    assert response.status_code == 200
+    body = response.text
+    assert '<span class="spinner htmx-indicator"></span>' in body
+    assert "Assign" in body
+    # sanity: the person we created is offered in the picker
+    assert person["full_name"] in body

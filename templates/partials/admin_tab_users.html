@@ -25,7 +25,7 @@
         {% for r in ROLES %}<option value="{{ r }}">{{ r | humanize }}</option>{% endfor %}
       </select>
     </div>
-    <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Create user</button>
+    <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Create user</button>
   </form>
 
   <div class="card overflow-hidden">
@@ -54,20 +54,20 @@
                       hx-vals='{"role": "{{ 'viewer' if u.role == 'admin' else 'admin' }}"}'
                       hx-target="#admin-panel" hx-swap="innerHTML"
                       hx-confirm="Change role of {{ u.email }} to {{ 'viewer' if u.role == 'admin' else 'admin' }}?">
-                {{ 'Make viewer' if u.role == 'admin' else 'Make admin' }}
+                <span class="spinner htmx-indicator"></span>{{ 'Make viewer' if u.role == 'admin' else 'Make admin' }}
               </button>
               {% endif %}
               <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                       hx-get="/admin/users/{{ u.id }}/password"
                       hx-target="#modal" hx-swap="innerHTML">
-                Set password
+                <span class="spinner htmx-indicator"></span>Set password
               </button>
               {% if u.totp_enabled %}
               <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                       hx-post="/admin/users/{{ u.id }}/reset-2fa"
                       hx-target="#admin-panel" hx-swap="innerHTML"
                       hx-confirm="Reset 2FA for {{ u.email }}? They can re-enroll after signing in with their password.">
-                Reset 2FA
+                <span class="spinner htmx-indicator"></span>Reset 2FA
               </button>
               {% endif %}
               {% if u.id != user.id %}
@@ -76,13 +76,13 @@
                       hx-post="/admin/users/{{ u.id }}/deactivate"
                       hx-target="#admin-panel" hx-swap="innerHTML"
                       hx-confirm="Deactivate {{ u.email }}? They will no longer be able to sign in.">
-                Deactivate
+                <span class="spinner htmx-indicator"></span>Deactivate
               </button>
               {% else %}
               <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                       hx-post="/admin/users/{{ u.id }}/reactivate"
                       hx-target="#admin-panel" hx-swap="innerHTML">
-                Reactivate
+                <span class="spinner htmx-indicator"></span>Reactivate
               </button>
               {% endif %}
               {% endif %}

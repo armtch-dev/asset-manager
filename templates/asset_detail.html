@@ -17,12 +17,12 @@
   <button type="button" class="btn-secondary"
           hx-post="/assets/{{ asset.id }}/return" hx-target="#page-alert" hx-swap="innerHTML"
           hx-confirm="Return this asset to stock?">
-    {{ icon('undo', 'h-4 w-4') }} Return
+    <span class="spinner htmx-indicator"></span>{{ icon('undo', 'h-4 w-4') }} Return
   </button>
   {% elif asset.status not in ('retired', 'disposed') %}
   <button type="button" class="btn-primary"
           hx-get="/assets/{{ asset.id }}/assign" hx-target="#modal" hx-swap="innerHTML">
-    {{ icon('user', 'h-4 w-4') }} Assign
+    <span class="spinner htmx-indicator"></span>{{ icon('user', 'h-4 w-4') }} Assign
   </button>
   {% endif %}
   <a href="/assets/{{ asset.id }}/edit" class="btn-secondary">{{ icon('pencil', 'h-4 w-4') }} Edit</a>
@@ -30,7 +30,7 @@
   <button type="button" class="btn-danger"
           hx-post="/assets/{{ asset.id }}/retire" hx-target="#page-alert" hx-swap="innerHTML"
           hx-confirm="Retire {{ asset.asset_tag }}? It can no longer be assigned.">
-    {{ icon('archive', 'h-4 w-4') }} Retire
+    <span class="spinner htmx-indicator"></span>{{ icon('archive', 'h-4 w-4') }} Retire
   </button>
   {% endif %}
 {% endif %}
@@ -88,6 +88,7 @@
       {% for key, tab_label, icon_name in tabs %}
       <button type="button" role="tab"
               hx-get="/assets/{{ asset.id }}/tabs/{{ key }}" hx-target="#tab-panel" hx-swap="innerHTML"
+              hx-indicator="#tab-panel"
               @click="tab = '{{ key }}'"
               :class="tab === '{{ key }}' ? 'border-brand-400 text-brand-600 dark:text-brand-300' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
               class="-mb-px flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors">
@@ -95,7 +96,7 @@
       </button>
       {% endfor %}
     </div>
-    <div id="tab-panel" class="p-5">
+    <div id="tab-panel" class="p-5 busy-dim">
       {% include "partials/asset_tab_history.html" %}
     </div>
   </div>

@@ -1,5 +1,5 @@
 {% from "partials/_macros.html" import contract_badge, soft_badge, pagination, icon %}
-<div id="people-table" class="card overflow-hidden">
+<div id="people-table" class="card overflow-hidden busy-dim">
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead>
@@ -37,5 +37,5 @@
       </tbody>
     </table>
   </div>
-  {{ pagination(page, per_page, total, '/people', base_qs, 'people-table') }}
+  {{ pagination(page, per_page, total, '/people', base_qs, 'people-table', sync='#people-filters', indicator='#people-table, #people-spinner') }}
 </div>

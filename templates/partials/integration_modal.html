@@ -82,7 +82,7 @@
 
       <div class="flex items-center justify-end gap-3 pt-1">
         <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
-        <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Add integration' }}</button>
+        <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Add integration' }}</button>
       </div>
     </form>
   </div>

@@ -21,7 +21,7 @@
                 hx-post="/licenses/{{ license.id }}/attachments/{{ agreement.id }}/delete"
                 hx-target="#license-files" hx-swap="outerHTML"
                 hx-confirm="Replace flow: delete the current agreement, then upload a new one. Delete {{ agreement.filename }}?">
-          {{ icon('trash', 'h-3.5 w-3.5') }} Replace
+          <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-3.5 w-3.5') }} Replace
         </button>
         {% endif %}
       </div>
@@ -34,7 +34,7 @@
             :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
             class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
         <input type="hidden" name="doc_type" value="agreement">
-        <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+        <span class="relative text-zinc-400">{{ icon('upload', 'h-5 w-5') }}<span class="spinner htmx-indicator absolute -right-1.5 -top-1.5"></span></span>
         <p class="flex-1 text-sm text-zinc-600 dark:text-zinc-400">Upload the signed agreement (PDF)</p>
         <input type="file" name="file" x-ref="file" required accept="application/pdf"
                @change="$el.form.requestSubmit()"
@@ -60,7 +60,7 @@
             :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
             class="flex items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
         <input type="hidden" name="doc_type" value="invoice">
-        <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+        <span class="relative text-zinc-400">{{ icon('upload', 'h-5 w-5') }}<span class="spinner htmx-indicator absolute -right-1.5 -top-1.5"></span></span>
         <p class="flex-1 text-sm text-zinc-600 dark:text-zinc-400">Drop an invoice here (PDF or image)</p>
         <input type="file" name="file" x-ref="file" required accept="image/jpeg,image/png,image/webp,application/pdf"
                @change="$el.form.requestSubmit()"
@@ -80,11 +80,11 @@
           </div>
           {{ soft_badge('violet' if a.doc_type == 'invoice' else 'zinc', a.doc_type | humanize) }}
           {% if user.role == 'admin' %}
-          <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+          <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
                   hx-post="/licenses/{{ license.id }}/attachments/{{ a.id }}/delete"
                   hx-target="#license-files" hx-swap="outerHTML"
                   hx-confirm="Delete {{ a.filename }}?" aria-label="Delete invoice">
-            {{ icon('trash', 'h-4 w-4') }}
+            <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }}
           </button>
           {% endif %}
         </li>

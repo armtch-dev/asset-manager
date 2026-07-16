@@ -4,15 +4,17 @@
     <select name="entity_type" class="input w-48"
             hx-get="/admin/tabs/audit" hx-trigger="change"
             hx-target="#admin-panel" hx-swap="innerHTML"
-            hx-push-url="false">
+            hx-push-url="false"
+            hx-sync="#audit-wrap:replace" hx-indicator="#audit-table, #audit-spinner">
       <option value="">All entity types</option>
       {% for et in entity_types %}
       <option value="{{ et }}" {% if entity_type == et %}selected{% endif %}>{{ et | humanize }}</option>
       {% endfor %}
     </select>
+    <span id="audit-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
   </div>
 
-  <div id="audit-table" class="card overflow-hidden">
+  <div id="audit-table" class="card overflow-hidden busy-dim">
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
         <thead>
@@ -42,6 +44,7 @@
       </table>
     </div>
     {{ pagination(page, per_page, total, '/admin/tabs/audit',
-                  ('entity_type=' ~ entity_type if entity_type else ''), 'audit-wrap') }}
+                  ('entity_type=' ~ entity_type if entity_type else ''), 'audit-wrap',
+                  sync='#audit-wrap', indicator='#audit-table, #audit-spinner') }}
   </div>
 </div>

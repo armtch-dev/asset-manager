@@ -16,7 +16,7 @@
     </p>
     <button type="button" class="btn-primary shrink-0"
             hx-get="/admin/webhooks/new" hx-target="#modal" hx-swap="innerHTML">
-      {{ icon('plus', 'h-4 w-4') }} Add webhook
+      <span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Add webhook
     </button>
   </div>
 
@@ -61,18 +61,18 @@
             <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                     hx-post="/admin/webhooks/{{ w.id }}/test"
                     hx-target="#admin-panel" hx-swap="innerHTML">
-              Send test
+              <span class="spinner htmx-indicator"></span>Send test
             </button>
             <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                     hx-get="/admin/webhooks/{{ w.id }}/edit"
                     hx-target="#modal" hx-swap="innerHTML">
-              Edit
+              <span class="spinner htmx-indicator"></span>Edit
             </button>
             <button type="button" class="btn-danger !px-2.5 !py-1 text-xs"
                     hx-post="/admin/webhooks/{{ w.id }}/delete"
                     hx-target="#admin-panel" hx-swap="innerHTML"
                     hx-confirm="Delete webhook {{ w.name }}? Its delivery history is removed too.">
-              Delete
+              <span class="spinner htmx-indicator"></span>Delete
             </button>
           </span>
         </div>

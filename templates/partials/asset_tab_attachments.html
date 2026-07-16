@@ -11,7 +11,7 @@
         @drop.prevent="hover = false; $refs.file.files = $event.dataTransfer.files; $el.requestSubmit()"
         :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
         class="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
-    <span class="text-zinc-400">{{ icon('upload', 'h-5 w-5') }}</span>
+    <span class="relative text-zinc-400">{{ icon('upload', 'h-5 w-5') }}<span class="spinner htmx-indicator absolute -right-1.5 -top-1.5"></span></span>
     <div class="min-w-0 flex-1">
       <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Drop a file here, or choose one</p>
       <p class="text-xs text-zinc-500">Images (JPEG/PNG/WebP) and PDFs</p>
@@ -42,11 +42,11 @@
         <span class="flex shrink-0 items-center gap-1.5">
           {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
           {% if user.role == 'admin' %}
-          <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+          <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
                   hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
                   hx-target="#tab-panel" hx-swap="innerHTML"
                   hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
-            {{ icon('trash', 'h-3.5 w-3.5') }}
+            <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-3.5 w-3.5') }}
           </button>
           {% endif %}
         </span>
@@ -68,11 +68,11 @@
       </div>
       {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
       {% if user.role == 'admin' %}
-      <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+      <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
               hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
               hx-target="#tab-panel" hx-swap="innerHTML"
               hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
-        {{ icon('trash', 'h-4 w-4') }}
+        <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }}
       </button>
       {% endif %}
     </li>

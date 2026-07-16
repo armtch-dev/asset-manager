@@ -109,7 +109,12 @@
 </div>
 {%- endmacro %}
 
-{% macro pagination(page, per_page, total, url, qs, target) %}
+{% macro pagination(page, per_page, total, url, qs, target, sync=none, indicator=none) %}
+{# sync: a CSS selector (e.g. "#asset-filters") shared with the rest of that page's
+   filter-triggering elements, so a pagination click and a racing filter change
+   can never both land — the latest request wins via the "replace" strategy.
+   indicator: forwarded to hx-indicator so the same busy-dim target/spinner used
+   by the filter bar also lights up for prev/next clicks. #}
 {% set pages = (((total - 1) // per_page) + 1) if total > 0 else 1 %}
 {% set prefix = url ~ '?' ~ (qs ~ '&' if qs else '') %}
 <div class="flex items-center justify-between border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
@@ -122,11 +127,15 @@
   </p>
   <div class="flex items-center gap-1">
     <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
-            {% if page > 1 %}hx-get="{{ prefix }}page={{ page - 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"{% else %}disabled{% endif %}
+            {% if page > 1 %}hx-get="{{ prefix }}page={{ page - 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
+            {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
+            {% else %}disabled{% endif %}
             aria-label="Previous page">{{ icon('chevron-left', 'h-3.5 w-3.5') }}</button>
     <span class="px-2 text-xs text-zinc-500">{{ page }} / {{ pages }}</span>
     <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
-            {% if page < pages %}hx-get="{{ prefix }}page={{ page + 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"{% else %}disabled{% endif %}
+            {% if page < pages %}hx-get="{{ prefix }}page={{ page + 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
+            {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
+            {% else %}disabled{% endif %}
             aria-label="Next page">{{ icon('chevron-right', 'h-3.5 w-3.5') }}</button>
   </div>
 </div>

@@ -4,7 +4,7 @@
     {% for k, m in kinds.items() %}
     <button type="button"
             hx-get="/admin/tabs/lookups?kind={{ k }}" hx-target="#admin-panel" hx-swap="innerHTML"
-            hx-push-url="/admin?tab=lookups&kind={{ k }}"
+            hx-push-url="/admin?tab=lookups&kind={{ k }}" hx-indicator="#admin-panel"
             class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors
                    {% if kind == k %}border-brand-300 bg-brand-100 text-brand-700 dark:border-brand-400/20 dark:bg-brand-500/10 dark:text-brand-300{% else %}border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100{% endif %}">
       {{ m.label }}
@@ -28,7 +28,7 @@
       Computer type
     </label>
     {% endfor %}
-    <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Add</button>
+    <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Add</button>
   </form>
 
   <div class="card overflow-hidden">
@@ -53,10 +53,10 @@
             <span class="inline-flex items-center gap-1.5">
               <button type="button" class="text-zinc-400 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100"
                       @click="editing = true" aria-label="Edit {{ item.name }}">{{ icon('pencil', 'h-4 w-4') }}</button>
-              <button type="button" class="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+              <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
                       hx-post="/admin/lookups/{{ kind }}/{{ item.id }}/delete"
                       hx-target="#admin-panel" hx-swap="innerHTML"
-                      hx-confirm="Delete {{ meta.singular }} {{ item.name }}?" aria-label="Delete {{ item.name }}">{{ icon('trash', 'h-4 w-4') }}</button>
+                      hx-confirm="Delete {{ meta.singular }} {{ item.name }}?" aria-label="Delete {{ item.name }}"><span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }}</button>
             </span>
           </td>
         </tr>
@@ -76,7 +76,7 @@
                 Computer type
               </label>
               {% endfor %}
-              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">{{ icon('check', 'h-3.5 w-3.5') }} Save</button>
+              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-3.5 w-3.5') }} Save</button>
               <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="editing = false">Cancel</button>
             </form>
           </td>

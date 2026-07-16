@@ -7,29 +7,32 @@
 {% block page_actions %}
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary" hx-get="/import/people" hx-target="#modal" hx-swap="innerHTML">
-    {{ icon('upload', 'h-4 w-4') }} Import CSV
+    <span class="spinner htmx-indicator"></span>{{ icon('upload', 'h-4 w-4') }} Import CSV
   </button>
   <a href="/people/new" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} New person</a>
   {% endif %}
 {% endblock %}
 
 {% block content %}
-<form class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+<form id="people-filters" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
   <div class="relative">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
     <input type="search" name="q" value="{{ q }}" placeholder="Search name or email…"
            class="input w-72 pl-9"
            hx-get="/people" hx-trigger="input changed delay:300ms, search"
-           hx-include="closest form" hx-target="#people-table" hx-swap="outerHTML">
+           hx-include="closest form" hx-target="#people-table" hx-swap="outerHTML"
+           hx-sync="#people-filters:replace" hx-indicator="#people-table, #people-spinner">
   </div>
   <select name="contract_type" class="input w-44"
           hx-get="/people" hx-trigger="change" hx-include="closest form"
-          hx-target="#people-table" hx-swap="outerHTML">
+          hx-target="#people-table" hx-swap="outerHTML"
+          hx-sync="#people-filters:replace" hx-indicator="#people-table, #people-spinner">
     <option value="">All contract types</option>
     {% for ct in CONTRACT_TYPES %}
     <option value="{{ ct }}" {% if contract_type == ct %}selected{% endif %}>{{ CONTRACT_TYPE_LABELS.get(ct, ct) }}</option>
     {% endfor %}
   </select>
+  <span id="people-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
 </form>
 
 {% include "partials/people_table.html" %}

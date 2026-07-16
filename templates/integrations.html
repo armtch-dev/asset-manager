@@ -7,7 +7,7 @@
 {% block page_actions %}
   {% if user.role == 'admin' %}
   <button type="button" class="btn-primary" hx-get="/integrations/new" hx-target="#modal" hx-swap="innerHTML">
-    {{ icon('plus', 'h-4 w-4') }} Add integration
+    <span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Add integration
   </button>
   {% endif %}
 {% endblock %}
@@ -55,16 +55,16 @@
               hx-post="/integrations/{{ integration.id }}/sync"
               hx-target="#runs-body" hx-swap="afterbegin"
               hx-disabled-elt="this">
-        {{ icon('refresh', 'h-3.5 w-3.5') }} Sync now
+        <span class="spinner htmx-indicator"></span>{{ icon('refresh', 'h-3.5 w-3.5') }} Sync now
       </button>
       <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs"
               hx-get="/integrations/{{ integration.id }}/edit" hx-target="#modal" hx-swap="innerHTML">
-        {{ icon('pencil', 'h-3.5 w-3.5') }} Edit
+        <span class="spinner htmx-indicator"></span>{{ icon('pencil', 'h-3.5 w-3.5') }} Edit
       </button>
       <button type="button" class="btn-danger !px-3 !py-1.5 text-xs"
               hx-post="/integrations/{{ integration.id }}/delete"
               hx-confirm="Delete integration {{ integration.name }} and its sync history?">
-        {{ icon('trash', 'h-3.5 w-3.5') }} Delete
+        <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-3.5 w-3.5') }} Delete
       </button>
     </div>
     {% endif %}
@@ -78,7 +78,7 @@
   <p class="mx-auto mt-1 max-w-sm text-sm text-zinc-500">Connect JumpCloud or Microsoft Intune to sync devices and their system details automatically.</p>
   {% if user.role == 'admin' %}
   <button type="button" class="btn-primary mt-5" hx-get="/integrations/new" hx-target="#modal" hx-swap="innerHTML">
-    {{ icon('plus', 'h-4 w-4') }} Add integration
+    <span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Add integration
   </button>
   {% endif %}
 </div>

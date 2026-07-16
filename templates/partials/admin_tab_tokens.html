@@ -31,7 +31,7 @@
         {% for r in ROLES %}<option value="{{ r }}">{{ r | humanize }}</option>{% endfor %}
       </select>
     </div>
-    <button type="submit" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} Create token</button>
+    <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Create token</button>
   </form>
 
   <div class="card overflow-hidden">
@@ -57,7 +57,7 @@
                     hx-post="/admin/tokens/{{ token.id }}/revoke"
                     hx-target="#admin-panel" hx-swap="innerHTML"
                     hx-confirm="Revoke token {{ token.name }}? Clients using it will lose access immediately.">
-              Revoke
+              <span class="spinner htmx-indicator"></span>Revoke
             </button>
           </td>
         </tr>

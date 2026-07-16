@@ -298,3 +298,30 @@ def test_api_still_returns_problem_json(client):
     response = client.get("/api/v1/assets")
     assert response.status_code == 401
     assert response.headers["content-type"].startswith("application/problem+json")
+
+
+# --- ux-review-2026-07 C2/C3: other filter groups get the same race fix ---------
+
+
+def test_people_filter_bar_carries_hx_sync(web_admin):
+    response = web_admin.get("/people")
+    assert response.status_code == 200
+    body = response.text
+    assert body.count('hx-sync="#people-filters:replace"') >= 2
+    assert 'id="people-spinner"' in body
+
+
+def test_licenses_filter_bar_carries_hx_sync(web_admin):
+    response = web_admin.get("/licenses")
+    assert response.status_code == 200
+    body = response.text
+    assert body.count('hx-sync="#license-filters:replace"') >= 2
+    assert 'id="licenses-spinner"' in body
+
+
+def test_audit_tab_filter_carries_hx_sync(web_admin):
+    response = web_admin.get("/admin/tabs/audit")
+    assert response.status_code == 200
+    body = response.text
+    assert 'hx-sync="#audit-wrap:replace"' in body
+    assert 'id="audit-spinner"' in body

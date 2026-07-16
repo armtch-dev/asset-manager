@@ -1,5 +1,5 @@
 {% from "partials/_macros.html" import cycle_badge, soft_badge, license_status_badge, pagination, icon %}
-<div id="licenses-table" class="card overflow-hidden">
+<div id="licenses-table" class="card overflow-hidden busy-dim">
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead>
@@ -50,5 +50,5 @@
       </tbody>
     </table>
   </div>
-  {{ pagination(page, per_page, total, '/licenses', base_qs, 'licenses-table') }}
+  {{ pagination(page, per_page, total, '/licenses', base_qs, 'licenses-table', sync='#license-filters', indicator='#licenses-table, #licenses-spinner') }}
 </div>

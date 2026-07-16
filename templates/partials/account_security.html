@@ -39,10 +39,10 @@
                    class="input max-w-[10rem] text-center font-mono tracking-widest" placeholder="000000">
           </div>
           <div class="flex items-center gap-2">
-            <button type="submit" class="btn-primary">{{ icon('check', 'h-4 w-4') }} Confirm</button>
+            <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Confirm</button>
             <button type="button" class="btn-secondary"
                     hx-get="/account/2fa" hx-target="#account-security" hx-swap="innerHTML">
-              Cancel
+              <span class="spinner htmx-indicator"></span>Cancel
             </button>
           </div>
         </form>
@@ -77,7 +77,7 @@
                  pattern="[0-9]{6}" maxlength="6" required
                  class="input max-w-[10rem] text-center font-mono tracking-widest" placeholder="000000">
         </div>
-        <button type="submit" class="btn-danger">{{ icon('x', 'h-4 w-4') }} Disable 2FA</button>
+        <button type="submit" class="btn-danger"><span class="spinner htmx-indicator"></span>{{ icon('x', 'h-4 w-4') }} Disable 2FA</button>
       </form>
     </details>
   </div>
@@ -94,7 +94,7 @@
     </div>
     <button type="button" class="btn-secondary"
             hx-post="/account/2fa/setup" hx-target="#account-security" hx-swap="innerHTML">
-      {{ icon('shield', 'h-4 w-4') }} Set up 2FA
+      <span class="spinner htmx-indicator"></span>{{ icon('shield', 'h-4 w-4') }} Set up 2FA
     </button>
   </div>
   {% endif %}
