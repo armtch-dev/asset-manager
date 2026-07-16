@@ -17,7 +17,7 @@ from app.schemas.webhooks import WebhookCreate, WebhookUpdate
 from app.services import lookups as lookup_service
 from app.services import webhooks as webhook_service
 from app.services.audit import build_diff, list_audit, write_audit
-from app.services.auth import create_api_token, hash_password
+from app.services.auth import create_api_token, hash_password, reset_totp
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, actor_for
 
@@ -308,6 +308,16 @@ def user_reactivate(request: Request, db: DbSession, user: WebAdmin, user_id: in
         target.is_active = True
         db.commit()
     return _users_response(request, db, user, notice=f"{target.email} reactivated.")
+
+
+@router.post("/users/{user_id}/reset-2fa")
+def user_reset_2fa(request: Request, db: DbSession, user: WebAdmin, user_id: int) -> Response:
+    target = db.get(User, user_id)
+    if target is None:
+        return _users_response(request, db, user, error=f"User {user_id} not found.",
+                               status_code=404)
+    reset_totp(db, target, actor_for(user))
+    return _users_response(request, db, user, notice=f"2FA reset for {target.email}.")
 
 
 @router.get("/users/{user_id}/password")

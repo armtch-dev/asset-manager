@@ -11,6 +11,7 @@ Role = Literal[ROLES]  # type: ignore[valid-type]
 class LoginRequest(BaseModel):
     email: str
     password: str
+    totp_code: str | None = None
 
 
 class LoginResponse(BaseModel):

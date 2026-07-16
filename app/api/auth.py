@@ -18,6 +18,7 @@ from app.services.auth import (
     create_api_token,
     set_session_cookie,
     verify_password,
+    verify_totp,
 )
 
 router = APIRouter()
@@ -28,6 +29,12 @@ def login(payload: LoginRequest, response: Response, db: DbSession) -> LoginResp
     user = db.scalar(select(User).where(User.email == payload.email))
     if user is None or not user.is_active or not verify_password(user.password_hash, payload.password):
         problem(401, "Invalid email or password.")
+    if user.totp_enabled:
+        # Bearer API tokens are unaffected by 2FA; only the login endpoint enforces it.
+        if not payload.totp_code:
+            problem(401, "totp_required")
+        if not verify_totp(user, payload.totp_code):
+            problem(401, "totp_invalid")
     set_session_cookie(response, user)
     return LoginResponse(email=user.email, role=user.role)
 

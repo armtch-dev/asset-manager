@@ -1,0 +1,47 @@
+{% from "partials/_macros.html" import icon, error_banner %}
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two-factor code · Asset Manager</title>
+  <script>
+    if (localStorage.theme === 'dark' ||
+        (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body class="flex min-h-full items-center justify-center bg-zinc-50 px-4 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+  <div class="w-full max-w-sm">
+    <div class="mb-6 flex flex-col items-center gap-3">
+      <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white">
+        {{ icon('shield', 'h-5 w-5') }}
+      </span>
+      <div class="text-center">
+        <h1 class="text-lg font-semibold tracking-tight">Two-factor authentication</h1>
+        <p class="mt-0.5 text-xs text-zinc-500">Enter the 6-digit code from your authenticator app</p>
+      </div>
+    </div>
+
+    <div class="rounded-lg border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+      {% if error %}{{ error_banner(error) }}{% endif %}
+      <form method="post" action="/login/2fa" class="space-y-4">
+        <div>
+          <label for="code" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code</label>
+          <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9]{6}" maxlength="6" required autofocus
+                 class="input text-center font-mono text-base tracking-widest" placeholder="000000">
+        </div>
+        <button type="submit" class="btn-primary w-full justify-center">Verify</button>
+      </form>
+      <p class="mt-4 text-center">
+        <a href="/login" class="text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">Back to sign in</a>
+      </p>
+    </div>
+
+    <p class="mt-6 text-center text-xs text-zinc-400 dark:text-zinc-600">Asset Manager v{{ app_version }}</p>
+  </div>
+</body>
+</html>

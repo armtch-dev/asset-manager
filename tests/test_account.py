@@ -1,4 +1,4 @@
-"""Tests for the self-service /account page (profile, password, 2FA placeholder)."""
+"""Tests for the self-service /account page (profile, password; TOTP in test_totp)."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -62,11 +62,10 @@ def test_account_page_renders_for_any_role(request, client_fixture):
     assert response.status_code == 200
     assert "Profile" in response.text
     assert "Password" in response.text
-    # 2FA placeholder (feature 13.4 replaces this section).
+    # Security card: 2FA starts unconfigured for a fresh user.
     assert "Two-factor authentication" in response.text
     assert "Not configured" in response.text
     assert "Set up 2FA" in response.text
-    assert "Coming in this release" in response.text
 
 
 @pytest.mark.parametrize("client_fixture,email", [
