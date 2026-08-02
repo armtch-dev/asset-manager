@@ -1,4 +1,5 @@
 {% from "partials/_macros.html" import icon, soft_badge, pagination %}
+{% if close_modal %}<div id="modal" hx-swap-oob="true"></div>{% endif %}
 <div id="reports-wrap">
   {% if notice %}
   <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
@@ -21,18 +22,27 @@
         </thead>
         <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
           {% for report in reports %}
-          <tr>
+          {# The whole row opens the detail modal; the Dismiss button below carries
+             hx-trigger="click consume" so its own click never bubbles up to this
+             hx-get, and the asset link stops the event for the same reason. #}
+          <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+              hx-get="/admin/reports/{{ report.id }}?page={{ page }}"
+              hx-target="#modal" hx-swap="innerHTML">
             <td class="td whitespace-nowrap text-zinc-500" title="{{ report.reported_at }}">{{ report.reported_at | timeago }}</td>
-            <td class="td max-w-[280px] truncate">
+            <td class="td max-w-[280px] truncate"
+                title="{% if report.asset %}{{ report.asset.asset_tag }} · {{ report.asset.name }}{% endif %}">
               {% if report.asset %}
-              <a href="/assets/{{ report.asset_id }}" class="font-mono text-xs text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300">{{ report.asset.asset_tag }}</a>
+              <a href="/assets/{{ report.asset_id }}" onclick="event.stopPropagation()"
+                 class="font-mono text-xs text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300">{{ report.asset.asset_tag }}</a>
               <span class="ml-1.5 font-medium text-zinc-900 dark:text-zinc-100">{{ report.asset.name }}</span>
               {% else %}
               <span class="text-zinc-400 dark:text-zinc-600">—</span>
               {% endif %}
             </td>
-            <td class="td max-w-[280px] truncate text-zinc-700 dark:text-zinc-300">
-              {% set contact_parts = [report.reporter_name, report.reporter_email, report.reporter_phone] | select | list %}
+            {# Stays truncated on purpose — the modal is the untruncated view. #}
+            {% set contact_parts = [report.reporter_name, report.reporter_email, report.reporter_phone] | select | list %}
+            <td class="td max-w-[280px] truncate text-zinc-700 dark:text-zinc-300"
+                title="{{ contact_parts | join(' · ') }}">
               {% if contact_parts %}{{ contact_parts | join(' · ') }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
             </td>
             <td class="td">
@@ -43,6 +53,7 @@
               {% if report.status == 'open' %}
               <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs"
                       hx-post="/admin/reports/assets/{{ report.asset_id }}/dismiss?page={{ page }}"
+                      hx-trigger="click consume"
                       hx-target="#admin-panel" hx-swap="innerHTML"
                       hx-confirm="Clear the stolen/found report for {{ report.asset.asset_tag if report.asset else 'this asset' }}?">
                 <span class="spinner htmx-indicator"></span>Dismiss

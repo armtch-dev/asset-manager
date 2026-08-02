@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import AdminActor, DbSession
 from app.schemas.common import Page
-from app.schemas.reports import StolenReportRead
+from app.schemas.reports import StolenReportRead, StolenReportUpdate
 from app.services import reports as service
 from app.services.assets import get_asset
 
@@ -31,6 +31,21 @@ def list_reports(
         per_page=per_page,
         total=total,
     )
+
+
+@router.get("/{report_id}", response_model=StolenReportRead)
+def get_report(report_id: int, db: DbSession, actor: AdminActor) -> StolenReportRead:
+    """One report in full, including the admin follow-up notes."""
+    return StolenReportRead.from_model(service.get_report(db, report_id))
+
+
+@router.patch("/{report_id}", response_model=StolenReportRead)
+def update_report(
+    report_id: int, payload: StolenReportUpdate, db: DbSession, actor: AdminActor
+) -> StolenReportRead:
+    """Edit the follow-up notes; everything else about a report is immutable."""
+    report = service.update_report_notes(db, report_id, payload.notes, actor)
+    return StolenReportRead.from_model(report)
 
 
 @router.post("/assets/{asset_id}/dismiss", status_code=204)

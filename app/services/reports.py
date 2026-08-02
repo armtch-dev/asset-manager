@@ -12,12 +12,15 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.errors import problem
 from app.models import Asset, StolenReport, utcnow
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
 
 #: custom_fields key set by the public QR report page (app.web.public).
 STOLEN_FLAG = "stolen_report"
+#: Admin follow-up notes are free text but bounded; longer input is truncated.
+NOTES_MAX_LENGTH = 5000
 
 
 def create_report(
@@ -59,6 +62,37 @@ def list_reports(
         .limit(per_page)
     )
     return list(db.scalars(stmt).all()), total
+
+
+def get_report(db: Session, report_id: int) -> StolenReport:
+    """One report with its asset eager-loaded; 404s when the id is unknown."""
+    report = db.get(StolenReport, report_id, options=[selectinload(StolenReport.asset)])
+    if report is None:
+        problem(404, f"Report {report_id} not found.")
+    return report
+
+
+def update_report_notes(
+    db: Session, report_id: int, notes: str | None, actor: Actor
+) -> StolenReport:
+    """Replace a report's admin follow-up notes.
+
+    Whitespace-only input clears the field (stored as ``NULL``) and anything
+    past ``NOTES_MAX_LENGTH`` is truncated rather than rejected — the textarea
+    is a scratchpad, not a validated form. An unchanged value is a no-op: no
+    audit entry, no commit.
+    """
+    report = get_report(db, report_id)
+    cleaned = (notes or "").strip()[:NOTES_MAX_LENGTH] or None
+    if cleaned == report.notes:
+        return report
+    write_audit(
+        db, actor, "update", "report", report.id,
+        build_diff({"notes": report.notes}, {"notes": cleaned}),
+    )
+    report.notes = cleaned
+    db.commit()
+    return report
 
 
 def dismiss_report_for_asset(db: Session, asset_id: int, actor: Actor) -> None:

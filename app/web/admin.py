@@ -507,11 +507,23 @@ def webhook_test(request: Request, db: DbSession, user: WebAdmin, webhook_id: in
 
 def _reports_response(
     request: Request, db: DbSession, user, *, notice: str | None = None,
-    page: int = 1, status_code: int = 200,
+    page: int = 1, close_modal: bool = False, status_code: int = 200,
 ) -> Response:
-    context = _tab_context(db, user, "reports", notice=notice, page=page)
+    context = _tab_context(db, user, "reports", notice=notice, page=page,
+                           close_modal=close_modal)
     return templates.TemplateResponse(
         request, "partials/admin_tab_reports.html", context, status_code=status_code
+    )
+
+
+def _report_modal(
+    request: Request, user, report, *, page: int = 1, notice: str | None = None
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "partials/report_modal.html",
+        {"user": user, "report": report, "page": page, "notice": notice,
+         "notes_max_length": report_service.NOTES_MAX_LENGTH},
     )
 
 
@@ -524,7 +536,36 @@ def report_dismiss(
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
     report_service.dismiss_report_for_asset(db, asset_id, actor_for(user))
-    return _reports_response(request, db, user, page=page, notice="Report dismissed.")
+    # Dismissing from the report modal targets #admin-panel like the row button
+    # does; the tab partial's out-of-band swap clears #modal so the window closes
+    # over the refreshed table (a no-op when no modal was open).
+    return _reports_response(request, db, user, page=page, close_modal=True,
+                             notice="Report dismissed.")
+
+
+@router.get("/reports/{report_id}")
+def report_detail(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    report_id: int,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    """The full report in a modal — the Reports table truncates its contact cell."""
+    return _report_modal(request, user, report_service.get_report(db, report_id), page=page)
+
+
+@router.post("/reports/{report_id}/notes")
+def report_notes(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    report_id: int,
+    notes: Annotated[str, Form()] = "",
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    report = report_service.update_report_notes(db, report_id, notes, actor_for(user))
+    return _report_modal(request, user, report, page=page, notice="Notes saved.")
 
 
 # --- API tokens ------------------------------------------------------------------

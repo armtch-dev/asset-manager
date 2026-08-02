@@ -1,0 +1,105 @@
+{% from "partials/_macros.html" import icon, soft_badge, success_banner %}
+{# Full view of one lost/stolen report. The Reports table truncates its contact
+   cell to keep the row a single line; this window shows every field in full and
+   carries the admin follow-up notes. #}
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
+     x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
+     @click.self="document.getElementById('modal').innerHTML = ''">
+  <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+    <div class="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="min-w-0 truncate text-sm font-semibold">
+        Report · {{ report.asset.asset_tag if report.asset else 'asset #' ~ report.asset_id }}
+      </h2>
+      <button type="button" class="shrink-0 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+
+    <div class="space-y-4 p-5">
+      {% if notice %}{{ success_banner(notice) }}{% endif %}
+
+      <dl class="space-y-3 text-sm">
+        <div class="flex gap-3">
+          <dt class="w-24 shrink-0 pt-0.5 text-xs font-medium text-zinc-500">Asset</dt>
+          <dd class="min-w-0 flex-1">
+            {% if report.asset %}
+            <a href="/assets/{{ report.asset_id }}" class="font-mono text-xs text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300">{{ report.asset.asset_tag }}</a>
+            <span class="ml-1.5 font-medium text-zinc-900 dark:text-zinc-100">{{ report.asset.name }}</span>
+            {% else %}
+            <span class="text-zinc-400 dark:text-zinc-600">—</span>
+            {% endif %}
+          </dd>
+        </div>
+
+        <div class="flex gap-3">
+          <dt class="w-24 shrink-0 pt-0.5 text-xs font-medium text-zinc-500">Reported</dt>
+          <dd class="min-w-0 flex-1 text-zinc-700 dark:text-zinc-300" title="{{ report.reported_at }}">
+            {{ report.reported_at | dateformat }} at {{ report.reported_at.strftime('%H:%M') }} UTC
+            <span class="text-zinc-500">· {{ report.reported_at | timeago }}</span>
+          </dd>
+        </div>
+
+        <div class="flex gap-3">
+          <dt class="w-24 shrink-0 pt-0.5 text-xs font-medium text-zinc-500">Status</dt>
+          <dd class="min-w-0 flex-1">
+            {% if report.status == 'open' %}{{ soft_badge('red', 'Open') }}
+            {% else %}{{ soft_badge('zinc', 'Dismissed') }}{% endif %}
+          </dd>
+        </div>
+
+        {% if report.status != 'open' %}
+        <div class="flex gap-3">
+          <dt class="w-24 shrink-0 pt-0.5 text-xs font-medium text-zinc-500">Dismissed</dt>
+          <dd class="min-w-0 flex-1 break-words text-zinc-700 dark:text-zinc-300">
+            by {{ report.dismissed_by or 'admin' }}{% if report.dismissed_at %}
+            <span class="text-zinc-500">· {{ report.dismissed_at | dateformat }} ({{ report.dismissed_at | timeago }})</span>{% endif %}
+          </dd>
+        </div>
+        {% endif %}
+
+        <div class="flex gap-3">
+          <dt class="w-24 shrink-0 pt-0.5 text-xs font-medium text-zinc-500">Reporter</dt>
+          <dd class="min-w-0 flex-1 space-y-1 text-zinc-700 dark:text-zinc-300">
+            {% if report.reporter_name or report.reporter_email or report.reporter_phone %}
+            {% if report.reporter_name %}
+            <p class="break-words font-medium text-zinc-900 dark:text-zinc-100">{{ report.reporter_name }}</p>
+            {% endif %}
+            {% if report.reporter_email %}
+            <p><a href="mailto:{{ report.reporter_email }}" class="break-all text-brand-600 hover:underline dark:text-brand-300">{{ report.reporter_email }}</a></p>
+            {% endif %}
+            {% if report.reporter_phone %}
+            <p><a href="tel:{{ report.reporter_phone }}" class="break-all text-brand-600 hover:underline dark:text-brand-300">{{ report.reporter_phone }}</a></p>
+            {% endif %}
+            {% else %}
+            <span class="text-zinc-400 dark:text-zinc-600">No contact details left</span>
+            {% endif %}
+          </dd>
+        </div>
+      </dl>
+
+      <form hx-post="/admin/reports/{{ report.id }}/notes?page={{ page }}"
+            hx-target="#modal" hx-swap="innerHTML"
+            class="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+        <div>
+          <label for="report-notes" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Notes</label>
+          <textarea id="report-notes" name="notes" rows="4" maxlength="{{ notes_max_length }}" class="input"
+                    placeholder="Follow-up for this report — police reference, who was contacted, whether the device turned up…">{{ report.notes or '' }}</textarea>
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            {% if report.status == 'open' %}
+            <button type="button" class="btn-secondary"
+                    hx-post="/admin/reports/assets/{{ report.asset_id }}/dismiss?page={{ page }}"
+                    hx-target="#admin-panel" hx-swap="innerHTML"
+                    hx-confirm="Clear the stolen/found report for {{ report.asset.asset_tag if report.asset else 'this asset' }}?">
+              <span class="spinner htmx-indicator"></span>Dismiss report
+            </button>
+            {% endif %}
+          </div>
+          <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Save notes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

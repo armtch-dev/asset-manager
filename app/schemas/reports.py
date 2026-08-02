@@ -19,6 +19,7 @@ class StolenReportRead(BaseModel):
     status: str  # open | dismissed
     dismissed_at: datetime | None
     dismissed_by: str | None
+    notes: str | None = None
     created_at: datetime
 
     @classmethod
@@ -27,3 +28,9 @@ class StolenReportRead(BaseModel):
         read.asset_tag = report.asset.asset_tag if report.asset else None
         read.asset_name = report.asset.name if report.asset else None
         return read
+
+
+class StolenReportUpdate(BaseModel):
+    """Admin follow-up notes; the rest of a report is filed by the public page."""
+
+    notes: str | None = None

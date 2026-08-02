@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.assets import Asset
@@ -29,6 +29,9 @@ class StolenReport(Base):
     status: Mapped[str] = mapped_column(String(10), default="open")  # open|dismissed
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismissed_by: Mapped[str | None] = mapped_column(String(200))
+    #: Free-text admin follow-up ("police report filed", "device recovered"),
+    #: edited from the report modal in the admin Reports tab.
+    notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     asset: Mapped[Asset] = relationship()

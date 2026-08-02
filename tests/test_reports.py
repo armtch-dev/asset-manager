@@ -1,6 +1,7 @@
 """Lost/stolen device reports: durable history behind the public QR report flow."""
 
 import pytest
+from fastapi.exceptions import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -17,6 +18,23 @@ def _report_asset(client, tag: str, **contact):
     response = client.post(f"/t/{tag}/report", data=contact)
     assert response.status_code == 200, response.text
     return response
+
+
+def _file_report(admin_client, client, db, **contact) -> StolenReport:
+    """Create an asset, file a public report against it, return that report row."""
+    result = create_asset(admin_client)
+    _report_asset(client, result["asset_tag"], **contact)
+    return _rows(db, result["id"])[0]
+
+
+def _report_audits(db, report_id: int) -> list[AuditLog]:
+    return list(
+        db.scalars(
+            select(AuditLog)
+            .where(AuditLog.entity_type == "report", AuditLog.entity_id == report_id)
+            .order_by(AuditLog.id.asc())
+        ).all()
+    )
 
 
 def _rows(db, asset_id: int) -> list[StolenReport]:
@@ -185,6 +203,68 @@ def test_list_reports_paginates(admin_client, db):
     assert {r.id for r in first} & {r.id for r in second} == set()
 
 
+# --- Service: single report + notes ----------------------------------------------------
+
+
+def test_get_report_returns_the_row_with_its_asset(admin_client, client, db):
+    report = _file_report(admin_client, client, db, reporter_name="Jane Doe")
+    fetched = service.get_report(db, report.id)
+    assert fetched.id == report.id
+    assert fetched.asset is not None
+    assert fetched.asset.name == "MacBook Pro 14"
+
+
+def test_get_report_404s_for_an_unknown_id(db):
+    with pytest.raises(HTTPException) as exc:
+        service.get_report(db, 9999)
+    assert exc.value.status_code == 404
+
+
+def test_update_notes_strips_saves_and_audits(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    updated = service.update_report_notes(
+        db, report.id, "  Police reference AB-1234  ", DISMISS_ACTOR
+    )
+    assert updated.notes == "Police reference AB-1234"
+
+    entries = _report_audits(db, report.id)
+    assert len(entries) == 1
+    assert entries[0].action == "update"
+    assert entries[0].diff["before"] == {"notes": None}
+    assert entries[0].diff["after"] == {"notes": "Police reference AB-1234"}
+
+
+def test_update_notes_treats_blank_as_none(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    service.update_report_notes(db, report.id, "Something", DISMISS_ACTOR)
+    assert service.update_report_notes(db, report.id, "   \n ", DISMISS_ACTOR).notes is None
+    assert _report_audits(db, report.id)[-1].diff["after"] == {"notes": None}
+
+
+def test_update_notes_caps_length(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    updated = service.update_report_notes(
+        db, report.id, "x" * (service.NOTES_MAX_LENGTH + 500), DISMISS_ACTOR
+    )
+    assert len(updated.notes) == service.NOTES_MAX_LENGTH
+
+
+def test_update_notes_with_no_change_skips_the_audit(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    service.update_report_notes(db, report.id, "Same note", DISMISS_ACTOR)
+    before = len(_report_audits(db, report.id))
+
+    service.update_report_notes(db, report.id, "  Same note  ", DISMISS_ACTOR)
+    assert len(_report_audits(db, report.id)) == before
+    assert db.get(StolenReport, report.id).notes == "Same note"
+
+
+def test_update_notes_404s_for_an_unknown_report(db):
+    with pytest.raises(HTTPException) as exc:
+        service.update_report_notes(db, 9999, "note", DISMISS_ACTOR)
+    assert exc.value.status_code == 404
+
+
 # --- Admin tab ------------------------------------------------------------------------
 
 
@@ -231,13 +311,108 @@ def test_admin_page_renders_reports_tab(admin_client):
     assert "Reports" in page.text
 
 
+def test_admin_tab_rows_open_the_modal_without_breaking_dismiss(admin_client, client, db):
+    report = _file_report(admin_client, client, db, reporter_name="Jane Doe")
+
+    page = admin_client.get("/admin/tabs/reports")
+    assert page.status_code == 200
+    assert f'hx-get="/admin/reports/{report.id}?page=1"' in page.text
+    assert "cursor-pointer" in page.text
+    # The Dismiss button consumes its own click so the row's hx-get never fires.
+    assert 'hx-trigger="click consume"' in page.text
+    # The reporter cell stays truncated but carries the full value as a tooltip.
+    assert 'title="Jane Doe"' in page.text
+    assert "truncate" in page.text
+
+
 @pytest.mark.parametrize(
     "method,path",
-    [("get", "/admin/tabs/reports"), ("post", "/admin/reports/assets/1/dismiss")],
+    [
+        ("get", "/admin/tabs/reports"),
+        ("post", "/admin/reports/assets/1/dismiss"),
+        ("get", "/admin/reports/1"),
+        ("post", "/admin/reports/1/notes"),
+    ],
 )
 def test_admin_reports_forbidden_for_viewer(client, db, method, path):
     viewer = web_viewer_client(db)
     assert getattr(viewer, method)(path).status_code == 403
+
+
+# --- Report modal ---------------------------------------------------------------------
+
+LONG_EMAIL = "yasmin.shah.reporting@a-very-long-corporate-domain.example.com"
+LONG_PHONE = "+1 (236) 863-0114 ext. 2201"
+
+
+def test_report_modal_shows_every_field_untruncated(admin_client, client, db):
+    report = _file_report(admin_client, client, db, reporter_name="Jane Doe",
+                          reporter_email=LONG_EMAIL, reporter_phone=LONG_PHONE)
+
+    modal = admin_client.get(f"/admin/reports/{report.id}")
+    assert modal.status_code == 200
+    assert f"Report · {report.asset.asset_tag}" in modal.text
+    assert f'href="/assets/{report.asset_id}"' in modal.text
+    assert "MacBook Pro 14" in modal.text
+    # The contact that the table cuts off is shown in full, one line per field.
+    assert "Jane Doe" in modal.text
+    assert f'href="mailto:{LONG_EMAIL}"' in modal.text
+    assert f'href="tel:{LONG_PHONE}"' in modal.text
+    assert "break-all" in modal.text  # long values wrap instead of clipping
+    assert ">Open<" in modal.text
+    assert report.reported_at.strftime("%H:%M") in modal.text
+    # Notes editor + the dismiss shortcut for an open report.
+    assert f'hx-post="/admin/reports/{report.id}/notes?page=1"' in modal.text
+    assert "Save notes" in modal.text
+    assert f"/admin/reports/assets/{report.asset_id}/dismiss" in modal.text
+
+
+def test_report_modal_shows_dismissal_attribution(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    admin_client.post(f"/admin/reports/assets/{report.asset_id}/dismiss")
+
+    modal = admin_client.get(f"/admin/reports/{report.id}")
+    assert ">Dismissed<" in modal.text
+    assert "admin@test.local" in modal.text
+    assert "/dismiss" not in modal.text  # nothing left to dismiss
+
+
+def test_report_modal_404s_for_an_unknown_report(admin_client):
+    assert admin_client.get("/admin/reports/9999").status_code == 404
+
+
+def test_report_modal_notes_round_trip(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+
+    saved = admin_client.post(f"/admin/reports/{report.id}/notes",
+                              data={"notes": "  Recovered by IT  "})
+    assert saved.status_code == 200
+    assert "Notes saved." in saved.text
+    assert "Recovered by IT" in saved.text  # re-rendered modal, prefilled
+    db.refresh(report)
+    assert report.notes == "Recovered by IT"
+
+    reopened = admin_client.get(f"/admin/reports/{report.id}")
+    assert "Recovered by IT" in reopened.text
+    assert "Notes saved." not in reopened.text  # confirmation is not sticky
+
+    cleared = admin_client.post(f"/admin/reports/{report.id}/notes", data={"notes": "  "})
+    assert cleared.status_code == 200
+    db.refresh(report)
+    assert report.notes is None
+
+
+def test_dismiss_from_the_modal_closes_it_and_refreshes_the_tab(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+
+    dismissed = admin_client.post(f"/admin/reports/assets/{report.asset_id}/dismiss?page=1")
+    assert dismissed.status_code == 200
+    # Out-of-band swap empties #modal; the body is the refreshed reports tab.
+    assert '<div id="modal" hx-swap-oob="true"></div>' in dismissed.text
+    assert 'id="reports-wrap"' in dismissed.text
+    assert ">Dismissed<" in dismissed.text
+    db.refresh(report)
+    assert report.status == "dismissed"
 
 
 # --- API ------------------------------------------------------------------------------
@@ -288,8 +463,59 @@ def test_api_dismiss_unknown_asset_404(admin_client):
     assert admin_client.post("/api/v1/reports/assets/9999/dismiss").status_code == 404
 
 
+def test_api_get_report(admin_client, client, db):
+    report = _file_report(admin_client, client, db, reporter_name="Jane Doe",
+                          reporter_email="jane@example.com")
+
+    response = admin_client.get(f"/api/v1/reports/{report.id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == report.id
+    assert body["asset_id"] == report.asset_id
+    assert body["asset_tag"] == report.asset.asset_tag
+    assert body["asset_name"] == "MacBook Pro 14"
+    assert body["reporter_name"] == "Jane Doe"
+    assert body["reporter_email"] == "jane@example.com"
+    assert body["status"] == "open"
+    assert body["notes"] is None
+
+
+def test_api_get_report_404(admin_client):
+    assert admin_client.get("/api/v1/reports/9999").status_code == 404
+
+
+def test_api_list_reports_includes_notes(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+    service.update_report_notes(db, report.id, "Filed with police", DISMISS_ACTOR)
+
+    body = admin_client.get("/api/v1/reports").json()
+    assert body["items"][0]["notes"] == "Filed with police"
+
+
+def test_api_patch_report_notes(admin_client, client, db):
+    report = _file_report(admin_client, client, db)
+
+    response = admin_client.patch(f"/api/v1/reports/{report.id}",
+                                  json={"notes": "  Filed with police  "})
+    assert response.status_code == 200, response.text
+    assert response.json()["notes"] == "Filed with police"
+    db.refresh(report)
+    assert report.notes == "Filed with police"
+    assert _report_audits(db, report.id)[-1].action == "update"
+
+    cleared = admin_client.patch(f"/api/v1/reports/{report.id}", json={"notes": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["notes"] is None
+
+
+def test_api_patch_report_404(admin_client):
+    assert admin_client.patch("/api/v1/reports/9999", json={"notes": "x"}).status_code == 404
+
+
 def test_api_reports_forbidden_for_viewer(viewer_client, admin_client, client):
     tag = create_asset(admin_client)["asset_tag"]
     _report_asset(client, tag)
     assert viewer_client.get("/api/v1/reports").status_code == 403
     assert viewer_client.post("/api/v1/reports/assets/1/dismiss").status_code == 403
+    assert viewer_client.get("/api/v1/reports/1").status_code == 403
+    assert viewer_client.patch("/api/v1/reports/1", json={"notes": "x"}).status_code == 403
