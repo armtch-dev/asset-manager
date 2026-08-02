@@ -1,9 +1,12 @@
 """Feature B: random hex tags, public QR "found device" page, and print labels."""
 
+import io
 import re
 
 import httpx
 import pytest
+import qrcode
+import qrcode.image.svg
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
@@ -12,8 +15,10 @@ from app.config import get_settings
 from app.main import app
 from app.models import Asset, AuditLog, Category, User, Webhook
 from app.services import assets as assets_service
+from app.services import branding
 from app.services import webhooks as webhooks_module
 from app.services.auth import hash_password
+from app.web import assets as assets_web
 from tests.helpers import create_asset
 
 TAG_RE = re.compile(r"^AT-[0-9A-F]{8}$")
@@ -369,3 +374,98 @@ def test_label_renders_svg_and_encoded_url(admin_client):
     assert "<svg" in page.text
     assert f"/t/{tag}" in page.text
     assert tag in page.text
+
+
+# --- Label styling: centre logo, dot styles, inverted colors -------------------------
+
+
+@pytest.fixture()
+def label_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
+    return tmp_path
+
+
+def _write_logo(data_dir) -> None:
+    path = data_dir / "branding" / branding.LOGO_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>')
+
+
+def test_label_omits_center_logo_when_none_uploaded(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    page = admin_client.get(f"/assets/{asset_id}/label")
+    assert page.status_code == 200
+    assert "/assets/label-logo.svg" not in page.text
+    assert "Admin &rarr; Branding" in page.text
+
+
+def test_label_renders_center_logo_when_uploaded(admin_client, label_data_dir):
+    _write_logo(label_data_dir)
+    asset_id = create_asset(admin_client)["id"]
+    page = admin_client.get(f"/assets/{asset_id}/label")
+    assert page.status_code == 200
+    assert 'class="qr-logo" src="/assets/label-logo.svg"' in page.text
+
+
+def test_label_error_correction_stays_high_without_a_logo(admin_client, label_data_dir):
+    """The logo may be added later; the coverage budget is reserved either way."""
+    high = assets_web._qr_svg("https://example.test/t/AT-DEADBEEF")
+    low = _svg_with_error_correction(
+        "https://example.test/t/AT-DEADBEEF", qrcode.constants.ERROR_CORRECT_L
+    )
+    # ECC H needs more modules than ECC L for the same payload -> a bigger viewBox.
+    assert _view_box(high) > _view_box(low)
+
+
+def _svg_with_error_correction(data: str, level: int) -> str:
+    qr = qrcode.QRCode(error_correction=level, box_size=20, border=3)
+    qr.add_data(data)
+    buffer = io.BytesIO()
+    qr.make_image(image_factory=qrcode.image.svg.SvgPathImage).save(buffer)
+    return buffer.getvalue().decode()
+
+
+def _view_box(svg: str) -> float:
+    return float(re.search(r'viewBox="0 0 ([\d.]+)', svg).group(1))
+
+
+def test_label_dot_style_changes_the_rendered_svg(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    square = admin_client.get(f"/assets/{asset_id}/label").text
+    gapped = admin_client.get(f"/assets/{asset_id}/label?dots=gapped").text
+    circle = admin_client.get(f"/assets/{asset_id}/label?dots=circle").text
+
+    assert square != gapped != circle
+    # Squares snap to whole module coordinates; gapped squares inset each side by
+    # 0.2 (finder-pattern "eyes" keep the solid drawer in every style).
+    assert "M6,6H8V8H6z" in square
+    assert not re.search(r"M\d+\.2,\d+\.2H\d+\.8V\d+\.8H\d+\.2z", square)
+    assert re.search(r"M\d+\.2,\d+\.2H\d+\.8V\d+\.8H\d+\.2z", gapped)
+    assert "A1,1 0 0 0" in circle  # arc commands only the circle drawer emits
+
+
+def test_label_unknown_dot_style_falls_back_to_square(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    bogus = admin_client.get(f"/assets/{asset_id}/label?dots=hearts").text
+    assert bogus == admin_client.get(f"/assets/{asset_id}/label?dots=square").text
+
+
+def test_label_invert_flips_card_and_module_colors(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    normal = admin_client.get(f"/assets/{asset_id}/label")
+    inverted = admin_client.get(f"/assets/{asset_id}/label?invert=1")
+
+    assert 'fill="#000000"' in normal.text
+    assert "border-zinc-200 inverted" not in normal.text
+    assert 'fill="#ffffff"' in inverted.text
+    assert 'fill="#000000"' not in inverted.text
+    assert 'class="label rounded-md border border-zinc-200 inverted"' in inverted.text
+    assert "some scanner apps refuse them" in inverted.text  # the caution note
+
+
+def test_label_style_controls_link_to_the_same_page(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    page = admin_client.get(f"/assets/{asset_id}/label?dots=circle").text
+    # Controls are plain links, so the printed label matches the screen exactly.
+    assert f'href="/assets/{asset_id}/label?dots=square"' in page
+    assert f'href="/assets/{asset_id}/label?dots=circle&amp;invert=1"' in page

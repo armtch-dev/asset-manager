@@ -1,4 +1,6 @@
 import io
+from collections.abc import Callable
+from decimal import Decimal
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -7,14 +9,17 @@ import qrcode.image.svg
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
+from qrcode.image.styles.moduledrawers import svg as svg_drawers
+from qrcode.image.styles.moduledrawers.base import QRModuleDrawer
 
 from app.config import get_settings
 from app.constants import SOURCES
+from app.errors import problem
 from app.models import Category, Company, Location, Person, Vendor
 from app.schemas.assets import AssetCreate, AssetUpdate
 from app.services import assets as service
 from app.services import attachments as attachments_service
-from app.services import lookups, reports
+from app.services import branding, lookups, reports
 from app.services.people import list_people
 from app.services.sync import provider_label
 from app.web import templates
@@ -27,21 +32,61 @@ router = APIRouter(prefix="/assets")
 _TRUTHY_FORM_VALUES = ("true", "1", "on", "yes")
 
 
-def _qr_svg(data: str) -> str:
+class _InvertedSvgPathImage(qrcode.image.svg.SvgPathImage):
+    """SvgPathImage whose single ``<path>`` is white instead of black.
+
+    Inverted labels print white modules on a black card, so only the fill in
+    ``QR_PATH_STYLE`` changes — subclassing keeps that a one-key override
+    instead of a string rewrite of the factory's output.
+    """
+
+    QR_PATH_STYLE = {**qrcode.image.svg.SvgPathImage.QR_PATH_STYLE, "fill": "#ffffff"}
+
+
+#: Label dot styles -> a factory for the qrcode module drawer that renders them
+#: (None = the factory default, SvgPathSquareDrawer). Drawers are built per
+#: render because ``initialize()`` stores per-image state on the instance, so a
+#: shared one would race between concurrent label requests.
+#:
+#: "gapped" instantiates the drawer directly rather than using the library's
+#: "gapped-square" alias: that alias passes ``Decimal(0.8)`` (built from a
+#: binary float), which makes every coordinate a 20-digit decimal and blows the
+#: inline SVG up from ~10 KB to ~52 KB. ``Decimal("0.8")`` is the same geometry,
+#: exactly represented.
+DOT_DRAWERS: dict[str, Callable[[], QRModuleDrawer] | None] = {
+    "square": None,
+    "gapped": lambda: svg_drawers.SvgPathSquareDrawer(size_ratio=Decimal("0.8")),
+    "circle": svg_drawers.SvgPathCircleDrawer,
+}
+DOT_STYLES = (("square", "Square"), ("gapped", "Gapped"), ("circle", "Circles"))
+DEFAULT_DOT_STYLE = "square"
+
+
+def _qr_svg(data: str, *, dots: str = DEFAULT_DOT_STYLE, invert: bool = False) -> str:
     """Render ``data`` as a crisp, path-based QR SVG for inline embedding.
 
     SvgPathImage keeps the label sharp at any print size; the XML prologue is
     stripped so the ``<svg>`` can be dropped straight into an HTML document.
-    Error correction is H (~30% recovery) because the label template overlays
-    the center-logo tile on top of the code (covering ~4% of its area, well
-    inside the safe range), and the quiet zone is 3 modules to keep small
-    prints scannable.
+    ``dots`` picks the module drawer (see DOT_DRAWERS) and ``invert`` swaps the
+    modules to white for the black-card variant.
+
+    Error correction is H (~30% recovery) regardless of styling: the label may
+    carry an admin-uploaded centre logo (app/services/branding.py), and the
+    overlay tile covers ~4% of the code's area — well inside H's budget. The
+    budget is kept even when no logo is uploaded, so adding one later never
+    invalidates labels already printed from the same data. The quiet zone is 3
+    modules to keep small prints scannable.
     """
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=20, border=3
     )
     qr.add_data(data)
-    img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    factory = _InvertedSvgPathImage if invert else qrcode.image.svg.SvgPathImage
+    build_drawer = DOT_DRAWERS.get(dots, None)
+    img = qr.make_image(
+        image_factory=factory,
+        module_drawer=build_drawer() if build_drawer is not None else None,
+    )
     buffer = io.BytesIO()
     img.save(buffer)
     svg = buffer.getvalue().decode()
@@ -60,6 +105,8 @@ _FORM_FIELDS = (
     "end_of_life_date", "vendor_id", "location_id", "company_id", "notes",
 )
 
+#: Every render of the assets table (full page, filter swap, bulk-action swap)
+#: needs the column catalog: the template loops it for the <th>/<td> cells and
 
 def _select_options(db: DbSession) -> dict:
     return {
@@ -308,6 +355,31 @@ async def asset_create(request: Request, db: DbSession, user: WebAdmin) -> Respo
     return RedirectResponse(f"/assets/{asset.id}", status_code=303)
 
 
+# Declared before "/{asset_id}" so the literal path wins the match.
+@router.get("/label-logo.svg")
+def label_logo(user: WebUser) -> Response:
+    """Serve the admin-uploaded label logo to the (authenticated) label page.
+
+    Not admin-gated: viewers see asset pages, and the label page pulls this with
+    ``<img src>``. The upload path already rejects scriptable SVG
+    (app/services/branding.py); the CSP here is the belt to that braces — an
+    SVG opened directly in a tab can execute script, so this response declares
+    that it may load nothing at all.
+    """
+    svg = branding.load_logo()
+    if svg is None:
+        problem(404, "No label logo has been uploaded.")
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
 @router.get("/{asset_id}")
 def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) -> Response:
     asset = service.get_asset(db, asset_id)
@@ -326,19 +398,46 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
     )
 
 
+def _label_href(asset_id: int, dots: str, invert: bool) -> str:
+    """A label URL carrying the given style — the controls are plain links, so
+    what the screen shows is exactly what the print job renders (no JS)."""
+    params = {"dots": dots}
+    if invert:
+        params["invert"] = "1"
+    return f"/assets/{asset_id}/label?{urlencode(params)}"
+
+
 @router.get("/{asset_id}/label")
-def asset_label(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+def asset_label(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    dots: str = DEFAULT_DOT_STYLE,
+    invert: bool = False,
+) -> Response:
     asset = service.get_asset(db, asset_id)
     settings = get_settings()
     target_url = f"{settings.base_url.rstrip('/')}/t/{asset.asset_tag}"
+    if dots not in DOT_DRAWERS:
+        dots = DEFAULT_DOT_STYLE
     return templates.TemplateResponse(
         request,
         "asset_label.html",
         {
             "asset": asset,
-            "qr_svg": _qr_svg(target_url),
+            "qr_svg": _qr_svg(target_url, dots=dots, invert=invert),
             "org_name": (settings.org_name or "").strip(),
             "target_url": target_url,
+            "dots": dots,
+            "invert": invert,
+            "has_logo": branding.has_logo(),
+            "dot_links": [
+                {"key": key, "label": label, "active": key == dots,
+                 "href": _label_href(asset_id, key, invert)}
+                for key, label in DOT_STYLES
+            ],
+            "invert_href": _label_href(asset_id, dots, not invert),
         },
     )
 

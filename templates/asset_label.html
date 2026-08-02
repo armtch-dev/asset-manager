@@ -12,7 +12,9 @@
     :root { color-scheme: light dark; }
     body { margin: 0; }
     /* The label itself: a fixed ~40mm-wide block, always light so it prints on
-       any label stock regardless of the viewer's theme. */
+       any label stock regardless of the viewer's theme. The inverted variant
+       (?invert=1) flips the whole card to black with white modules/text; the
+       QR path is emitted white server-side (app/web/assets.py). */
     .label {
       width: 40mm;
       background: #fff;
@@ -21,14 +23,16 @@
       text-align: center;
       box-sizing: border-box;
     }
+    .label.inverted { background: #000; color: #fff; }
     .label svg { display: block; width: 100%; height: auto; }
-    /* Center-logo tile over the QR. The code is generated with error
+    /* Center-logo tile over the QR, rendered only when an admin has uploaded a
+       label logo (app/services/branding.py). The code is generated with error
        correction H (app/web/assets.py _qr_svg) precisely so this overlay can
        cover its middle: the tile spans ~20% of the code's width (~4% of its
-       area — far inside ECC H's ~30% recovery budget), and the white halo
-       keeps it from visually fusing with adjacent modules. Because the label
-       only ever exists as this rendered page, the print output is identical
-       to a burned-in logo. */
+       area — far inside ECC H's ~30% recovery budget), and the halo keeps it
+       from visually fusing with adjacent modules. Because the label only ever
+       exists as this rendered page, the print output is identical to a
+       burned-in logo. */
     .qr-wrap { position: relative; }
     .qr-wrap .qr-logo {
       position: absolute;
@@ -41,6 +45,13 @@
       border-radius: 14%;
       box-shadow: 0 0 0 1px #fff;
       background: #fff;
+    }
+    /* Inverted labels need a black halo, otherwise the white ring reads as a
+       hole punched in the card. */
+    .label.inverted .qr-logo {
+      border-color: #000;
+      box-shadow: 0 0 0 1px #000;
+      background: #000;
     }
     .label .tag {
       margin-top: 1.5mm;
@@ -55,33 +66,66 @@
       font-size: 2.4mm;
       color: #333;
     }
+    .label.inverted .org { color: #ccc; }
     @media print {
       @page { margin: 0; }
       .screen-only { display: none !important; }
       body { background: #fff; }
       .stage { display: block; padding: 0; }
       .label { border: 0; }
+      /* Backgrounds are the label here, not decoration: without this the
+         inverted card prints as white paper with invisible white modules. */
+      .label.inverted { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
   </style>
 </head>
 <body class="min-h-full bg-brand-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
   <div class="stage flex min-h-full flex-col items-center justify-center gap-6 p-8">
-    <div class="label rounded-md border border-zinc-200">
+    <div class="label rounded-md border border-zinc-200 {% if invert %}inverted{% endif %}">
       <div class="qr-wrap">
         {{ qr_svg | safe }}
-        <img class="qr-logo" src="/static/qr-center.png?v={{ app_version }}" alt="">
+        {% if has_logo %}<img class="qr-logo" src="/assets/label-logo.svg" alt="">{% endif %}
       </div>
       <div class="tag">{{ asset.asset_tag }}</div>
       {% if org_name %}<div class="org">{{ org_name }}</div>{% endif %}
     </div>
 
     <div class="screen-only flex flex-col items-center gap-3">
+      {# Style controls are plain links: the server re-renders the label with the
+         chosen style, so the print output is exactly what is on screen. #}
+      <div class="flex flex-wrap items-center justify-center gap-1.5">
+        {% for choice in dot_links %}
+        <a href="{{ choice.href }}"
+           class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors
+                  {% if choice.active %}border-brand-300 bg-brand-100 text-brand-700 dark:border-brand-400/20 dark:bg-brand-500/10 dark:text-brand-300{% else %}border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100{% endif %}">
+          {{ choice.label }}
+        </a>
+        {% endfor %}
+        <a href="{{ invert_href }}"
+           class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors
+                  {% if invert %}border-brand-300 bg-brand-100 text-brand-700 dark:border-brand-400/20 dark:bg-brand-500/10 dark:text-brand-300{% else %}border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100{% endif %}">
+          Inverted
+        </a>
+      </div>
+      {% if invert %}
+      <p class="max-w-xs text-center text-xs text-amber-700 dark:text-amber-400">
+        Heads up: inverted codes (white on black) are outside the QR standard&rsquo;s
+        expected polarity and some scanner apps refuse them. Test with the phones
+        you actually use before printing a batch.
+      </p>
+      {% endif %}
       <button type="button" onclick="window.print()" class="btn-primary">Print label</button>
       <p class="max-w-xs text-center text-xs text-zinc-500">
         Prints just the label (set your browser to the label-printer paper size and
         disable margins/headers). The QR opens
         <span class="font-mono">{{ target_url }}</span>.
       </p>
+      {% if not has_logo %}
+      <p class="max-w-xs text-center text-xs text-zinc-500">
+        No centre logo: upload one under
+        <a href="/admin?tab=branding" class="text-brand-600 hover:underline dark:text-brand-300">Admin &rarr; Branding</a>.
+      </p>
+      {% endif %}
       <a href="/assets/{{ asset.id }}" class="text-xs text-brand-600 hover:underline dark:text-brand-300">Back to asset</a>
     </div>
   </div>

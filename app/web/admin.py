@@ -6,7 +6,7 @@ even on GETs. The old /settings URLs permanently redirect into /admin.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.errors import problem
 from app.models import ApiToken, Category, Company, Location, User, Vendor
 from app.schemas.webhooks import WebhookCreate, WebhookUpdate
+from app.services import branding as branding_service
 from app.services import lookups as lookup_service
 from app.services import reports as report_service
 from app.services import webhooks as webhook_service
@@ -35,10 +36,10 @@ LOOKUP_KINDS: dict[str, dict] = {
     "companies": {"model": Company, "label": "Companies", "singular": "company",
                   "fields": ("name", "notes"), "checkboxes": ()},
 }
-TABS = ("users", "tokens", "webhooks", "reports", "lookups", "audit")
+TABS = ("users", "tokens", "webhooks", "reports", "lookups", "branding", "audit")
 AUDIT_ENTITY_TYPES = (
     "asset", "license", "person", "category", "location", "vendor", "company",
-    "attachment", "integration", "api_token", "user", "webhook",
+    "attachment", "integration", "api_token", "user", "webhook", "branding",
 )
 AUDIT_PER_PAGE = 25
 REPORTS_PER_PAGE = 25
@@ -84,6 +85,9 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
                 for webhook in webhooks
             },
         )
+    elif tab == "branding":
+        context.update(logo=branding_service.logo_info(),
+                       max_logo_kb=branding_service.MAX_LOGO_KB)
     elif tab == "reports":
         page = extra.get("page", 1)
         reports, total = report_service.list_reports(db, page=page, per_page=REPORTS_PER_PAGE)
@@ -210,6 +214,44 @@ def lookup_delete(
         return _lookup_response(request, db, user, kind, error=str(exc.detail),
                                 status_code=exc.status_code)
     return _lookup_response(request, db, user, kind)
+
+
+# --- Branding (QR label logo) ----------------------------------------------------
+
+
+def _branding_response(
+    request: Request, db: DbSession, user, *, error: str | None = None,
+    notice: str | None = None, status_code: int = 200,
+) -> Response:
+    context = _tab_context(db, user, "branding", error=error, notice=notice)
+    return templates.TemplateResponse(
+        request, "partials/admin_tab_branding.html", context, status_code=status_code
+    )
+
+
+@router.post("/branding/logo")
+def branding_logo_upload(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    file: Annotated[UploadFile, File()],
+) -> Response:
+    """Replace the QR label centre logo. Validation lives in the service."""
+    try:
+        branding_service.save_logo(db, file, actor_for(user))
+    except HTTPException as exc:
+        return _branding_response(request, db, user, error=str(exc.detail),
+                                  status_code=exc.status_code)
+    return _branding_response(request, db, user, notice="Label logo saved.")
+
+
+@router.post("/branding/logo/delete")
+def branding_logo_delete(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    if not branding_service.delete_logo(db, actor_for(user)):
+        return _branding_response(request, db, user, error="There is no label logo to remove.",
+                                  status_code=404)
+    return _branding_response(request, db, user,
+                              notice="Label logo removed. Labels now print without a centre logo.")
 
 
 # --- App users -------------------------------------------------------------------
