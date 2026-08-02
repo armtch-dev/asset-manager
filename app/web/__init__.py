@@ -20,6 +20,7 @@ from app.constants import (
     ROLES,
 )
 from app.services.updates import get_update_status
+from app.storage import get_storage_health
 from app.version import app_version
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -105,6 +106,7 @@ templates.env.globals.update(
     now=lambda: datetime.now(UTC),
     today=lambda: datetime.now(UTC).date(),
     get_update_status=get_update_status,
+    get_storage_health=get_storage_health,
 )
 templates.env.filters.update(
     timeago=timeago,

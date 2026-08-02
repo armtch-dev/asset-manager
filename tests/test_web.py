@@ -1,5 +1,7 @@
 """HTML smoke tests for the server-rendered web UI (session-cookie auth)."""
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -7,6 +9,7 @@ from sqlalchemy import select
 from app.main import app
 from app.models import AuditLog, Category, User
 from app.services.auth import hash_password
+from app.web import templates
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 
 VIEWER_EMAIL = "viewer@test.local"
@@ -367,3 +370,72 @@ def test_dashboard_activity_links_entities_and_labels(web_admin, db):
     assert "Warranty / EOL" not in body
     assert "Retired" in body
     assert "End of life" in body
+
+
+# --- S3 outage banner (base.html) --------------------------------------------
+
+BANNER_TEXT = "Attachment storage (S3) is unreachable"
+
+
+def _fake_health(monkeypatch, **overrides):
+    status = {"backend": "s3", "healthy": False, "error": "AccessDenied", "checked_at": 1.0}
+    status.update(overrides)
+    monkeypatch.setitem(templates.env.globals, "get_storage_health", lambda: status)
+
+
+def test_s3_outage_banner_shown_to_admin(web_admin, monkeypatch):
+    _fake_health(monkeypatch)
+    body = web_admin.get("/").text
+    assert BANNER_TEXT in body
+    assert "AccessDenied" in body
+    assert "Uploads and downloads will fail until this is fixed." in body
+
+
+def test_s3_outage_banner_hidden_from_viewer(web_viewer, monkeypatch):
+    _fake_health(monkeypatch)
+    assert BANNER_TEXT not in web_viewer.get("/").text
+
+
+def test_no_banner_when_s3_is_healthy(web_admin, monkeypatch):
+    _fake_health(monkeypatch, healthy=True, error=None)
+    assert BANNER_TEXT not in web_admin.get("/").text
+
+
+def test_no_banner_on_local_backend(web_admin, monkeypatch):
+    # A local backend is never "unreachable"; the flag combination can't occur,
+    # but the template must key off the backend as well as the health flag.
+    _fake_health(monkeypatch, backend="local", healthy=False, error="ignored")
+    assert BANNER_TEXT not in web_admin.get("/").text
+
+
+# --- Customizable list columns (1.0) -------------------------------------------
+
+
+def _column_page(response) -> str:
+    assert response.status_code == 200
+    return response.text
+
+
+def _column_cells(body: str, key: str) -> list[str]:
+    """Every <th>/<td> tag in ``body`` that renders catalog column ``key``."""
+    return re.findall(rf'<t[hd] [^>]*data-col="{key}"[^>]*>', body, re.S)
+
+
+def _assert_catalog_renders(body: str, shown: tuple[str, ...], hidden: tuple[str, ...]) -> None:
+    for key in shown + hidden:
+        cells = _column_cells(body, key)
+        # A header plus one cell per row; the fixtures may list zero rows, so
+        # only the <th> is guaranteed.
+        assert cells, f"column {key!r} is not rendered"
+        for cell in cells:
+            assert f"x-show=\"cols['{key}']\"" in cell
+            # Opt-in columns ship hidden from the server so they never flash
+            # before Alpine boots; default columns must not be pre-hidden.
+            assert ('style="display: none"' in cell) is (key in hidden), cell
+    # The Columns menu itself: one checkbox per catalog entry plus the reset.
+    assert 'aria-haspopup="true"' in body
+    assert "Columns" in body
+    for key in shown + hidden:
+        assert f"setCol('{key}', $event.target.checked)" in body
+    assert "resetCols()" in body
+

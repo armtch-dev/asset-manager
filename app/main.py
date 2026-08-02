@@ -54,6 +54,28 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 
+HEALTHZ_PATH = "/api/v1/healthz"
+
+
+class HealthzTrustedHostMiddleware(TrustedHostMiddleware):
+    """TrustedHostMiddleware that lets the container's own liveness probe through.
+
+    Docker's HEALTHCHECK hits http://127.0.0.1:8080/api/v1/healthz from inside
+    the container, so the Host header is "127.0.0.1:8080" — a value nobody puts
+    in ALLOWED_HOSTS. Plain TrustedHostMiddleware answers that with a 400
+    "Invalid host header" and the container is reported unhealthy forever even
+    though the app is fine. /api/v1/healthz is unauthenticated and returns a
+    constant {"status": "ok"}, so skipping the host check for exactly this path
+    (nothing else) exposes nothing a Host-header attack could use.
+    """
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("path") == HEALTHZ_PATH:
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 class CachedStaticFiles(StaticFiles):
     """StaticFiles with a Cache-Control header on successful responses.
 
@@ -85,7 +107,7 @@ def create_app() -> FastAPI:
         # Host header before matching (host.split(":")[0]), so the configured
         # entries are hostname-only; wildcards like "*.example.com" are honored
         # and a mismatched Host gets a 400 "Invalid host header" response.
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+        app.add_middleware(HealthzTrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     register_error_handlers(app)
     app.include_router(api_router)
@@ -96,7 +118,7 @@ def create_app() -> FastAPI:
         name="static",
     )
 
-    @app.get("/api/v1/healthz", include_in_schema=False)
+    @app.get(HEALTHZ_PATH, include_in_schema=False)
     def healthz() -> dict:
         return {"status": "ok"}
 

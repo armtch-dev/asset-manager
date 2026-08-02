@@ -32,13 +32,18 @@ def _app_with_allowed_hosts(monkeypatch, value):
     return main.create_app()
 
 
+# Host checking runs before routing, so any path exercises it; /api/openapi.json
+# is used instead of /api/v1/healthz because healthz is deliberately exempt.
+PROTECTED_PATH = "/api/openapi.json"
+
+
 def test_allowed_hosts_enforced(monkeypatch):
     app = _app_with_allowed_hosts(monkeypatch, "assets.example.com")
     with TestClient(app) as client:
-        disallowed = client.get("/api/v1/healthz", headers={"Host": "evil.example.net"})
+        disallowed = client.get(PROTECTED_PATH, headers={"Host": "evil.example.net"})
         assert disallowed.status_code == 400
 
-        allowed = client.get("/api/v1/healthz", headers={"Host": "assets.example.com"})
+        allowed = client.get(PROTECTED_PATH, headers={"Host": "assets.example.com"})
         assert allowed.status_code == 200
 
 
@@ -46,15 +51,31 @@ def test_allowed_hosts_strips_port_from_request(monkeypatch):
     app = _app_with_allowed_hosts(monkeypatch, "assets.example.com")
     with TestClient(app) as client:
         # The port on the incoming Host header is ignored during matching.
-        resp = client.get("/api/v1/healthz", headers={"Host": "assets.example.com:8443"})
+        resp = client.get(PROTECTED_PATH, headers={"Host": "assets.example.com:8443"})
         assert resp.status_code == 200
 
 
 def test_empty_allowed_hosts_accepts_any_host(monkeypatch):
     app = _app_with_allowed_hosts(monkeypatch, "")
     with TestClient(app) as client:
-        resp = client.get("/api/v1/healthz", headers={"Host": "anything.example.com"})
+        resp = client.get(PROTECTED_PATH, headers={"Host": "anything.example.com"})
         assert resp.status_code == 200
+
+
+def test_healthz_answers_despite_unlisted_host(monkeypatch):
+    """The container HEALTHCHECK reaches the app over 127.0.0.1, never a listed host."""
+    app = _app_with_allowed_hosts(monkeypatch, "assets.example.com")
+    with TestClient(app) as client:
+        resp = client.get("/api/v1/healthz", headers={"Host": "127.0.0.1:8080"})
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("path", ["/api/v1/healthz/", "/api/v1/healthzz", "/api/v1"])
+def test_only_the_exact_healthz_path_is_exempt(monkeypatch, path):
+    app = _app_with_allowed_hosts(monkeypatch, "assets.example.com")
+    with TestClient(app) as client:
+        assert client.get(path, headers={"Host": "127.0.0.1:8080"}).status_code == 400
 
 
 def test_placeholder_secret_key_rejected_in_production(monkeypatch):

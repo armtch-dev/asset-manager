@@ -10,7 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.config import Settings, get_settings, validate_storage_settings
+from app import storage as storage_module
+from app.config import (
+    Settings,
+    get_settings,
+    normalize_s3_endpoint,
+    validate_storage_settings,
+)
 from app.main import app
 from app.models import Attachment
 from app.storage import (
@@ -19,6 +25,7 @@ from app.storage import (
     build_storage,
     content_disposition,
     get_storage,
+    get_storage_health,
     set_storage,
 )
 from tests.helpers import create_asset
@@ -51,6 +58,10 @@ class FakeS3Client:
         assert Bucket == BUCKET
         data = Body.read() if hasattr(Body, "read") else Body
         self.objects[Key] = {"body": data, "content_type": extra.get("ContentType")}
+        return {}
+
+    def head_bucket(self, Bucket):  # noqa: N803
+        self.calls.append("head_bucket")
         return {}
 
     def head_object(self, Bucket, Key):  # noqa: N803
@@ -136,6 +147,65 @@ def test_get_settings_validates_storage(monkeypatch):
     assert get_settings().storage_backend == "local"
 
 
+# --- endpoint normalisation ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", ""),
+        ("   ", ""),
+        # No provider serves the S3 API without TLS, so a bare host means https.
+        ("s3.us-west-002.backblazeb2.com", "https://s3.us-west-002.backblazeb2.com"),
+        ("  s3.us-west-002.backblazeb2.com  ", "https://s3.us-west-002.backblazeb2.com"),
+        ("minio.lan:9000", "https://minio.lan:9000"),
+        # An explicit scheme is preserved verbatim — https is never downgraded
+        # and http (MinIO on a LAN) is never upgraded behind the operator's back.
+        ("https://s3.us-west-004.backblazeb2.com", "https://s3.us-west-004.backblazeb2.com"),
+        ("http://minio.lan:9000", "http://minio.lan:9000"),
+    ],
+)
+def test_normalize_s3_endpoint(raw, expected):
+    assert normalize_s3_endpoint(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "ftp://s3.example.com",
+        "s3://my-bucket",
+        "://s3.example.com",
+        "https://",
+        "not a url",
+        "https://not a host/",
+    ],
+)
+def test_malformed_s3_endpoint_fails_fast(raw):
+    with pytest.raises(RuntimeError, match="S3_ENDPOINT_URL"):
+        normalize_s3_endpoint(raw)
+
+
+def test_validate_storage_settings_normalizes_endpoint_in_place():
+    settings = Settings(
+        s3_bucket="b", s3_access_key_id="k", s3_secret_access_key="s",
+        s3_endpoint_url="s3.us-west-002.backblazeb2.com",
+    )
+    validate_storage_settings(settings)
+    assert settings.s3_endpoint_url == "https://s3.us-west-002.backblazeb2.com"
+
+
+def test_get_settings_rejects_malformed_endpoint(monkeypatch):
+    monkeypatch.setenv("S3_ENDPOINT_URL", "ftp://s3.example.com")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="S3_ENDPOINT_URL"):
+            get_settings()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    assert get_settings().s3_endpoint_url == ""
+
+
 def test_build_storage_picks_backend_without_touching_boto3(fake_client):
     settings = Settings(s3_bucket="b", s3_access_key_id="k", s3_secret_access_key="s")
     storage = build_storage(settings, client=fake_client)
@@ -206,6 +276,98 @@ def test_content_disposition_header_matches_starlette():
     assert content_disposition("inline", "räksmörgås.pdf").startswith(
         "inline; filename*=utf-8''"
     )
+
+
+# --- backend health status -------------------------------------------------
+#
+# `_start_health_refresh` is monkeypatched to `_refresh_health` so the probe
+# runs inline instead of racing a background thread (same seam test_updates.py
+# uses for the update check). The `s3_storage` fixture resets the health cache
+# on both setup and teardown via `set_storage()`.
+
+
+@pytest.fixture()
+def inline_health_probe(monkeypatch):
+    monkeypatch.setattr(storage_module, "_start_health_refresh", storage_module._refresh_health)
+
+
+def test_local_backend_is_always_healthy():
+    set_storage(None)
+    assert get_storage_health() == {
+        "backend": "local", "healthy": True, "error": None, "checked_at": None,
+    }
+
+
+def test_s3_health_probe_head_buckets_once_and_reports_healthy(s3_storage, inline_health_probe):
+    first = get_storage_health()
+    assert first["backend"] == "s3"  # cold cache answers immediately, probe runs after
+    assert s3_storage.client.calls.count("head_bucket") == 1
+
+    second = get_storage_health()
+    assert second["healthy"] is True
+    assert second["error"] is None
+    assert second["checked_at"] > 0
+    assert s3_storage.client.calls.count("head_bucket") == 1  # cache still fresh
+
+
+def test_s3_health_probe_reports_unreachable(s3_storage, inline_health_probe, monkeypatch):
+    def boom(Bucket):  # noqa: N803
+        raise FakeClientError("AccessDenied", status=403)
+
+    monkeypatch.setattr(s3_storage.client, "head_bucket", boom)
+    get_storage_health()
+    status = get_storage_health()
+    assert status == {
+        "backend": "s3", "healthy": False, "error": "AccessDenied",
+        "checked_at": status["checked_at"],
+    }
+    assert status["checked_at"] > 0
+
+
+def test_no_stacked_health_refresh_when_one_in_flight(s3_storage, monkeypatch):
+    storage_module._health["refreshing"] = True
+    started = []
+    monkeypatch.setattr(storage_module, "_start_health_refresh", lambda: started.append(1))
+    get_storage_health()
+    assert started == []
+
+
+def test_failed_upload_marks_storage_unhealthy_immediately(s3_storage):
+    def boom(**kwargs):
+        raise FakeClientError("SignatureDoesNotMatch", status=403)
+
+    s3_storage.client.put_object = boom
+    with pytest.raises(FakeClientError):
+        with s3_storage.stage("asset/1/file.pdf") as staged:
+            staged.write(b"data")
+
+    status = get_storage_health()
+    assert status["healthy"] is False
+    assert "SignatureDoesNotMatch" in status["error"]
+
+
+def test_failed_download_marks_storage_unhealthy_immediately(s3_storage):
+    def boom(**kwargs):
+        raise FakeClientError("EndpointConnectionError", status=500)
+
+    s3_storage.client.get_object = boom
+    with pytest.raises(FakeClientError):
+        list(s3_storage.open("asset/1/file.pdf"))
+    assert get_storage_health()["healthy"] is False
+
+
+def test_successful_operation_clears_an_unhealthy_verdict(s3_storage):
+    storage_module.mark_storage_unhealthy(RuntimeError("earlier outage"))
+    with s3_storage.stage("asset/1/file.pdf") as staged:
+        staged.write(b"data")
+    assert get_storage_health()["healthy"] is True
+
+
+def test_missing_object_is_not_an_outage(s3_storage):
+    """A 404 says the key is gone, not that the bucket is unreachable."""
+    storage_module.mark_storage_unhealthy(RuntimeError("earlier outage"))
+    assert s3_storage.exists("asset/1/never-existed.pdf") is False
+    assert get_storage_health()["healthy"] is False  # unchanged either way
 
 
 # --- end-to-end through the API in S3 mode ---------------------------------

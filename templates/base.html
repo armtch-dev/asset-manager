@@ -136,6 +136,23 @@
 
     <main class="mx-auto max-w-[1500px] px-6 py-6">
       <div id="page-alert"></div>
+      {# S3 outage banner: admins only (nobody else can fix it), and only when the
+         cached health verdict says the bucket is unreachable. Dismissal is
+         per page load — the problem outlives a click. #}
+      {% if user and user.role == 'admin' %}
+      {% set storage_health = get_storage_health() %}
+      {% if storage_health.backend == 's3' and not storage_health.healthy %}
+      <div x-data="{ show: true }" x-show="show"
+           class="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+        {{ icon('alert', 'h-4 w-4 mt-0.5 shrink-0') }}
+        <span class="flex-1">Attachment storage (S3) is unreachable: {{ storage_health.error }}. Uploads and downloads will fail until this is fixed.</span>
+        <button type="button" @click="show = false" aria-label="Dismiss"
+                class="-mr-1 shrink-0 rounded p-1 text-red-500 hover:bg-red-100 dark:text-red-400 dark:hover:bg-red-500/20">
+          {{ icon('x', 'h-3.5 w-3.5') }}
+        </button>
+      </div>
+      {% endif %}
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

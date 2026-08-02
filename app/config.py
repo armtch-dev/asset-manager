@@ -1,6 +1,8 @@
+import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -46,7 +48,9 @@ class Settings(BaseSettings):
     # PDFs). Unset -> attachments stay on the local filesystem under files_dir.
     # S3_ENDPOINT_URL is optional for AWS S3 but required in practice for
     # S3-compatible providers such as Backblaze B2
-    # (e.g. https://s3.us-west-004.backblazeb2.com).
+    # (e.g. https://s3.us-west-004.backblazeb2.com). A scheme-less value is
+    # normalized to https:// by validate_storage_settings(); anything else
+    # malformed fails startup.
     s3_bucket: str = ""
     s3_endpoint_url: str = ""
     s3_access_key_id: str = ""
@@ -99,8 +103,47 @@ _S3_REQUIRED = (
 )
 
 
+# Hostnames (and IPv4 literals) only: letters, digits, dots and hyphens. An
+# endpoint whose host falls outside this is a typo, not an exotic provider.
+_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.\-]*[a-z0-9])?$")
+
+_ENDPOINT_FIX = (
+    "Set S3_ENDPOINT_URL to the provider's S3 API endpoint including the scheme, "
+    "e.g. https://s3.us-west-004.backblazeb2.com (http:// is accepted for a "
+    "local MinIO), or leave it unset to use AWS S3."
+)
+
+
+def normalize_s3_endpoint(raw: str) -> str:
+    """Return the endpoint with a scheme, or raise RuntimeError if unusable.
+
+    A scheme-less value ("s3.us-west-002.backblazeb2.com") gets https://
+    prepended: no S3/B2 provider serves its API without TLS, and the
+    alternative — boto3 accepting the string and failing on the first upload —
+    is exactly the production incident this guards against. http:// is left
+    alone (MinIO on a LAN) and https:// is never downgraded.
+    """
+    value = raw.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https"):
+        raise RuntimeError(
+            f"Invalid S3_ENDPOINT_URL {raw!r}: unsupported scheme "
+            f"{parts.scheme or '(none)'!r}. " + _ENDPOINT_FIX
+        )
+    host = parts.hostname or ""
+    if not _HOST_RE.match(host):
+        raise RuntimeError(
+            f"Invalid S3_ENDPOINT_URL {raw!r}: not a parseable host. " + _ENDPOINT_FIX
+        )
+    return value
+
+
 def validate_storage_settings(settings: Settings) -> None:
-    """Fail fast when S3 storage is half-configured."""
+    """Fail fast when S3 storage is half-configured; normalize the endpoint URL."""
     missing = [name for name, attr in _S3_REQUIRED if not getattr(settings, attr)]
     if missing and len(missing) != len(_S3_REQUIRED):
         provided = [name for name, attr in _S3_REQUIRED if getattr(settings, attr)]
@@ -110,6 +153,9 @@ def validate_storage_settings(settings: Settings) -> None:
             "Set all of S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY to use "
             "S3-compatible storage, or none of them to keep attachments on local disk."
         )
+    # Rewritten in place so every later reader (build_client, the startup log)
+    # sees the scheme-carrying value.
+    settings.s3_endpoint_url = normalize_s3_endpoint(settings.s3_endpoint_url)
 
 
 @lru_cache
