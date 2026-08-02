@@ -47,8 +47,9 @@ from app.errors import problem
 from app.integrations.base import decrypt_settings, encrypt_settings
 from app.models import License, Webhook, WebhookDelivery, utcnow
 from app.schemas.webhooks import WebhookCreate, WebhookRead, WebhookUpdate
-from app.services.audit import build_diff, write_audit
+from app.services.audit import build_diff, mask_value, write_audit
 from app.services.auth import Actor
+from app.version import app_version
 
 logger = logging.getLogger(__name__)
 
@@ -145,16 +146,9 @@ def _plain_secret(webhook: Webhook) -> str | None:
     return decrypt_settings(webhook.secret_encrypted).get("secret")
 
 
-def _mask_value(value: object) -> str:
-    text = str(value)
-    if len(text) > 8:
-        return "•••" + text[-4:]
-    return "•••"
-
-
 def masked_secret(webhook: Webhook) -> str | None:
     secret = _plain_secret(webhook)
-    return _mask_value(secret) if secret else None
+    return mask_value(secret) if secret else None
 
 
 def to_read(webhook: Webhook) -> WebhookRead:
@@ -209,7 +203,7 @@ def create_webhook(db: Session, payload: WebhookCreate, actor: Actor) -> Webhook
             "url": payload.url,
             "events": list(payload.events),
             "enabled": payload.enabled,
-            "secret": _mask_value(payload.secret) if payload.secret else None,
+            "secret": mask_value(payload.secret) if payload.secret else None,
         }),
     )
     db.commit()
@@ -225,7 +219,7 @@ def update_webhook(db: Session, webhook_id: int, payload: WebhookUpdate, actor: 
         secret = data.pop("secret")
         before["secret"] = masked_secret(webhook)
         webhook.secret_encrypted = _encrypt_secret(secret)
-        after["secret"] = _mask_value(secret) if secret else None
+        after["secret"] = mask_value(secret) if secret else None
     if "url" in data:
         validate_url(data["url"])
     if "events" in data:
@@ -272,8 +266,6 @@ def list_deliveries(db: Session, webhook_id: int, *, limit: int = 20) -> list[We
 
 
 def _build_payload(event: str, data: dict) -> dict:
-    from app.main import app_version  # lazy: app.main imports the API packages
-
     return {
         "event": event,
         "timestamp": utcnow().isoformat(),

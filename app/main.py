@@ -15,6 +15,7 @@ from app.errors import register_error_handlers
 from app.models import Base
 from app.scheduler import start_scheduler, stop_scheduler
 from app.seed import seed_defaults
+from app.version import app_version
 from app.web.routes import web_router
 
 
@@ -43,11 +44,6 @@ async def lifespan(app: FastAPI):
     start_scheduler()
     yield
     stop_scheduler()
-
-
-def app_version() -> str:
-    version_file = Path(__file__).resolve().parent.parent / "VERSION"
-    return version_file.read_text().strip() if version_file.exists() else "0.0.0"
 
 
 def create_app() -> FastAPI:

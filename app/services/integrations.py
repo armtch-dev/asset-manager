@@ -9,7 +9,7 @@ from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
 from app.models import Integration, SyncRun
 from app.schemas.integrations import IntegrationCreate, IntegrationRead, IntegrationUpdate
 from app.services import sync
-from app.services.audit import build_diff, write_audit
+from app.services.audit import build_diff, mask_value, write_audit
 from app.services.auth import Actor
 
 PROVIDERS = ("jumpcloud", "intune")
@@ -28,16 +28,9 @@ def _check_unique_name(db: Session, name: str, exclude_id: int | None = None) ->
         problem(409, f"An integration named {name!r} already exists.")
 
 
-def _mask_value(value: object) -> str:
-    text = str(value)
-    if len(text) > 8:
-        return "•••" + text[-4:]
-    return "•••"
-
-
 def masked_settings(integration: Integration) -> dict:
     return {
-        key: _mask_value(value)
+        key: mask_value(value)
         for key, value in decrypt_settings(integration.settings_encrypted).items()
     }
 
@@ -79,7 +72,7 @@ def create_integration(db: Session, payload: IntegrationCreate, actor: Actor) ->
             "name": payload.name,
             "enabled": payload.enabled,
             "sync_interval_minutes": payload.sync_interval_minutes,
-            "settings": {key: _mask_value(value) for key, value in payload.settings.items()},
+            "settings": {key: mask_value(value) for key, value in payload.settings.items()},
         }),
     )
     db.commit()
@@ -97,7 +90,7 @@ def update_integration(
         settings = data.pop("settings") or {}
         before["settings"] = masked_settings(integration)
         integration.settings_encrypted = encrypt_settings(settings)
-        after["settings"] = {key: _mask_value(value) for key, value in settings.items()}
+        after["settings"] = {key: mask_value(value) for key, value in settings.items()}
     if "name" in data:
         _check_unique_name(db, data["name"], exclude_id=integration.id)
     for key, value in data.items():

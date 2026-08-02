@@ -14,6 +14,14 @@ def json_safe(value: object) -> object:
     return value
 
 
+def mask_value(value: object) -> str:
+    """Redact a secret for display/audit, keeping a short trailing hint."""
+    text = str(value)
+    if len(text) > 8:
+        return "•••" + text[-4:]
+    return "•••"
+
+
 def build_diff(before: dict, after: dict) -> dict:
     changed_before: dict = {}
     changed_after: dict = {}

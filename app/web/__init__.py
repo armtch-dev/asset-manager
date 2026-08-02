@@ -20,15 +20,11 @@ from app.constants import (
     ROLES,
 )
 from app.services.updates import get_update_status
+from app.version import app_version
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 RENEWAL_WARN_DAYS = 60
-
-
-def app_version() -> str:
-    version_file = BASE_DIR / "VERSION"
-    return version_file.read_text().strip() if version_file.exists() else "0.0.0"
 
 
 def _as_aware(value: datetime) -> datetime:
