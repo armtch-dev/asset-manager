@@ -5,50 +5,41 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // Brand palette (pale cyan → gunmetal, owner-approved, PLAN.md §13.8).
-        // 50/100/300/500/700 are the five owner-approved hexes and must not
-        // change. Unlike the previous blue-cyan palette this one spans the full
-        // light→dark range itself, so only the gap steps are derived: 200, 400
-        // and 600 are plain OKLCH midpoints of their neighbors (hue via shortest
-        // arc). The family is deliberately low-chroma (okC ≈ 0.02–0.03
-        // throughout); derived steps keep that chroma envelope rather than
-        // saturating toward a "brandier" blue.
+        // Brand palette "harbor" (mist -> petrol), adopted 2026-08-01 after the
+        // owner rejected the 13.8 slate palette's light mode as flat and
+        // lifeless (near-white canvas + gunmetal buttons read as no depth /
+        // disabled chrome). Same cyan heritage hue family (~197-201 deg), but
+        // with real chroma at the interactive end: 600/700 are petrol, not
+        // gunmetal, so primary buttons and links carry the brand. Depth comes
+        // from layering, not decoration: 50 is a visibly-below-white canvas
+        // (1.11:1 vs white) that white cards + hairline shadows sit on.
         //
-        // step  hex      OKLCH  L     C      h      HSL hue
-        //   25  #F5FDFD        0.988  0.008  197.0  180.0  (blend white↔50, 65% white)
-        //   50  #E0FBFC        0.969  0.028  199.4  182.1  (fixed — pale cyan)
-        //  100  #C2DFE3        0.884  0.031  206.7  187.3  (fixed — light blue-gray)
-        //  200  #AFC9D2        0.819  0.031  220.7  195.4  (blend 100↔300)
-        //  300  #9DB4C0        0.756  0.031  230.5  200.6  (fixed — cool gray-blue)
-        //  400  #7C8F99        0.638  0.027  230.7  200.7  (blend 300↔500)
-        //  500  #5C6B73        0.518  0.022  231.1  200.9  (fixed — slate)
-        //  600  #404E54        0.414  0.020  225.7  198.0  (blend 500↔700)
-        //  700  #253237        0.307  0.020  223.4  196.7  (fixed — gunmetal)
+        // step  hex      role
+        //   50  #EEF4F6  page canvas (light mode)
+        //  100  #D9E8ED  tint fills, active-nav bg, hovers
+        //  200  #B6D2DC  tint borders
+        //  300  #89B4C4  dark-mode secondary accent text
+        //  400  #5C93A9  dark-mode accents, input focus border
+        //  500  #337391  focus ring (light)
+        //  600  #1D5D7B  primary buttons, links (white text)
+        //  700  #16455A  hover/active, active-nav text
         //
-        // WCAG contrast (verified via .claude/jobs/93b500ad/tmp/newramp.py):
-        // white on 600 = 8.62:1, 600 on white = 8.62:1, 700 on 50 = 12.18:1,
-        // 700 on 100 = 9.41:1 (active nav), 300 on zinc-900 = 8.20:1,
-        // 400 on zinc-900 = 5.27:1 — all >= AA 4.5:1. Focus ring brand-500 vs
-        // white gap = 5.52:1 (>= 3:1 non-text). OKLCH lightness and WCAG
-        // luminance are strictly monotone 25→700.
-        // On brand-25: 700 = 12.80:1, 600 = 8.36:1, zinc-900 = 17.17:1.
-        // brand-25 vs white is only 1.03:1, so white cards sitting on the page
-        // wash must carry their own border (border-zinc-200) to read as cards.
+        // WCAG (verified in-session, 2026-08-01): white on 600 = 7.23:1,
+        // white on 700 = 10.33:1, 700 on 100 = 8.22:1 (active nav),
+        // 700 on 50 = 9.30:1, 500 vs white = 5.25:1 (focus, >= 3:1 non-text),
+        // 300 on zinc-900 = 7.92:1, 400 on zinc-900 = 5.23:1 — all >= AA.
+        // Luminance strictly monotone 50->700. Canvas 50 vs white cards =
+        // 1.11:1: enough separation to read as layers; cards keep their
+        // border and gain a hairline shadow (input.css .card) for depth.
         brand: {
-          // Derived (blend white↔50): the page canvas. Exists so full-bleed
-          // page backgrounds carry only a hint of brand (okC 0.008, ~30% of
-          // 50's chroma) and stop competing with the low-chroma slate chrome
-          // (600/700 buttons + nav); brand-50 stays reserved for component
-          // fills/tints — chips, hover states, selected rows, drop targets.
-          25: "#F5FDFD",
-          50: "#E0FBFC", // pale cyan
-          100: "#C2DFE3", // light blue-gray
-          200: "#AFC9D2", // OKLCH midpoint of 100 and 300
-          300: "#9DB4C0", // cool gray-blue
-          400: "#7C8F99", // OKLCH midpoint of 300 and 500
-          500: "#5C6B73", // slate
-          600: "#404E54", // OKLCH midpoint of 500 and 700 — primary buttons/links, white text AA
-          700: "#253237", // gunmetal — hover/active
+          50: "#EEF4F6", // mist — page canvas
+          100: "#D9E8ED",
+          200: "#B6D2DC",
+          300: "#89B4C4",
+          400: "#5C93A9",
+          500: "#337391", // focus ring
+          600: "#1D5D7B", // petrol — primary buttons/links, white text AA
+          700: "#16455A", // deep petrol — hover/active
         },
       },
       fontFamily: {
