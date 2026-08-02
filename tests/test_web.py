@@ -364,3 +364,5 @@ def test_dashboard_activity_links_entities_and_labels(web_admin, db):
     assert f'href="/assets/{asset_id}"' in body
     assert "Warranty ≤ 60d" in body
     assert "Warranty / EOL" not in body
+    assert "Retired" in body
+    assert "End of life" in body

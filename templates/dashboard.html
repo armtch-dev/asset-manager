@@ -4,52 +4,137 @@
 {% block title %}Dashboard · Asset Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
 
+{# Numbers on this page are readings off the inventory, so they are set in the
+   mono (instrument) face with tabular figures — the same voice as asset tags
+   and serials elsewhere in the app — while the sans face carries the chrome. #}
+{% macro reading(value, label, href, tone) -%}
+<a {% if href %}href="{{ href }}"{% endif %}
+   class="-mx-2 block rounded-md px-2 py-1 {% if href %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
+  <span class="block font-mono text-3xl font-semibold tabular-nums tracking-tight {{ tone }}">{{ value }}</span>
+  <span class="mt-0.5 block text-xs text-zinc-500">{{ label }}</span>
+</a>
+{%- endmacro %}
+
 {% block content %}
-{% set cards = [
-  ('Total assets', stats.assets.total, 'laptop', false),
-  ('Assigned', stats.assets.assigned, 'users', false),
-  ('In stock', stats.assets.in_stock, 'box', false),
-  ('In repair', stats.assets.in_repair, 'settings', false),
-  ('Warranty ≤ 60d', stats.assets.expiring_within_60_days, 'clock', true),
-  ('Renewals ≤ 60d', stats.license_renewals_within_60_days, 'key', true),
-] %}
-<div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-  {% for label, value, icon_name, warn in cards %}
-  <div class="card p-4">
-    {# min-h keeps a two-line label from pushing its number below the other
-       cards' baseline — all six numbers stay on one row. #}
-    <div class="flex min-h-[2rem] items-center justify-between">
-      <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{{ label }}</p>
-      <span class="{% if warn %}text-amber-500 dark:text-amber-400{% else %}text-brand-400 dark:text-brand-300{% endif %}">{{ icon(icon_name, 'h-4 w-4') }}</span>
+{% set a = stats.assets %}
+{% set due = a.expiring_within_60_days + stats.license_renewals_within_60_days %}
+{# Petrol ramp, not the status pill colours: on this bar the statuses are shares
+   of one inventory, not alarms — amber stays reserved for "needs attention".
+   stats.py exposes four of the six statuses, so whatever is left (disposed,
+   lost) is folded into a neutral "Other" segment and the bar still sums to the
+   total. Segments with no filtered view are rendered unlinked. #}
+{% set other = a.total - a.assigned - a.in_stock - a.in_repair - a.retired %}
+{% set segments = [
+  ('Assigned', a.assigned, 'assigned', 'bg-brand-600 dark:bg-brand-300'),
+  ('In stock', a.in_stock, 'in_stock', 'bg-brand-400 dark:bg-brand-500'),
+  ('In repair', a.in_repair, 'in_repair', 'bg-brand-200 dark:bg-brand-700'),
+  ('Retired', a.retired, 'retired', 'bg-zinc-300 dark:bg-zinc-700'),
+] + ([('Other', other, '', 'bg-zinc-200 dark:bg-zinc-800')] if other > 0 else []) %}
+
+<div class="grid gap-4 lg:grid-cols-3">
+  {# Left rail marks the one panel that wants action — same border-l-2 accent
+     idiom the sidebar uses for the current page. Amber only while something is
+     actually due; otherwise the card sits as quiet as the rest. #}
+  <div class="card border-l-2 p-5 {% if due %}border-l-amber-400 dark:border-l-amber-500{% else %}border-l-zinc-200 dark:border-l-zinc-800{% endif %}">
+    <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Needs attention</p>
+    <div class="mt-3 grid grid-cols-2 gap-3">
+      {# No assets filter covers warranty/EOL windows, so that number stays
+         unlinked; renewals open the software list. #}
+      {{ reading(a.expiring_within_60_days, 'Warranty ≤ 60d', none,
+                 'text-amber-600 dark:text-amber-400' if a.expiring_within_60_days else 'text-zinc-500 dark:text-zinc-400') }}
+      {{ reading(stats.license_renewals_within_60_days, 'Renewals ≤ 60d', '/licenses',
+                 'text-amber-600 dark:text-amber-400' if stats.license_renewals_within_60_days else 'text-zinc-500 dark:text-zinc-400') }}
     </div>
-    <p class="mt-2 text-2xl font-semibold tracking-tight {% if warn and value %}text-amber-600 dark:text-amber-400{% endif %}">{{ value }}</p>
   </div>
-  {% endfor %}
+
+  <div class="card p-5 lg:col-span-2">
+    <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Inventory</p>
+    <div class="mt-3 flex flex-wrap items-start gap-x-6 gap-y-4">
+      <div class="shrink-0">
+        {{ reading(a.total, 'Total assets', '/assets', 'text-zinc-900 dark:text-zinc-100') }}
+      </div>
+      <div class="min-w-[220px] flex-1">
+        {# Picture only: every count it encodes is spelled out in the legend
+           below, and the legend carries the links, so hairline segments never
+           become unhittable targets. #}
+        <div class="mt-2 flex h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true">
+          {%- for label, value, status, color in segments -%}
+          {%- if value %}<div class="{{ color }}" style="width: {{ (value / a.total * 100) | round(2) if a.total else 0 }}%"></div>{% endif -%}
+          {%- endfor -%}
+        </div>
+        <ul class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
+          {% for label, value, status, color in segments %}
+          <li>
+            <a {% if status %}href="/assets?status={{ status }}"{% endif %}
+               class="-mx-1.5 flex items-center gap-2 rounded-md px-1.5 py-1 text-xs {% if status %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
+              <span class="h-2 w-2 shrink-0 rounded-sm {{ color }}" aria-hidden="true"></span>
+              <span class="text-zinc-600 dark:text-zinc-400">{{ label }}</span>
+              <span class="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100">{{ value }}</span>
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
 </div>
 
-<div class="mt-6 grid gap-6 lg:grid-cols-2">
+<div class="mt-4 grid gap-4 lg:grid-cols-3">
   {# self-start: the chart card hugs its rows instead of being stretched to the
      height of the (usually longer) activity feed next to it. #}
   <div class="card self-start">
     <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
       <h2 class="text-sm font-semibold">Assets by category</h2>
     </div>
-    <div class="space-y-3.5 p-5">
+    <div class="p-3">
       {% for row in stats.assets_by_category %}
-      <div>
-        <div class="mb-1 flex items-center justify-between text-xs">
-          <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">{{ category_icon(row.name, 'h-4 w-4 text-zinc-400 dark:text-zinc-500') }}{{ row.name }}</span>
-          <span class="font-mono text-zinc-500">{{ row.count }}</span>
+      {% set cid = category_ids.get(row.name) %}
+      <a {% if cid %}href="/assets?category_id={{ cid }}"{% endif %}
+         class="block rounded-md px-2 py-2 {% if cid %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
+        <div class="flex items-center justify-between gap-3 text-xs">
+          <span class="inline-flex min-w-0 items-center gap-2 font-medium text-zinc-700 dark:text-zinc-300">
+            {{ category_icon(row.name, 'h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500') }}
+            <span class="truncate">{{ row.name }}</span>
+          </span>
+          <span class="shrink-0 font-mono tabular-nums text-zinc-500">{{ row.count }}</span>
         </div>
-        <div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+        <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
           <div class="h-full rounded-full bg-brand-500 dark:bg-brand-400"
                style="width: {{ ((row.count / max_category * 100) if max_category else 0) | round(1) }}%"></div>
         </div>
-      </div>
+      </a>
       {% else %}
-      <p class="py-6 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-brand-600 hover:underline dark:text-brand-300">Add your first asset</a>.</p>
+      <p class="px-2 py-6 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-brand-600 hover:underline dark:text-brand-300">Add your first asset</a>.</p>
       {% endfor %}
     </div>
+  </div>
+
+  <div class="card self-start">
+    <div class="flex items-baseline justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">End of life</h2>
+      {# Names the window, so the rows read as a forecast rather than a table. #}
+      <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ stats.end_of_life_by_year | length }}-year forecast</span>
+    </div>
+    <ul class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+      {% for row in stats.end_of_life_by_year %}
+      {# stats.py starts the range at the current year, so loop.first is "now".
+         It only earns the amber emphasis when there is something to retire. #}
+      {% set now = loop.first and row.count %}
+      <li class="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm">
+        <span class="flex items-baseline gap-2">
+          <span class="font-mono tabular-nums {% if now %}font-semibold text-amber-600 dark:text-amber-400{% else %}text-zinc-600 dark:text-zinc-400{% endif %}">{{ row.year }}</span>
+          {% if loop.first %}<span class="text-[11px] uppercase tracking-wider {% if now %}text-amber-600/80 dark:text-amber-400/80{% else %}text-zinc-400 dark:text-zinc-500{% endif %}">this year</span>{% endif %}
+        </span>
+        <span class="font-mono tabular-nums {% if now %}font-semibold text-amber-600 dark:text-amber-400{% elif row.count %}text-zinc-700 dark:text-zinc-300{% else %}text-zinc-400 dark:text-zinc-600{% endif %}">{{ row.count }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if stats.end_of_life_overdue %}
+    <p class="flex items-center gap-2 border-t border-zinc-200 px-5 py-2.5 text-xs text-amber-700 dark:border-zinc-800 dark:text-amber-400">
+      {{ icon('alert', 'h-3.5 w-3.5 shrink-0') }}
+      {{ stats.end_of_life_overdue }} passed end of life before {{ stats.end_of_life_by_year[0].year }}
+    </p>
+    {% endif %}
   </div>
 
   <div class="card">
@@ -69,7 +154,7 @@
             {% endif %}{{ entity_link(entity_labels, entry) }}
           </p>
         </div>
-        <span class="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{{ entry.created_at | timeago }}</span>
+        <span class="shrink-0 text-xs tabular-nums text-zinc-400 dark:text-zinc-500">{{ entry.created_at | timeago }}</span>
       </li>
       {% else %}
       <li class="px-5 py-6 text-center text-sm text-zinc-500">No activity yet.</li>
