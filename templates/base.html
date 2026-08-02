@@ -28,12 +28,12 @@
       if (status >= 400) { evt.detail.shouldSwap = true; evt.detail.isError = false; }
     });
   </script>
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ app_version }}">
   <link rel="icon" href="/static/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <script defer src="/static/js/htmx.min.js"></script>
-  <script defer src="/static/js/alpine.min.js"></script>
+  <script defer src="/static/js/htmx.min.js?v={{ app_version }}"></script>
+  <script defer src="/static/js/alpine.min.js?v={{ app_version }}"></script>
 </head>
 <body class="min-h-full bg-brand-50 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
 
