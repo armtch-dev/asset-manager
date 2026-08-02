@@ -134,6 +134,9 @@ class BulkAssignResult(BaseModel):
 
 
 class AssignRequest(BaseModel):
+    """Body for both ``/assign`` and ``/reassign`` — the new holder plus an
+    optional handover note; they differ only in the starting state they accept."""
+
     person_id: int
     note: str | None = None
 

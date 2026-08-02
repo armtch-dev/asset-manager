@@ -2,11 +2,16 @@ import re
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.main import app
-from app.models import Asset, User
-from app.services.auth import hash_password
+from app.models import Asset, AuditLog, Category, Person, User
+from app.schemas.assets import AssetCreate
+from app.services import assets as service
+from app.services.auth import Actor, hash_password
 from tests.helpers import create_asset, create_person
+
+ACTOR = Actor(kind="user", id=1, label="admin", role="admin")
 
 TAG_RE = re.compile(r"^AT-[0-9A-F]{8}$")
 
@@ -378,3 +383,219 @@ def test_viewer_sees_assignment_sync_state_without_action(admin_client, db):
     assert detail.status_code == 200
     assert "Assignment follows JumpCloud" in detail.text
     assert "assignment-sync" not in detail.text  # no admin control
+
+
+# --- Direct reassignment (assigned -> different person, one step) -------------------
+#
+# Return-then-Assign in a single transaction: the asset is never briefly free, the
+# audit trail still shows the "return" + "assign" pair, and both webhooks fire.
+
+
+def _service_asset(db, name: str = "Loaner", **kwargs) -> Asset:
+    category_id = db.scalar(select(Category.id).where(Category.name == "Laptop"))
+    return service.create_asset(db, AssetCreate(name=name, category_id=category_id, **kwargs),
+                                ACTOR)
+
+
+def _service_person(db, full_name: str, email: str, *, is_active: bool = True) -> Person:
+    person = Person(full_name=full_name, email=email, is_active=is_active)
+    db.add(person)
+    db.commit()
+    return person
+
+
+def _asset_audit_actions(db, asset_id: int) -> list[str]:
+    return list(
+        db.scalars(
+            select(AuditLog.action)
+            .where(AuditLog.entity_type == "asset", AuditLog.entity_id == asset_id)
+            .order_by(AuditLog.id.desc())
+        )
+    )
+
+
+def test_reassign_closes_old_assignment_and_opens_new(db):
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+    grace = _service_person(db, "Grace Hopper", "grace@example.com")
+    service.assign_asset(db, asset.id, ada.id, "onboarding", ACTOR)
+
+    reassigned = service.reassign_asset(db, asset.id, grace.id, "team swap", ACTOR)
+
+    assert reassigned.status == "assigned"
+    open_assignment = reassigned.open_assignment
+    assert open_assignment.person_id == grace.id
+    assert open_assignment.note == "team swap"
+    closed = [a for a in reassigned.assignments if a.returned_at is not None]
+    assert len(closed) == 1
+    assert closed[0].person_id == ada.id
+    # Two entries, in the order the two-step flow would have produced them.
+    assert _asset_audit_actions(db, asset.id) == ["assign", "return", "assign", "create"]
+
+
+def test_reassign_without_open_assignment_409(db):
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+
+    with pytest.raises(Exception) as exc_info:
+        service.reassign_asset(db, asset.id, ada.id, None, ACTOR)
+    assert exc_info.value.status_code == 409
+    assert "assign it instead" in str(exc_info.value.detail)
+
+
+def test_reassign_to_current_holder_409(db):
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+    service.assign_asset(db, asset.id, ada.id, None, ACTOR)
+
+    with pytest.raises(Exception) as exc_info:
+        service.reassign_asset(db, asset.id, ada.id, None, ACTOR)
+    assert exc_info.value.status_code == 409
+    assert "already assigned to Ada Lovelace" in str(exc_info.value.detail)
+    # Nothing changed: still one open assignment, no extra audit entries.
+    assert service.get_asset(db, asset.id).open_assignment.person_id == ada.id
+    assert _asset_audit_actions(db, asset.id) == ["assign", "create"]
+
+
+def test_reassign_to_inactive_person_409(db):
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+    retired = _service_person(db, "Alan Turing", "alan@example.com", is_active=False)
+    service.assign_asset(db, asset.id, ada.id, None, ACTOR)
+
+    with pytest.raises(Exception) as exc_info:
+        service.reassign_asset(db, asset.id, retired.id, None, ACTOR)
+    assert exc_info.value.status_code == 409
+    assert "inactive" in str(exc_info.value.detail)
+
+
+def test_reassign_unknown_person_404(db):
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+    service.assign_asset(db, asset.id, ada.id, None, ACTOR)
+
+    with pytest.raises(Exception) as exc_info:
+        service.reassign_asset(db, asset.id, 9999, None, ACTOR)
+    assert exc_info.value.status_code == 404
+
+
+def test_reassign_emits_returned_and_assigned(db, monkeypatch):
+    """Both halves of the transition reach subscribers; end-to-end delivery of
+    these events is covered in tests/test_webhooks.py."""
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(service, "emit", lambda event, data: events.append((event, data)))
+
+    asset = _service_asset(db)
+    ada = _service_person(db, "Ada Lovelace", "ada@example.com")
+    grace = _service_person(db, "Grace Hopper", "grace@example.com")
+    service.assign_asset(db, asset.id, ada.id, None, ACTOR)
+    events.clear()
+
+    service.reassign_asset(db, asset.id, grace.id, None, ACTOR)
+
+    assert [event for event, _ in events] == ["asset.returned", "asset.assigned"]
+    assert all(payload["assigned_to"] == grace.id for _, payload in events)
+
+
+def test_reassign_api_endpoint(admin_client):
+    asset = create_asset(admin_client)
+    ada = create_person(admin_client)
+    grace = create_person(admin_client, full_name="Grace Hopper", email="grace@example.com")
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": ada["id"]})
+
+    response = admin_client.post(
+        f"/api/v1/assets/{asset['id']}/reassign",
+        json={"person_id": grace["id"], "note": "team swap"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "assigned"
+    assert body["assigned_to"] == grace["id"]
+    assert body["assignee_name"] == "Grace Hopper"
+
+    history = admin_client.get(f"/api/v1/assets/{asset['id']}/history").json()
+    assert len(history["assignments"]) == 2
+    closed = [a for a in history["assignments"] if a["returned_at"] is not None]
+    assert [a["person_name"] for a in closed] == ["Ada Lovelace"]
+
+
+def test_reassign_api_rejects_unassigned_asset(admin_client):
+    asset = create_asset(admin_client)
+    person = create_person(admin_client)
+
+    response = admin_client.post(
+        f"/api/v1/assets/{asset['id']}/reassign", json={"person_id": person["id"]}
+    )
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+
+
+def test_reassign_api_forbidden_for_viewer(admin_client, viewer_client):
+    asset = create_asset(admin_client)
+    ada = create_person(admin_client)
+    grace = create_person(admin_client, full_name="Grace Hopper", email="grace@example.com")
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": ada["id"]})
+
+    response = viewer_client.post(
+        f"/api/v1/assets/{asset['id']}/reassign", json={"person_id": grace["id"]}
+    )
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/problem+json"
+
+
+def test_detail_page_shows_reassign_only_when_assigned(admin_client):
+    asset = create_asset(admin_client)
+    person = create_person(admin_client)
+
+    unassigned = admin_client.get(f"/assets/{asset['id']}")
+    assert "Reassign" not in unassigned.text
+
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": person["id"]})
+    assigned = admin_client.get(f"/assets/{asset['id']}")
+    assert "Reassign" in assigned.text
+    assert f"/assets/{asset['id']}/assign?reassign=1" in assigned.text
+
+
+def test_assign_modal_renders_in_reassign_mode(admin_client):
+    asset = create_asset(admin_client)
+    person = create_person(admin_client)
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": person["id"]})
+
+    modal = admin_client.get(f"/assets/{asset['id']}/assign?reassign=1")
+    assert modal.status_code == 200
+    assert f"Reassign {asset['asset_tag']}" in modal.text
+    assert "Currently with Ada Lovelace" in modal.text
+    assert f'hx-post="/assets/{asset["id"]}/reassign"' in modal.text
+
+    plain = admin_client.get(f"/assets/{asset['id']}/assign")
+    assert f"Assign {asset['asset_tag']}" in plain.text
+    assert "reassign" not in plain.text
+
+
+def test_web_reassign_submit_redirects_and_persists(admin_client, db):
+    asset = create_asset(admin_client)
+    ada = create_person(admin_client)
+    grace = create_person(admin_client, full_name="Grace Hopper", email="grace@example.com")
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": ada["id"]})
+
+    response = admin_client.post(
+        f"/assets/{asset['id']}/reassign", data={"person_id": grace["id"], "note": "swap"}
+    )
+    assert response.status_code == 200
+    assert response.headers["HX-Redirect"] == f"/assets/{asset['id']}"
+
+    current = admin_client.get(f"/api/v1/assets/{asset['id']}").json()
+    assert current["assigned_to"] == grace["id"]
+
+
+def test_web_reassign_error_rerenders_modal_in_reassign_mode(admin_client):
+    asset = create_asset(admin_client)
+    ada = create_person(admin_client)
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assign", json={"person_id": ada["id"]})
+
+    response = admin_client.post(
+        f"/assets/{asset['id']}/reassign", data={"person_id": ada["id"]}
+    )
+    assert response.status_code == 409
+    assert "already assigned to Ada Lovelace" in response.text
+    assert f'hx-post="/assets/{asset["id"]}/reassign"' in response.text

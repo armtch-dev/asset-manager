@@ -345,6 +345,72 @@ def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
     return asset
 
 
+def reassign_asset(
+    db: Session, asset_id: int, person_id: int, note: str | None, actor: Actor
+) -> Asset:
+    """Hand an already-assigned asset straight to a different person.
+
+    Equivalent to Return-then-Assign, but in a single transaction so the asset is
+    never briefly unassigned for anyone else to grab (and the operator never has
+    to remember the second step). Refuses (409) when there is nothing to hand
+    over — plain :func:`assign_asset` owns that case — and when the new holder is
+    the current one.
+
+    Audit: two entries, exactly the pair the two-step flow would leave behind — a
+    ``return`` (old holder -> none) followed by an ``assign`` (none -> new
+    holder), so the history tab reads as a coherent chain. The transient
+    ``in_stock`` status only exists inside the transaction; a caller never sees
+    it. As with the two-step flow, a non-``assigned`` status on an assigned asset
+    (e.g. ``in_repair``) ends up as ``assigned``.
+
+    Webhooks: both ``asset.returned`` and ``asset.assigned`` fire post-commit, so
+    subscribers tracking holders see the full transition rather than a silent
+    swap. Both carry the same fresh post-commit snapshot (i.e. already showing
+    the new holder) — the pair is one event, and the previous holder is on the
+    assignment history.
+    """
+    asset = get_asset(db, asset_id)
+    assignment = _open_assignment(db, asset.id)
+    if assignment is None:
+        problem(
+            409,
+            f"Asset {asset.asset_tag} has no open assignment to reassign; assign it instead.",
+        )
+    # Defensive: an assigned asset should never be retired/disposed, but if some
+    # path ever produced that state we must not quietly re-bless it as assigned.
+    if asset.status in UNASSIGNABLE_STATUSES:
+        problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be reassigned.")
+    person = db.get(Person, person_id)
+    if person is None:
+        problem(404, f"Person {person_id} not found.")
+    if not person.is_active:
+        problem(409, f"Person {person.full_name!r} is inactive and cannot receive assignments.")
+    if assignment.person_id == person.id:
+        problem(
+            409,
+            f"Asset {asset.asset_tag} is already assigned to {person.full_name}; "
+            f"choose a different person.",
+        )
+
+    before_status = asset.status
+    assignment.returned_at = utcnow()
+    asset.status = "in_stock"
+    write_audit(
+        db, actor, "return", "asset", asset.id,
+        build_diff(
+            {"status": before_status, "assigned_to": assignment.person_id},
+            {"status": "in_stock", "assigned_to": None},
+        ),
+    )
+    apply_assignment(db, asset, person, note, actor)
+    db.commit()
+    asset = get_asset(db, asset.id)
+    snapshot = AssetRead.from_model(asset).model_dump(mode="json")
+    emit("asset.returned", snapshot)
+    emit("asset.assigned", snapshot)
+    return asset
+
+
 def set_assignment_sync_ignored(
     db: Session, asset_id: int, ignored: bool, actor: Actor
 ) -> Asset:

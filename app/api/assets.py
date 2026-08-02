@@ -131,6 +131,17 @@ def assign_asset(
     )
 
 
+@router.post("/{asset_id}/reassign", response_model=AssetRead)
+def reassign_asset(
+    asset_id: int, payload: AssignRequest, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    """Hand an assigned asset directly to a different person (return + assign in
+    one transaction). 409s when the asset has no open assignment — use assign."""
+    return AssetRead.from_model(
+        service.reassign_asset(db, asset_id, payload.person_id, payload.note, actor)
+    )
+
+
 @router.post("/{asset_id}/return", response_model=AssetRead)
 def return_asset(asset_id: int, db: DbSession, actor: AdminActor) -> AssetRead:
     return AssetRead.from_model(service.return_asset(db, asset_id, actor))

@@ -430,13 +430,59 @@ def _active_people(db: DbSession) -> list[Person]:
 
 
 @router.get("/{asset_id}/assign")
-def assign_modal(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+def assign_modal(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int, reassign: bool = False
+) -> Response:
+    """The assign modal; ``?reassign=1`` renders it in reassign mode (different
+    title/verb, current-holder hint, posts to ``/reassign``)."""
     asset = service.get_asset(db, asset_id)
     return templates.TemplateResponse(
         request,
         "partials/assign_modal.html",
-        {"user": user, "asset": asset, "people": _active_people(db)},
+        {"user": user, "asset": asset, "people": _active_people(db), "reassign": reassign},
     )
+
+
+def _assignment_submit(
+    request: Request,
+    db: DbSession,
+    user,
+    asset_id: int,
+    person_id: int | None,
+    note: str,
+    *,
+    reassign: bool,
+) -> Response:
+    """Shared assign/reassign form handling: on any error re-render the modal
+    (in the same mode) with the message, otherwise redirect to the detail page."""
+    asset = service.get_asset(db, asset_id)
+    action = service.reassign_asset if reassign else service.assign_asset
+    error = None
+    if person_id is None:
+        error = (
+            "Choose a person to reassign this asset to."
+            if reassign
+            else "Choose a person to assign this asset to."
+        )
+    else:
+        try:
+            action(db, asset_id, person_id, note.strip() or None, actor_for(user))
+        except HTTPException as exc:
+            error = str(exc.detail)
+    if error is not None:
+        return templates.TemplateResponse(
+            request,
+            "partials/assign_modal.html",
+            {
+                "user": user,
+                "asset": asset,
+                "people": _active_people(db),
+                "error": error,
+                "reassign": reassign,
+            },
+            status_code=409,
+        )
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
 
 
 @router.post("/{asset_id}/assign")
@@ -448,23 +494,24 @@ def assign_submit(
     person_id: Annotated[int | None, Form()] = None,
     note: Annotated[str, Form()] = "",
 ) -> Response:
-    asset = service.get_asset(db, asset_id)
-    error = None
-    if person_id is None:
-        error = "Choose a person to assign this asset to."
-    else:
-        try:
-            service.assign_asset(db, asset_id, person_id, note.strip() or None, actor_for(user))
-        except HTTPException as exc:
-            error = str(exc.detail)
-    if error is not None:
-        return templates.TemplateResponse(
-            request,
-            "partials/assign_modal.html",
-            {"user": user, "asset": asset, "people": _active_people(db), "error": error},
-            status_code=409,
-        )
-    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+    return _assignment_submit(
+        request, db, user, asset_id, person_id, note, reassign=False
+    )
+
+
+@router.post("/{asset_id}/reassign")
+def reassign_submit(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    person_id: Annotated[int | None, Form()] = None,
+    note: Annotated[str, Form()] = "",
+) -> Response:
+    """Hand an assigned asset to a different person straight from the modal."""
+    return _assignment_submit(
+        request, db, user, asset_id, person_id, note, reassign=True
+    )
 
 
 def _action_error(request: Request, exc: HTTPException) -> Response:

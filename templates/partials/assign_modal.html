@@ -1,17 +1,22 @@
 {% from "partials/_macros.html" import icon, error_banner %}
+{# Two modes: assign (default) and reassign (?reassign=1), which hands an already-
+   assigned asset to someone else. Same fields; the server enforces the rules. #}
 <div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
      x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
      @click.self="document.getElementById('modal').innerHTML = ''">
   <div class="w-full max-w-md rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
     <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <h2 class="text-sm font-semibold">Assign {{ asset.asset_tag }}</h2>
+      <h2 class="text-sm font-semibold">{{ 'Reassign' if reassign else 'Assign' }} {{ asset.asset_tag }}</h2>
       <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
               @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
         {{ icon('x', 'h-4 w-4') }}
       </button>
     </div>
-    <form hx-post="/assets/{{ asset.id }}/assign" hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
+    <form hx-post="/assets/{{ asset.id }}/{{ 'reassign' if reassign else 'assign' }}" hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
       {% if error %}{{ error_banner(error) }}{% endif %}
+      {% if reassign and asset.open_assignment %}
+      <p class="text-xs text-zinc-500">Currently with {{ asset.open_assignment.person.full_name }} — reassigning returns it from them first.</p>
+      {% endif %}
       <div>
         <label for="person_id" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Person <span class="text-red-500">*</span></label>
         <select id="person_id" name="person_id" required class="input">
@@ -27,7 +32,7 @@
       </div>
       <div class="flex items-center justify-end gap-3 pt-1">
         <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
-        <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Assign</button>
+        <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} {{ 'Reassign' if reassign else 'Assign' }}</button>
       </div>
     </form>
   </div>

@@ -19,6 +19,10 @@
           hx-confirm="Return this asset to stock?">
     <span class="spinner htmx-indicator"></span>{{ icon('undo', 'h-4 w-4') }} Return
   </button>
+  <button type="button" class="btn-secondary"
+          hx-get="/assets/{{ asset.id }}/assign?reassign=1" hx-target="#modal" hx-swap="innerHTML">
+    <span class="spinner htmx-indicator"></span>{{ icon('users', 'h-4 w-4') }} Reassign
+  </button>
   {% elif asset.status not in ('retired', 'disposed') %}
   <button type="button" class="btn-primary"
           hx-get="/assets/{{ asset.id }}/assign" hx-target="#modal" hx-swap="innerHTML">
