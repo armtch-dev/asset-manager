@@ -439,3 +439,67 @@ def _assert_catalog_renders(body: str, shown: tuple[str, ...], hidden: tuple[str
         assert f"setCol('{key}', $event.target.checked)" in body
     assert "resetCols()" in body
 
+
+def test_assets_list_renders_the_whole_column_catalog(web_admin):
+    _assert_catalog_renders(
+        _column_page(web_admin.get("/assets")),
+        shown=("tag", "name", "type", "status", "assignee", "location", "eol", "updated"),
+        hidden=("brand", "model", "serial", "vendor", "company", "condition", "source",
+                "purchase_date", "cost", "warranty_expires", "created_at"),
+    )
+
+
+def test_people_list_renders_the_whole_column_catalog(web_admin):
+    _assert_catalog_renders(
+        _column_page(web_admin.get("/people")),
+        shown=("name", "contract", "department", "location", "assets", "status"),
+        hidden=("title", "source", "created_at"),
+    )
+
+
+def test_column_state_lives_outside_the_swapped_table(web_admin):
+    """The x-data must wrap the table, not sit inside it: htmx replaces
+    #assets-table wholesale, and the chosen columns have to survive that."""
+    body = _column_page(web_admin.get("/assets"))
+    state_at = body.index('x-data=\'columnPrefs("am_columns_assets"')
+    assert state_at < body.index('id="assets-table"')
+    # The swapped fragment itself carries no column state, only the cells.
+    fragment = web_admin.get("/assets", headers={"HX-Request": "true"}).text
+    assert "columnPrefs(" not in fragment
+    assert 'data-col="brand"' in fragment
+
+
+def test_people_column_state_lives_outside_the_swapped_table(web_admin):
+    body = _column_page(web_admin.get("/people"))
+    assert body.index('x-data=\'columnPrefs("am_columns_people"') < body.index('id="people-table"')
+    fragment = web_admin.get("/people", headers={"HX-Request": "true"}).text
+    assert "columnPrefs(" not in fragment
+    assert 'data-col="title"' in fragment
+
+
+def test_export_links_append_the_visible_columns(web_admin):
+    """Both the filter-bar copy and the OOB refresh copy read the href at click
+    time, so the chosen columns compose with the filter query string."""
+    handler = "@click.prevent=\"window.location = exportUrl($el.getAttribute('href'))\""
+    assets = _column_page(web_admin.get("/assets?status=in_stock"))
+    assert 'href="/api/v1/export/assets.csv?status=in_stock' in assets
+    assert handler in assets
+    oob = web_admin.get("/assets?status=in_stock", headers={"HX-Request": "true"}).text
+    assert 'id="assets-export-link" hx-swap-oob="true"' in oob
+    assert handler in oob
+
+    people = _column_page(web_admin.get("/people?contract_type=contractor"))
+    assert 'href="/api/v1/export/people.csv?contract_type=contractor"' in people
+    assert handler in people
+    people_oob = web_admin.get("/people?contract_type=contractor",
+                               headers={"HX-Request": "true"}).text
+    assert 'id="people-export-link" hx-swap-oob="true"' in people_oob
+    assert handler in people_oob
+
+
+def test_wide_tables_scroll_inside_their_card(web_admin):
+    """Many columns on must scroll the table, not blow out the page: the card's
+    wrapper keeps overflow-x-auto and the table may grow past it (min-w-max)."""
+    for path in ("/assets", "/people"):
+        body = _column_page(web_admin.get(path))
+        assert re.search(r'class="overflow-x-auto">\s*<table class="[^"]*min-w-max', body)

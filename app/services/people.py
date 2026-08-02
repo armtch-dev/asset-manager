@@ -11,6 +11,23 @@ from app.services.webhooks import emit
 _LOAD_OPTIONS = (selectinload(Person.location),)
 
 
+def _people_query(db: Session, filters: dict):
+    """Build the filtered (unordered, unpaginated) Person select shared by
+    list_people and the CSV export, so filter logic lives in exactly one place."""
+    stmt = select(Person)
+    q = filters.get("q")
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(or_(Person.full_name.ilike(like), Person.email.ilike(like)))
+    if filters.get("contract_type"):
+        stmt = stmt.where(Person.contract_type == filters["contract_type"])
+    if filters.get("department"):
+        stmt = stmt.where(Person.department == filters["department"])
+    if filters.get("is_active") is not None:
+        stmt = stmt.where(Person.is_active == filters["is_active"])
+    return stmt
+
+
 def list_people(
     db: Session,
     *,
@@ -21,16 +38,15 @@ def list_people(
     page: int = 1,
     per_page: int = 50,
 ) -> tuple[list[Person], int]:
-    stmt = select(Person)
-    if q:
-        like = f"%{q}%"
-        stmt = stmt.where(or_(Person.full_name.ilike(like), Person.email.ilike(like)))
-    if contract_type:
-        stmt = stmt.where(Person.contract_type == contract_type)
-    if department:
-        stmt = stmt.where(Person.department == department)
-    if is_active is not None:
-        stmt = stmt.where(Person.is_active == is_active)
+    stmt = _people_query(
+        db,
+        {
+            "q": q,
+            "contract_type": contract_type,
+            "department": department,
+            "is_active": is_active,
+        },
+    )
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     stmt = (
         stmt.options(*_LOAD_OPTIONS)

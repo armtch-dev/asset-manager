@@ -3,7 +3,15 @@ from fastapi.responses import StreamingResponse
 
 from app.api.deps import CurrentActor, DbSession
 from app.schemas.assets import AssetCondition, AssetStatus, Source
-from app.services.export import assets_csv, licenses_csv
+from app.schemas.people import ContractType
+from app.services.export import (
+    ASSET_TABLE_COLUMNS,
+    PERSON_TABLE_COLUMNS,
+    assets_csv,
+    licenses_csv,
+    people_csv,
+    select_columns,
+)
 
 router = APIRouter()
 
@@ -22,6 +30,7 @@ def export_assets(
     condition: AssetCondition | None = None,
     source: Source | None = None,
     brand: str | None = None,
+    columns: str | None = None,
 ) -> StreamingResponse:
     filters = {
         "q": q,
@@ -35,10 +44,37 @@ def export_assets(
         "source": source,
         "brand": brand,
     }
+    # Resolved here, not inside the generator: an invalid key has to fail before
+    # the streaming response starts sending 200/text-csv headers.
+    selected = select_columns(ASSET_TABLE_COLUMNS, columns)
     return StreamingResponse(
-        assets_csv(db, filters),
+        assets_csv(db, filters, selected),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="assets.csv"'},
+    )
+
+
+@router.get("/export/people.csv")
+def export_people(
+    db: DbSession,
+    actor: CurrentActor,
+    q: str | None = None,
+    contract_type: ContractType | None = None,
+    department: str | None = None,
+    is_active: bool | None = None,
+    columns: str | None = None,
+) -> StreamingResponse:
+    filters = {
+        "q": q,
+        "contract_type": contract_type,
+        "department": department,
+        "is_active": is_active,
+    }
+    selected = select_columns(PERSON_TABLE_COLUMNS, columns)
+    return StreamingResponse(
+        people_csv(db, filters, selected),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="people.csv"'},
     )
 
 

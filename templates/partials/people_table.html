@@ -1,34 +1,86 @@
 {% from "partials/_macros.html" import contract_badge, soft_badge, pagination, icon %}
+{% if request.headers.get('HX-Request') %}
+{# The Export CSV link lives in the filter bar (templates/people_list.html),
+   which htmx never re-renders, so every swap of this partial OOB-refreshes it
+   by id to keep its query string tracking the applied filters. Only emitted on
+   standalone (htmx) responses — the full-page render already has the link and a
+   second copy would duplicate the id. The @click handler is repeated because
+   this element replaces the original one; it reads the href at click time, so
+   the OOB-installed filter query string is what the columns get appended to. #}
+<a id="people-export-link" hx-swap-oob="true"
+   href="/api/v1/export/people.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary"
+   @click.prevent="window.location = exportUrl($el.getAttribute('href'))">
+  {{ icon('download', 'h-4 w-4') }} Export CSV
+</a>
+{% endif %}
+
+{# Per-column <td> classes; kept in the template because Tailwind only scans
+   templates/**/*.html for class names. #}
+{% set PERSON_TD_CLASS = {
+  'name': 'td',
+  'contract': 'td whitespace-nowrap',
+  'department': 'td whitespace-nowrap text-zinc-500',
+  'location': 'td whitespace-nowrap text-zinc-500',
+  'assets': 'td font-mono text-xs',
+  'status': 'td whitespace-nowrap',
+  'title': 'td whitespace-nowrap text-zinc-500',
+  'source': 'td whitespace-nowrap text-zinc-500',
+  'created_at': 'td whitespace-nowrap text-zinc-500',
+} %}
+
+{# Cell bodies keyed by catalog column (app/services/export.py
+   PERSON_TABLE_COLUMNS); the <td> wrapper, order and visibility come from
+   looping that catalog below. #}
+{% macro person_cell(person, key, assigned_counts) -%}
+{%- if key == 'name' -%}
+<a href="/people/{{ person.id }}" class="font-medium text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300">{{ person.full_name }}</a>
+<p class="text-xs text-zinc-500">{{ person.email }}</p>
+{%- elif key == 'contract' -%}
+{{ contract_badge(person.contract_type) }}
+{%- elif key == 'department' -%}
+{{ person.department or '—' }}
+{%- elif key == 'location' -%}
+{{ person.location.name if person.location else '—' }}
+{%- elif key == 'assets' -%}
+{{ assigned_counts.get(person.id, 0) }}
+{%- elif key == 'status' -%}
+{% if person.is_active %}{{ soft_badge('emerald', 'Active') }}{% else %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}
+{%- elif key == 'title' -%}
+{{ person.title or '—' }}
+{%- elif key == 'source' -%}
+{{ person.source | humanize }}
+{%- elif key == 'created_at' -%}
+{{ person.created_at | dateformat }}
+{%- endif -%}
+{%- endmacro %}
 <div id="people-table" class="card overflow-hidden busy-dim">
+  {# min-w-max lets the table grow past the card once many columns are on; the
+     wrapper's overflow-x-auto then scrolls it instead of squeezing the page. #}
   <div class="overflow-x-auto">
-    <table class="w-full text-sm">
+    <table class="w-full min-w-max text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
-          <th class="th">Name</th>
-          <th class="th">Contract</th>
-          <th class="th">Department</th>
-          <th class="th">Location</th>
-          <th class="th">Assets</th>
-          <th class="th">Status</th>
+          {% for col in columns %}
+          <th class="th whitespace-nowrap" data-col="{{ col.key }}" x-show="cols['{{ col.key }}']"
+              {% if not col.default %}style="display: none"{% endif %}>{{ col.label }}</th>
+          {% endfor %}
         </tr>
       </thead>
       <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
         {% for person in people %}
         <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
             onclick="window.location='/people/{{ person.id }}'">
-          <td class="td">
-            <a href="/people/{{ person.id }}" class="font-medium text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300">{{ person.full_name }}</a>
-            <p class="text-xs text-zinc-500">{{ person.email }}</p>
-          </td>
-          <td class="td">{{ contract_badge(person.contract_type) }}</td>
-          <td class="td text-zinc-500">{{ person.department or '—' }}</td>
-          <td class="td text-zinc-500">{{ person.location.name if person.location else '—' }}</td>
-          <td class="td font-mono text-xs">{{ assigned_counts.get(person.id, 0) }}</td>
-          <td class="td">{% if person.is_active %}{{ soft_badge('emerald', 'Active') }}{% else %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}</td>
+          {% for col in columns %}
+          <td class="{{ PERSON_TD_CLASS.get(col.key, 'td') }}" data-col="{{ col.key }}"
+              x-show="cols['{{ col.key }}']"
+              {% if not col.default %}style="display: none"{% endif %}>{{ person_cell(person, col.key, assigned_counts) }}</td>
+          {% endfor %}
         </tr>
         {% else %}
         <tr>
-          <td colspan="6" class="px-4 py-14 text-center">
+          {# Every catalog column is in the DOM (just display:none when off), so
+             the placeholder spans the whole catalog rather than the visible set. #}
+          <td colspan="{{ columns | length }}" class="px-4 py-14 text-center">
             <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('users', 'h-5 w-5') }}</span>
             <p class="text-sm text-zinc-500">No people found.</p>
           </td>

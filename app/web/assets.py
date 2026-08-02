@@ -20,6 +20,7 @@ from app.schemas.assets import AssetCreate, AssetUpdate
 from app.services import assets as service
 from app.services import attachments as attachments_service
 from app.services import branding, lookups, reports
+from app.services.export import ASSET_TABLE_COLUMNS, default_visibility
 from app.services.people import list_people
 from app.services.sync import provider_label
 from app.web import templates
@@ -107,6 +108,13 @@ _FORM_FIELDS = (
 
 #: Every render of the assets table (full page, filter swap, bulk-action swap)
 #: needs the column catalog: the template loops it for the <th>/<td> cells and
+#: the Columns menu, and the export whitelist is the same list
+#: (app/services/export.py ASSET_TABLE_COLUMNS).
+_COLUMN_CONTEXT = {
+    "columns": ASSET_TABLE_COLUMNS,
+    "column_defaults": default_visibility(ASSET_TABLE_COLUMNS),
+}
+
 
 def _select_options(db: DbSession) -> dict:
     return {
@@ -196,6 +204,7 @@ def assets_list(
         ),
         "sources": SOURCES,
         "people": _active_people(db),
+        **_COLUMN_CONTEXT,
         **_select_options(db),
     }
     template = (
@@ -228,6 +237,7 @@ def _bulk_table_context(db: DbSession, user) -> dict:
         "sources": SOURCES,
         "people": _active_people(db),
         "bulk_cleared": True,
+        **_COLUMN_CONTEXT,
         **_select_options(db),
     }
 

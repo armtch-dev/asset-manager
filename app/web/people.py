@@ -12,6 +12,7 @@ from app.schemas.people import PersonCreate, PersonUpdate
 from app.services import lookups
 from app.services import people as service
 from app.services.assets import list_assets
+from app.services.export import PERSON_TABLE_COLUMNS, default_visibility
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import form_to_dict, validate
@@ -23,6 +24,12 @@ PER_PAGE = 25
 _FORM_FIELDS = (
     "full_name", "email", "contract_type", "department", "title", "location_id", "notes",
 )
+
+#: Column catalog for the people table — see the twin in app/web/assets.py.
+_COLUMN_CONTEXT = {
+    "columns": PERSON_TABLE_COLUMNS,
+    "column_defaults": default_visibility(PERSON_TABLE_COLUMNS),
+}
 
 
 @router.get("")
@@ -50,6 +57,7 @@ def people_list(
         "contract_type": contract_type,
         "base_qs": urlencode({k: v for k, v in {"q": q, "contract_type": contract_type}.items()
                               if v}),
+        **_COLUMN_CONTEXT,
     }
     template = (
         "partials/people_table.html" if request.headers.get("HX-Request") else "people_list.html"
