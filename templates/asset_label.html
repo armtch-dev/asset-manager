@@ -22,6 +22,26 @@
       box-sizing: border-box;
     }
     .label svg { display: block; width: 100%; height: auto; }
+    /* Center-logo tile over the QR. The code is generated with error
+       correction H (app/web/assets.py _qr_svg) precisely so this overlay can
+       cover its middle: the tile spans ~20% of the code's width (~4% of its
+       area — far inside ECC H's ~30% recovery budget), and the white halo
+       keeps it from visually fusing with adjacent modules. Because the label
+       only ever exists as this rendered page, the print output is identical
+       to a burned-in logo. */
+    .qr-wrap { position: relative; }
+    .qr-wrap .qr-logo {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 20%;
+      height: auto;
+      transform: translate(-50%, -50%);
+      border: 1.5px solid #fff;
+      border-radius: 14%;
+      box-shadow: 0 0 0 1px #fff;
+      background: #fff;
+    }
     .label .tag {
       margin-top: 1.5mm;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -47,7 +67,10 @@
 <body class="min-h-full bg-brand-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
   <div class="stage flex min-h-full flex-col items-center justify-center gap-6 p-8">
     <div class="label rounded-md border border-zinc-200">
-      {{ qr_svg | safe }}
+      <div class="qr-wrap">
+        {{ qr_svg | safe }}
+        <img class="qr-logo" src="/static/qr-center.png?v={{ app_version }}" alt="">
+      </div>
       <div class="tag">{{ asset.asset_tag }}</div>
       {% if org_name %}<div class="org">{{ org_name }}</div>{% endif %}
     </div>

@@ -36,8 +36,16 @@ def _qr_svg(data: str) -> str:
 
     SvgPathImage keeps the label sharp at any print size; the XML prologue is
     stripped so the ``<svg>`` can be dropped straight into an HTML document.
+    Error correction is H (~30% recovery) because the label template overlays
+    the center-logo tile on top of the code (covering ~4% of its area, well
+    inside the safe range), and the quiet zone is 3 modules to keep small
+    prints scannable.
     """
-    img = qrcode.make(data, image_factory=qrcode.image.svg.SvgPathImage, box_size=20, border=2)
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=20, border=3
+    )
+    qr.add_data(data)
+    img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
     buffer = io.BytesIO()
     img.save(buffer)
     svg = buffer.getvalue().decode()
