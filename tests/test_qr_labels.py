@@ -179,13 +179,109 @@ def test_report_is_idempotent(admin_client, client, db, wh_capture):
     assert len(wh_capture) == 1  # no second webhook
 
 
+def test_report_with_contact_info_stores_sanitized_values(admin_client, client, db):
+    tag = create_asset(admin_client)["asset_tag"]
+
+    response = client.post(
+        f"/t/{tag}/report",
+        data={
+            "reporter_name": "  Jane Doe  ",
+            "reporter_email": "  jane@example.com  ",
+            "reporter_phone": "  555-1234  ",
+        },
+    )
+    assert response.status_code == 200
+
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    db.refresh(asset)
+    report = asset.custom_fields["stolen_report"]
+    assert report["reporter_name"] == "Jane Doe"
+    assert report["reporter_email"] == "jane@example.com"
+    assert report["reporter_phone"] == "555-1234"
+
+
+def test_report_contact_values_are_truncated(admin_client, client, db):
+    tag = create_asset(admin_client)["asset_tag"]
+
+    response = client.post(
+        f"/t/{tag}/report",
+        data={
+            "reporter_name": "N" * 300,
+            "reporter_email": "e" * 300,
+            "reporter_phone": "p" * 300,
+        },
+    )
+    assert response.status_code == 200
+
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    db.refresh(asset)
+    report = asset.custom_fields["stolen_report"]
+    assert len(report["reporter_name"]) == 200
+    assert len(report["reporter_email"]) == 200
+    assert len(report["reporter_phone"]) == 50
+
+
+def test_report_empty_contact_fields_are_omitted(admin_client, client, db):
+    tag = create_asset(admin_client)["asset_tag"]
+
+    response = client.post(
+        f"/t/{tag}/report",
+        data={"reporter_name": "   ", "reporter_email": "", "reporter_phone": ""},
+    )
+    assert response.status_code == 200
+
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    db.refresh(asset)
+    report = asset.custom_fields["stolen_report"]
+    assert "reporter_name" not in report
+    assert "reporter_email" not in report
+    assert "reporter_phone" not in report
+    assert set(report.keys()) == {"reported_at"}
+
+
+def test_report_idempotent_does_not_overwrite_contact_info(admin_client, client, db):
+    tag = create_asset(admin_client)["asset_tag"]
+
+    first = client.post(f"/t/{tag}/report", data={"reporter_name": "First Finder"})
+    assert first.status_code == 200
+
+    second = client.post(f"/t/{tag}/report", data={"reporter_name": "Second Finder"})
+    assert second.status_code == 200
+    assert "already been reported" in second.text
+
+    asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
+    db.refresh(asset)
+    assert asset.custom_fields["stolen_report"]["reporter_name"] == "First Finder"
+
+
+def test_public_page_never_reflects_submitted_contact_info(admin_client, client, db):
+    tag = create_asset(admin_client)["asset_tag"]
+
+    response = client.post(
+        f"/t/{tag}/report",
+        data={
+            "reporter_name": "Jane Doe",
+            "reporter_email": "jane@example.com",
+            "reporter_phone": "555-1234",
+        },
+    )
+    assert response.status_code == 200
+    for value in ("Jane Doe", "jane@example.com", "555-1234"):
+        assert value not in response.text
+
+    # Also true on the idempotent "already reported" path.
+    second = client.post(f"/t/{tag}/report", data={"reporter_name": "Someone Else"})
+    for value in ("Jane Doe", "jane@example.com", "555-1234", "Someone Else"):
+        assert value not in second.text
+
+
 # --- Asset detail banner + dismiss ---------------------------------------------------
 
 
-def _flag_stolen(db, tag: str) -> Asset:
+def _flag_stolen(db, tag: str, **contact) -> Asset:
     asset = db.scalar(select(Asset).where(Asset.asset_tag == tag))
-    asset.custom_fields = {**(asset.custom_fields or {}),
-                           "stolen_report": {"reported_at": "2026-07-16T10:00:00+00:00"}}
+    report = {"reported_at": "2026-07-16T10:00:00+00:00", **contact}
+    asset.custom_fields = {**(asset.custom_fields or {}), "stolen_report": report}
     db.commit()
     return asset
 
@@ -212,6 +308,28 @@ def test_detail_banner_and_admin_dismiss(admin_client, db):
             AuditLog.entity_id == asset_id, AuditLog.action == "update"
         )
     ) >= 1
+
+
+def test_detail_banner_shows_contact_info(admin_client, db):
+    result = create_asset(admin_client)
+    tag, asset_id = result["asset_tag"], result["id"]
+    _flag_stolen(db, tag, reporter_name="Jane Doe", reporter_email="jane@example.com",
+                 reporter_phone="555-1234")
+
+    detail = admin_client.get(f"/assets/{asset_id}")
+    assert detail.status_code == 200
+    assert "Reported by Jane Doe · jane@example.com · 555-1234" in detail.text
+
+
+def test_detail_banner_omits_missing_contact_parts(admin_client, db):
+    result = create_asset(admin_client)
+    tag, asset_id = result["asset_tag"], result["id"]
+    _flag_stolen(db, tag, reporter_email="jane@example.com")
+
+    detail = admin_client.get(f"/assets/{asset_id}")
+    assert detail.status_code == 200
+    assert "Reported by jane@example.com" in detail.text
+    assert "Reported by ·" not in detail.text
 
 
 def test_viewer_sees_banner_without_dismiss(admin_client, db):

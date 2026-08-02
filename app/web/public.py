@@ -3,11 +3,15 @@
 Mounted alongside the login page in the public area (no session dependency).
 A single asset tag maps to a mobile-first card that names the owner and lets a
 finder file a one-tap stolen/found report. The only mutation an anonymous
-visitor can trigger is the fixed ``stolen_report`` flag — no free text is
-collected, no input is reflected, and there are no off-site redirects.
+visitor can trigger is setting the fixed ``stolen_report`` flag; the finder
+may optionally attach a name, email, and/or phone number so the owner can
+reach them. Submitted values are sanitized (stripped, length-capped, empty
+values dropped) and stored only in ``asset.custom_fields.stolen_report`` for
+admins to see on the asset detail page — they are never rendered back on this
+public page, and there are no off-site redirects.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -61,12 +65,36 @@ def public_asset_page(request: Request, db: DbSession, asset_tag: str) -> Respon
     return _render(request, _lookup(db, asset_tag))
 
 
+def _clean(value: str | None, max_len: int) -> str | None:
+    """Strip whitespace and cap length; return ``None`` for empty input."""
+    if value is None:
+        return None
+    value = value.strip()[:max_len]
+    return value or None
+
+
 @router.post("/t/{asset_tag}/report")
-def public_report(request: Request, db: DbSession, asset_tag: str) -> Response:
+def public_report(
+    request: Request,
+    db: DbSession,
+    asset_tag: str,
+    reporter_name: str | None = Form(default=None),
+    reporter_email: str | None = Form(default=None),
+    reporter_phone: str | None = Form(default=None),
+) -> Response:
     asset = _lookup(db, asset_tag)
     if STOLEN_FLAG in (asset.custom_fields or {}):
         return _render(request, asset, state="already")  # idempotent: no second audit/webhook
     report = {"reported_at": utcnow().isoformat()}
+    name = _clean(reporter_name, 200)
+    email = _clean(reporter_email, 200)
+    phone = _clean(reporter_phone, 50)
+    if name:
+        report["reporter_name"] = name
+    if email:
+        report["reporter_email"] = email
+    if phone:
+        report["reporter_phone"] = phone
     asset.custom_fields = {**(asset.custom_fields or {}), STOLEN_FLAG: report}
     db.flush()
     write_audit(

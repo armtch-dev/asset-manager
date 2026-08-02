@@ -45,6 +45,10 @@
   <div class="flex-1">
     <p class="font-semibold">Reported stolen/found via QR on {{ stolen.reported_at[:10] }}</p>
     <p class="mt-0.5 text-red-600/90 dark:text-red-400/80">A finder flagged this device from its public tag page.</p>
+    {% set contact_parts = [stolen.get('reporter_name'), stolen.get('reporter_email'), stolen.get('reporter_phone')] | select | list %}
+    {% if contact_parts %}
+    <p class="mt-0.5 text-red-600/90 dark:text-red-400/80">Reported by {{ contact_parts | join(' · ') }}</p>
+    {% endif %}
   </div>
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary shrink-0"

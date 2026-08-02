@@ -15,6 +15,7 @@
   <link rel="icon" href="/static/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <script defer src="/static/js/alpine.min.js"></script>
 </head>
 <body class="flex min-h-full items-center justify-center bg-brand-50 px-4 py-10 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
   <div class="w-full max-w-sm">
@@ -43,9 +44,22 @@
 
       <div class="mt-6 space-y-2.5">
         {% if state is none %}
-        <form method="post" action="/t/{{ asset.asset_tag }}/report">
-          <button type="submit" class="btn-danger w-full justify-center">
-            {{ icon('alert', 'h-4 w-4') }} Report as stolen or found
+        <form method="post" action="/t/{{ asset.asset_tag }}/report" x-data="{ expanded: false }" class="text-left">
+          <div x-show="expanded" class="mb-3 space-y-2">
+            <p class="text-xs text-zinc-500">
+              Optional — leave your details so the owner can reach you about this device.
+            </p>
+            <input type="text" name="reporter_name" maxlength="200" autocomplete="name"
+                   placeholder="Your name (optional)" class="input">
+            <input type="email" name="reporter_email" maxlength="200" autocomplete="email"
+                   placeholder="Your email (optional)" class="input">
+            <input type="tel" name="reporter_phone" maxlength="50" autocomplete="tel"
+                   placeholder="Your phone (optional)" class="input">
+          </div>
+          <button type="submit" class="btn-danger w-full justify-center"
+                  x-on:click="if (!expanded) { $event.preventDefault(); expanded = true }">
+            {{ icon('alert', 'h-4 w-4') }}
+            <span x-text="expanded ? 'Submit report' : 'Report as stolen or found'">Report as stolen or found</span>
           </button>
         </form>
         {% endif %}
