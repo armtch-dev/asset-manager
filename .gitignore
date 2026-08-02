@@ -23,3 +23,9 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# Local secrets — never commit
+.env
+.env.*
+*.pem
+*.key

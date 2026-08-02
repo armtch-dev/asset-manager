@@ -51,7 +51,7 @@ The bones are good: a restrained zinc-plus-blue shell, consistent card and table
 
 ### H4. Dead filters and dash-desert columns waste the table's horizontal budget
 - **Where:** assets list. "All locations" and "All companies" selects render with **zero options** (none configured); ASSIGNEE and LOCATION columns were `—` for every row pre-sync and LOCATION still is; UPDATED shows a uniform "22m ago" for all 92 rows because sync touches everything.
-- **What's wrong:** meanwhile **Model** — the field admins actually scan for ("who has the M1 Airs?") — has no column, and search matches hidden fields (model/serial) so result rows look unrelated to the query ("macbook" returns "Jennifer.KD4X2HF0H6" with nothing visible containing "macbook").
+- **What's wrong:** meanwhile **Model** — the field admins actually scan for ("who has the M1 Airs?") — has no column, and search matches hidden fields (model/serial) so result rows look unrelated to the query ("macbook" returns "Casey.KD000000XX" with nothing visible containing "macbook").
 - **Fix:** hide (or disable-with-hint "No locations yet — add in Admin → Lookups") filters whose option set is empty; add a Model column; either drop UPDATED or make it "last human edit"; when a search matches a hidden field, echo the matched value as a muted second line under the name.
 
 ### H5. The brand ramp changes hue mid-scale — the app has two identities
@@ -94,7 +94,7 @@ Bulk delete, Return, and Retire use browser `confirm()` with "(s)" pluralization
 - "Interval — every 360 min" → "every 6 hours" (integrations card).
 - Integration name renders lowercase "jumpcloud" beside the properly-cased "JumpCloud" provider label.
 - Lookups tab column "Computer type — Yes/No" is jargon for "counts as a computer?"; rename to something honest like "Computer (syncs from MDM)".
-- People sort is ASCII-case-sensitive: "it admin" sorts after "Yashesh Shah". Sort case-insensitively.
+- People sort is ASCII-case-sensitive: "it admin" sorts after "Zoe Martinez". Sort case-insensitively.
 - Person detail "Since Jul 16, 2026" — that's the import date shown as if it were tenure; label it "Added" (or hide until it means something).
 - Activity verbs: feed badge says "Sync" but row text repeats "sync · integration #1" — drop the duplicate word.
 
