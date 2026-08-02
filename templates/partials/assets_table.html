@@ -37,6 +37,7 @@
           <th class="th">Status</th>
           <th class="th">Assignee</th>
           <th class="th">Location</th>
+          <th class="th">EOL</th>
           <th class="th">Updated</th>
         </tr>
       </thead>
@@ -68,11 +69,18 @@
             {% if asset.open_assignment %}{{ asset.open_assignment.person.full_name }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
           </td>
           <td class="td text-zinc-500">{{ asset.location.name if asset.location else '—' }}</td>
+          {# Amber only while the asset is still in service — retired/disposed
+             devices past EOL are dealt with, matching the dashboard rule. #}
+          <td class="td whitespace-nowrap">
+            {% if asset.end_of_life_date %}
+            <span class="{% if asset.end_of_life_date < today() and asset.status not in ('retired', 'disposed') %}font-medium text-amber-600 dark:text-amber-400{% else %}text-zinc-500{% endif %}">{{ asset.end_of_life_date | dateformat }}</span>
+            {% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
+          </td>
           <td class="td whitespace-nowrap text-zinc-500">{{ asset.updated_at | timeago }}</td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="{{ 8 if user.role == 'admin' else 7 }}" class="px-4 py-14 text-center">
+          <td colspan="{{ 9 if user.role == 'admin' else 8 }}" class="px-4 py-14 text-center">
             <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('laptop', 'h-5 w-5') }}</span>
             <p class="text-sm text-zinc-500">No assets found.</p>
           </td>
