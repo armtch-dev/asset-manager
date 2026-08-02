@@ -13,6 +13,7 @@ class AssetStats(BaseModel):
     assigned: int
     in_stock: int
     in_repair: int
+    retired: int
     expiring_within_60_days: int
 
 
@@ -21,10 +22,17 @@ class CategoryCount(BaseModel):
     count: int
 
 
+class EndOfLifeYearCount(BaseModel):
+    year: int
+    count: int
+
+
 class DashboardStats(BaseModel):
     assets: AssetStats
     license_renewals_within_60_days: int
     assets_by_category: list[CategoryCount]
+    end_of_life_by_year: list[EndOfLifeYearCount]
+    end_of_life_overdue: int
     recent_activity: list[AuditEntryRead]
 
 

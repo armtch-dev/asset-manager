@@ -1,12 +1,13 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Asset, AuditLog, Category, License
+from app.models import Asset, AuditLog, Category, License, utcnow
 
 EXPIRY_WINDOW_DAYS = 60
 RECENT_ACTIVITY_LIMIT = 15
+EOL_FORECAST_YEARS = 5
 
 
 def dashboard_stats(db: Session) -> dict:
@@ -41,15 +42,31 @@ def dashboard_stats(db: Session) -> dict:
         select(AuditLog).order_by(AuditLog.id.desc()).limit(RECENT_ACTIVITY_LIMIT)
     ).all()
 
+    current_year = utcnow().year
+    years = range(current_year, current_year + EOL_FORECAST_YEARS)
+    eol_by_year = [
+        {
+            "year": year,
+            "count": asset_count(
+                Asset.end_of_life_date.between(date(year, 1, 1), date(year, 12, 31))
+            ),
+        }
+        for year in years
+    ]
+    eol_overdue = asset_count(Asset.end_of_life_date < date(current_year, 1, 1))
+
     return {
         "assets": {
             "total": asset_count(),
             "assigned": asset_count(Asset.status == "assigned"),
             "in_stock": asset_count(Asset.status == "in_stock"),
             "in_repair": asset_count(Asset.status == "in_repair"),
+            "retired": asset_count(Asset.status == "retired"),
             "expiring_within_60_days": expiring,
         },
         "license_renewals_within_60_days": renewals,
         "assets_by_category": [{"name": name, "count": count} for name, count in by_category],
+        "end_of_life_by_year": eol_by_year,
+        "end_of_life_overdue": eol_overdue,
         "recent_activity": list(recent),
     }
