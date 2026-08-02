@@ -4,6 +4,11 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# The SECRET_KEY shipped as a placeholder in docker-compose.yml. It signs
+# sessions and encrypts TOTP/integration secrets, so a production deployment
+# that keeps this value has a publicly-known signing key.
+PLACEHOLDER_SECRET_KEY = "change-me-to-a-long-random-string"
+
 
 def _parse_host_entry(entry: str) -> str:
     """Reduce a single ALLOWED_HOSTS entry to a bare, lowercased hostname."""
@@ -72,4 +77,10 @@ def get_settings() -> Settings:
         if settings.is_production:
             raise RuntimeError("SECRET_KEY must be set when ENVIRONMENT=production")
         settings.secret_key = secrets.token_urlsafe(32)
+    elif settings.is_production and settings.secret_key == PLACEHOLDER_SECRET_KEY:
+        raise RuntimeError(
+            "SECRET_KEY is still set to the docker-compose.yml placeholder value. "
+            "Generate a real one (e.g. `openssl rand -hex 32`) and set it before "
+            "deploying to production."
+        )
     return settings

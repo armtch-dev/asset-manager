@@ -7,8 +7,8 @@ services:
     volumes:
       - asset_data:/data
     environment:
-      # REQUIRED — do NOT deploy with the placeholder below; the app enforces
-      # that SECRET_KEY is set but cannot detect this known value.
+      # REQUIRED — do NOT deploy with the placeholder below; the app refuses
+      # to start in production with this known value.
       # Generate a real one: `openssl rand -hex 32`
       SECRET_KEY: change-me-to-a-long-random-string
       # First run creates an admin account and logs a one-time password to

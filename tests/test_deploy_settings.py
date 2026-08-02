@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.config import Settings
+from app.config import PLACEHOLDER_SECRET_KEY, Settings, get_settings
 
 
 @pytest.mark.parametrize(
@@ -55,3 +55,25 @@ def test_empty_allowed_hosts_accepts_any_host(monkeypatch):
     with TestClient(app) as client:
         resp = client.get("/api/v1/healthz", headers={"Host": "anything.example.com"})
         assert resp.status_code == 200
+
+
+def test_placeholder_secret_key_rejected_in_production(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", PLACEHOLDER_SECRET_KEY)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="placeholder"):
+            get_settings()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_placeholder_secret_key_allowed_in_development(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("SECRET_KEY", PLACEHOLDER_SECRET_KEY)
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+        assert settings.secret_key == PLACEHOLDER_SECRET_KEY
+    finally:
+        get_settings.cache_clear()
