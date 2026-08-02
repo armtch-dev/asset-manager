@@ -1,4 +1,4 @@
-{% from "partials/_macros.html" import icon, action_badge %}
+{% from "partials/_macros.html" import icon, action_badge, diff_fields %}
 <div class="space-y-6">
   <div>
     <h3 class="mb-3 text-xs font-medium uppercase tracking-wider text-zinc-500">Assignments</h3>
@@ -38,7 +38,7 @@
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm text-zinc-700 dark:text-zinc-300">{{ entry.actor.split(':', 1) | last }}</p>
           {% if entry.diff.get('after') %}
-          <p class="truncate text-xs text-zinc-500">{{ entry.diff['after'].keys() | join(', ') }}</p>
+          <p class="truncate text-xs text-zinc-500">{{ diff_fields(entry.diff) }}</p>
           {% endif %}
         </div>
         <span class="shrink-0 text-xs text-zinc-400 dark:text-zinc-500" title="{{ entry.created_at }}">{{ entry.created_at | timeago }}</span>

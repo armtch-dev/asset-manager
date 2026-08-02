@@ -16,7 +16,7 @@ from app.models import ApiToken, Category, Company, Location, User, Vendor
 from app.schemas.webhooks import WebhookCreate, WebhookUpdate
 from app.services import lookups as lookup_service
 from app.services import webhooks as webhook_service
-from app.services.audit import build_diff, list_audit, write_audit
+from app.services.audit import build_diff, entity_labels, list_audit, write_audit
 from app.services.auth import create_api_token, hash_password, reset_totp
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, actor_for
@@ -88,7 +88,8 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
         entries, total = list_audit(db, entity_type=entity_type or None, page=page,
                                     per_page=AUDIT_PER_PAGE)
         context.update(entries=entries, total=total, page=page, per_page=AUDIT_PER_PAGE,
-                       entity_type=entity_type, entity_types=AUDIT_ENTITY_TYPES)
+                       entity_type=entity_type, entity_types=AUDIT_ENTITY_TYPES,
+                       entity_labels=entity_labels(db, entries))
     return context
 
 

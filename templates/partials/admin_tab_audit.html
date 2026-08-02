@@ -1,4 +1,4 @@
-{% from "partials/_macros.html" import icon, action_badge, pagination %}
+{% from "partials/_macros.html" import icon, action_badge, pagination, entity_link, diff_fields %}
 <div id="audit-wrap">
   <div class="mb-4 flex items-center gap-3">
     <select name="entity_type" class="input w-48"
@@ -32,9 +32,9 @@
             <td class="td whitespace-nowrap text-zinc-500" title="{{ entry.created_at }}">{{ entry.created_at | timeago }}</td>
             <td class="td text-zinc-700 dark:text-zinc-300">{{ entry.actor.split(':', 1) | last }}</td>
             <td class="td">{{ action_badge(entry.action) }}</td>
-            <td class="td whitespace-nowrap text-zinc-500">{{ entry.entity_type | humanize }}{% if entry.entity_id %} <span class="font-mono text-xs">#{{ entry.entity_id }}</span>{% endif %}</td>
+            <td class="td max-w-[260px] truncate" title="{{ entry.entity_type | humanize }}{% if entry.entity_id %} #{{ entry.entity_id }}{% endif %}">{{ entity_link(entity_labels, entry) }}</td>
             <td class="td max-w-[320px] truncate text-xs text-zinc-500" title="{{ entry.diff | tojson }}">
-              {% if entry.diff.get('after') %}{{ entry.diff['after'].keys() | join(', ') }}{% else %}—{% endif %}
+              {% if entry.diff.get('after') %}{{ diff_fields(entry.diff) }}{% else %}—{% endif %}
             </td>
           </tr>
           {% else %}

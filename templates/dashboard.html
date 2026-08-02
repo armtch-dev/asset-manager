@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, action_badge, category_icon %}
+{% from "partials/_macros.html" import icon, action_badge, category_icon, entity_link %}
 
 {% block title %}Dashboard · Asset Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
@@ -10,13 +10,15 @@
   ('Assigned', stats.assets.assigned, 'users', false),
   ('In stock', stats.assets.in_stock, 'box', false),
   ('In repair', stats.assets.in_repair, 'settings', false),
-  ('Warranty / EOL ≤ 60d', stats.assets.expiring_within_60_days, 'clock', true),
+  ('Warranty ≤ 60d', stats.assets.expiring_within_60_days, 'clock', true),
   ('Renewals ≤ 60d', stats.license_renewals_within_60_days, 'key', true),
 ] %}
 <div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
   {% for label, value, icon_name, warn in cards %}
   <div class="card p-4">
-    <div class="flex items-center justify-between">
+    {# min-h keeps a two-line label from pushing its number below the other
+       cards' baseline — all six numbers stay on one row. #}
+    <div class="flex min-h-[2rem] items-center justify-between">
       <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{{ label }}</p>
       <span class="{% if warn %}text-amber-500 dark:text-amber-400{% else %}text-brand-400 dark:text-brand-300{% endif %}">{{ icon(icon_name, 'h-4 w-4') }}</span>
     </div>
@@ -26,7 +28,9 @@
 </div>
 
 <div class="mt-6 grid gap-6 lg:grid-cols-2">
-  <div class="card">
+  {# self-start: the chart card hugs its rows instead of being stretched to the
+     height of the (usually longer) activity feed next to it. #}
+  <div class="card self-start">
     <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
       <h2 class="text-sm font-semibold">Assets by category</h2>
     </div>
@@ -38,7 +42,7 @@
           <span class="font-mono text-zinc-500">{{ row.count }}</span>
         </div>
         <div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-          <div class="h-full rounded-full bg-brand-400/90"
+          <div class="h-full rounded-full bg-brand-500 dark:bg-brand-400"
                style="width: {{ ((row.count / max_category * 100) if max_category else 0) | round(1) }}%"></div>
         </div>
       </div>
@@ -58,9 +62,11 @@
         {{ action_badge(entry.action) }}
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm text-zinc-700 dark:text-zinc-300">
-            <span class="font-medium">{{ entry.actor.split(':', 1) | last }}</span>
+            {# System sync entries already read "Sync" in the badge, so the actor
+               ("sync") is dropped and only the integration name is shown. #}
+            {% if entry.action != 'sync' %}<span class="font-medium">{{ entry.actor.split(':', 1) | last }}</span>
             <span class="text-zinc-500">&middot;</span>
-            {{ entry.entity_type | humanize | lower }}{% if entry.entity_id %} <span class="font-mono text-xs text-zinc-500">#{{ entry.entity_id }}</span>{% endif %}
+            {% endif %}{{ entity_link(entity_labels, entry) }}
           </p>
         </div>
         <span class="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{{ entry.created_at | timeago }}</span>

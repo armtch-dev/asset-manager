@@ -325,3 +325,42 @@ def test_audit_tab_filter_carries_hx_sync(web_admin):
     body = response.text
     assert 'hx-sync="#audit-wrap:replace"' in body
     assert 'id="audit-spinner"' in body
+
+
+def _web_asset(web_admin, db, name: str) -> int:
+    """Create an asset through the web form and return its id."""
+    category_id = db.scalar(select(Category.id).where(Category.name == "Laptop"))
+    response = web_admin.post(
+        "/assets/new",
+        data={"name": name, "category_id": str(category_id), "status": "in_stock",
+              "currency": "USD"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    return int(response.headers["location"].rsplit("/", 1)[1])
+
+
+def test_audit_tab_shows_entity_names_and_humanized_fields(web_admin, db):
+    asset_id = _web_asset(web_admin, db, "Audited Laptop")
+    category_id = db.scalar(select(Category.id).where(Category.name == "Laptop"))
+    web_admin.post(
+        f"/assets/{asset_id}/edit",
+        data={"name": "Audited Laptop", "category_id": str(category_id),
+              "status": "in_repair", "currency": "USD"},
+        follow_redirects=False,
+    )
+
+    body = web_admin.get("/admin/tabs/audit").text
+    assert f'href="/assets/{asset_id}"' in body  # entity column links the asset
+    assert "Audited Laptop" in body  # ...by name, not "Asset #<id>"
+    assert "Status" in body  # 'status' humanized in the Changes column
+    assert f'#{asset_id}</span>' not in body
+
+
+def test_dashboard_activity_links_entities_and_labels(web_admin, db):
+    asset_id = _web_asset(web_admin, db, "Dashboard Laptop")
+    body = web_admin.get("/").text
+    assert "Dashboard Laptop" in body
+    assert f'href="/assets/{asset_id}"' in body
+    assert "Warranty ≤ 60d" in body
+    assert "Warranty / EOL" not in body

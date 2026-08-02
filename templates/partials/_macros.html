@@ -116,6 +116,26 @@
 {{ soft_badge(ACTION_COLORS.get(action, 'zinc'), action | humanize) }}
 {%- endmacro %}
 
+{# Audit entity as a human name (linked when the row still has a page).
+   `labels` is the (entity_type, entity_id) -> {label, url} map built by
+   app.services.audit.entity_labels; entries with no entity_id, and types with
+   no resolver, degrade to the humanized entity type / "Asset #9" text. #}
+{% macro entity_link(labels, entry) -%}
+{%- set info = labels.get((entry.entity_type, entry.entity_id)) if entry.entity_id else none -%}
+{%- if info and info.url -%}
+<a href="{{ info.url }}" class="font-medium hover:underline">{{ info.label }}</a>
+{%- elif info -%}
+<span class="font-medium">{{ info.label }}</span>
+{%- else -%}
+{{ entry.entity_type | humanize }}
+{%- endif -%}
+{%- endmacro %}
+
+{# Changed field names from an audit diff, humanized: "Status, Assigned To". #}
+{% macro diff_fields(diff) -%}
+{{ diff.get('after', {}).keys() | map('humanize') | join(', ') }}
+{%- endmacro %}
+
 {% macro role_badge(role) -%}
 {{ soft_badge('violet' if role == 'admin' else 'zinc', role | humanize) }}
 {%- endmacro %}
