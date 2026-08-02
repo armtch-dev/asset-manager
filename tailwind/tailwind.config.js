@@ -15,6 +15,7 @@ module.exports = {
         // saturating toward a "brandier" blue.
         //
         // step  hex      OKLCH  L     C      h      HSL hue
+        //   25  #F5FDFD        0.988  0.008  197.0  180.0  (blend white↔50, 65% white)
         //   50  #E0FBFC        0.969  0.028  199.4  182.1  (fixed — pale cyan)
         //  100  #C2DFE3        0.884  0.031  206.7  187.3  (fixed — light blue-gray)
         //  200  #AFC9D2        0.819  0.031  220.7  195.4  (blend 100↔300)
@@ -29,8 +30,17 @@ module.exports = {
         // 700 on 100 = 9.41:1 (active nav), 300 on zinc-900 = 8.20:1,
         // 400 on zinc-900 = 5.27:1 — all >= AA 4.5:1. Focus ring brand-500 vs
         // white gap = 5.52:1 (>= 3:1 non-text). OKLCH lightness and WCAG
-        // luminance are strictly monotone 50→700.
+        // luminance are strictly monotone 25→700.
+        // On brand-25: 700 = 12.80:1, 600 = 8.36:1, zinc-900 = 17.17:1.
+        // brand-25 vs white is only 1.03:1, so white cards sitting on the page
+        // wash must carry their own border (border-zinc-200) to read as cards.
         brand: {
+          // Derived (blend white↔50): the page canvas. Exists so full-bleed
+          // page backgrounds carry only a hint of brand (okC 0.008, ~30% of
+          // 50's chroma) and stop competing with the low-chroma slate chrome
+          // (600/700 buttons + nav); brand-50 stays reserved for component
+          // fills/tints — chips, hover states, selected rows, drop targets.
+          25: "#F5FDFD",
           50: "#E0FBFC", // pale cyan
           100: "#C2DFE3", // light blue-gray
           200: "#AFC9D2", // OKLCH midpoint of 100 and 300
