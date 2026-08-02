@@ -28,7 +28,11 @@
   </dl>
   <p class="mt-4 flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
     {{ icon('refresh', 'h-3 w-3') }}
+    {% if asset.source == 'manual' %}
+    Manually entered &middot; {{ detail.updated_at | timeago }}
+    {% else %}
     Synced from {{ asset.source | humanize }} &middot; {{ detail.updated_at | timeago }}
+    {% endif %}
   </p>
 </div>
 {% else %}

@@ -45,7 +45,7 @@
           <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ u.email }}{% if u.id == user.id %} <span class="text-xs text-zinc-400">(you)</span>{% endif %}</td>
           <td class="td">{{ role_badge(u.role) }}</td>
           <td class="td">{% if u.is_active %}{{ soft_badge('emerald', 'Active') }}{% else %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}</td>
-          <td class="td text-zinc-500">{{ u.created_at | dateformat }}</td>
+          <td class="td text-zinc-500">{{ u.created_at | timeago }}</td>
           <td class="td text-right">
             <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
               {% if u.id != user.id %}

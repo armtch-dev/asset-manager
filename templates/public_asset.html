@@ -33,7 +33,7 @@
       {% endif %}
 
       <p class="text-base font-medium text-zinc-900 dark:text-zinc-100">
-        This device is owned by {{ owner }}.
+        This device is owned by {{ owner }}{% if not owner.endswith('.') %}.{% endif %}
       </p>
       <p class="mt-3 font-mono text-sm text-zinc-500">{{ asset.asset_tag }}</p>
       <p class="mt-4 text-sm text-zinc-500">

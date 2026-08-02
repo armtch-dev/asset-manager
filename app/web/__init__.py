@@ -67,6 +67,29 @@ def humanize(value: str | None) -> str:
     return value.replace("_", " ").title()
 
 
+def duration(minutes: int) -> str:
+    """Format duration in minutes as human-readable string.
+
+    Examples: 45 -> "45 min", 60 -> "1 hour", 120 -> "2 hours",
+    1440 -> "1 day", 2880 -> "2 days"
+    """
+    if minutes < 60:
+        return f"{minutes} min"
+
+    hours = minutes / 60
+    if hours == int(hours):
+        hours = int(hours)
+        return "1 hour" if hours == 1 else f"{hours} hours"
+
+    days = minutes / 1440
+    if days == int(days):
+        days = int(days)
+        return "1 day" if days == 1 else f"{days} days"
+
+    # Fallback for non-standard intervals
+    return f"{minutes} min"
+
+
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals.update(
     app_version=app_version(),
@@ -88,4 +111,5 @@ templates.env.filters.update(
     dateformat=dateformat,
     money=money,
     humanize=humanize,
+    duration=duration,
 )
