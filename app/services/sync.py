@@ -21,7 +21,10 @@ non-destructive:
   asset has no open assignment and the bound person exists and is active. The
   sync never auto-returns, never reassigns over an open assignment (logged when
   the upstream binding points elsewhere) and never unassigns when the upstream
-  binding disappears: offboarding returns are a human decision.
+  binding disappears: offboarding returns are a human decision. Admins can
+  detach a single asset from its upstream binding for good with the
+  ``assignment_sync_ignored`` custom field (see
+  ``ASSIGNMENT_SYNC_IGNORED_FLAG``).
 
 ``run_sync`` executes synchronously in the caller's session; the API layer uses
 ``create_run`` + ``execute_run`` so the run id can be returned immediately (202)
@@ -61,6 +64,14 @@ logger = logging.getLogger(__name__)
 MISSING_UPSTREAM_FLAG = "missing_upstream"
 SYNCED_HINT_FIELD = "synced_category_hint"
 
+#: Per-asset opt-out from upstream device->user bindings. Set truthy (via
+#: ``services.assets.set_assignment_sync_ignored``) the engine leaves this
+#: asset's assignment entirely to humans: the binding is skipped even when the
+#: asset has no open assignment, so a deliberate manual return/reassignment is
+#: not re-created on the next run. Governs assignment only — upserts and the
+#: missing-upstream reconcile are unaffected.
+ASSIGNMENT_SYNC_IGNORED_FLAG = "assignment_sync_ignored"
+
 #: Hints whose auto-created categories count as computers; anything else
 #: ("Mobile Phone", "Tablet", ...) auto-creates with ``is_computer=False``.
 COMPUTER_HINTS = ("Laptop", "Desktop", "Server")
@@ -70,6 +81,15 @@ _SYSTEM_ACTOR = Actor(kind="system", id=0, label="sync", role="admin")
 #: Human-facing provider names for assignment notes ("Synced from JumpCloud
 #: device binding"); unknown providers fall back to the raw provider key.
 _PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Intune"}
+
+
+def provider_label(provider: str) -> str:
+    """Human-facing name for a provider key ("jumpcloud" -> "JumpCloud").
+
+    Shared by the assignment note written here and the web UI's assignment-sync
+    control; unknown providers fall back to the raw key.
+    """
+    return _PROVIDER_LABELS.get(provider, provider)
 
 #: Log line appended to runs finalized by ``finalize_stale_runs``.
 INTERRUPTED_LOG_LINE = (
@@ -397,8 +417,14 @@ def _sync_assignment(
 ) -> None:
     """Turn an upstream device->user binding into an assignment — create-only.
 
-    An assignment is created ONLY when the asset has no open assignment and the
-    bound person exists and is active (same mechanics as the API assign flow via
+    An asset flagged with ``ASSIGNMENT_SYNC_IGNORED_FLAG`` opts out of this
+    phase entirely: without it, every run re-creates the assignment as soon as
+    the asset has no open assignment, so an admin's deliberate return or
+    reassignment would be undone on the next run.
+
+    Otherwise an assignment is created ONLY when the asset has no open
+    assignment and the bound person exists and is active (same mechanics as the
+    API assign flow via
     ``services.assets.apply_assignment``: status flips to ``assigned``, audit
     entry with actor "sync"). Everything else is a logged skip: the sync never
     auto-returns, never reassigns over an open assignment — even to a different
@@ -409,6 +435,12 @@ def _sync_assignment(
     """
     asset = assets.by_external_id.get(device.external_id)
     if asset is None:  # defensive: the device upsert phase always registers it
+        return
+    if (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED_FLAG):
+        lines.append(
+            f"asset {asset.asset_tag} upstream binding ignored "
+            "(assignment sync disabled for this asset)"
+        )
         return
     person = people.by_external_id.get(device.assigned_user_external_id)
     open_assignment = asset.open_assignment
@@ -439,7 +471,7 @@ def _sync_assignment(
             f"assignment to {person.email} skipped"
         )
         return
-    label = _PROVIDER_LABELS.get(provider, provider)
+    label = provider_label(provider)
     apply_assignment(
         db, asset, person, f"Synced from {label} device binding", _SYSTEM_ACTOR
     )

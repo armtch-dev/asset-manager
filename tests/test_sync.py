@@ -27,9 +27,20 @@ from app.models import (
     utcnow,
 )
 from app.services import sync as sync_module
-from app.services.sync import INTERRUPTED_LOG_LINE, finalize_stale_runs, run_sync
+from app.services.assets import assign_asset, return_asset, set_assignment_sync_ignored
+from app.services.auth import Actor
+from app.services.sync import (
+    ASSIGNMENT_SYNC_IGNORED_FLAG,
+    INTERRUPTED_LOG_LINE,
+    finalize_stale_runs,
+    run_sync,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _admin_actor() -> Actor:
+    return Actor(kind="user", id=1, label="admin@test.local", role="admin")
 
 
 def load_fixture(name: str):
@@ -1048,6 +1059,151 @@ def test_sync_leaves_open_assignment_when_upstream_binding_disappears(
     assignment = asset.open_assignment
     assert assignment is not None
     assert assignment.returned_at is None
+
+
+# --- Sync engine: per-asset assignment opt-out -------------------------------------
+#
+# Without the flag every run re-creates the assignment as soon as the asset has
+# no open one, so an admin's deliberate return would be undone on the next run.
+
+
+def test_sync_skips_binding_for_assignment_sync_ignored_asset(db, fake_connector, integration):
+    asset = synced_asset(db, "Laptop", {ASSIGNMENT_SYNC_IGNORED_FLAG: True})
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert (
+        f"asset {asset.asset_tag} upstream binding ignored "
+        "(assignment sync disabled for this asset)"
+    ) in run.log
+    assert db.scalars(select(Assignment)).all() == []
+    db.refresh(asset)
+    assert asset.status == "in_stock"
+    # Assignment only: the rest of the sync still updated the asset.
+    assert asset.name == "test-laptop"
+
+
+def test_manual_return_of_flagged_asset_is_not_undone_by_next_sync(
+    db, fake_connector, integration
+):
+    """The reported gap: return an asset by hand, and the sync re-assigns it."""
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+    run_sync(db, integration)
+    asset = db.scalar(select(Asset).where(Asset.external_id == "dev-1"))
+
+    # An admin detaches the asset, then returns it manually.
+    set_assignment_sync_ignored(db, asset.id, True, _admin_actor())
+    return_asset(db, asset.id, _admin_actor())
+
+    run = run_sync(db, integration)
+
+    db.refresh(asset)
+    assert asset.status == "in_stock"  # stays returned
+    assert asset.open_assignment is None
+    assert f"asset {asset.asset_tag} upstream binding ignored" in run.log
+    assert "assigned to ada@example.com" not in run.log
+
+
+def test_flag_does_not_block_manual_assign_and_return(db, fake_connector, integration):
+    asset = synced_asset(db, "Laptop", {ASSIGNMENT_SYNC_IGNORED_FLAG: True})
+    person = Person(full_name="Bob Stone", email="bob@example.com")
+    db.add(person)
+    db.commit()
+
+    assign_asset(db, asset.id, person.id, "hand-carried", _admin_actor())
+    db.refresh(asset)
+    assert asset.status == "assigned"
+    assert asset.open_assignment.person_id == person.id
+
+    return_asset(db, asset.id, _admin_actor())
+    db.refresh(asset)
+    assert asset.status == "in_stock"
+    assert asset.open_assignment is None
+
+
+def test_unflagged_assets_are_unaffected_by_the_opt_out(db, fake_connector, integration):
+    # Two devices, only the first detached: the second still syncs its binding.
+    flagged = synced_asset(db, "Laptop", {ASSIGNMENT_SYNC_IGNORED_FLAG: True})
+    fake_connector.users = [make_user(), make_user(external_id="u-2", email="bob@example.com")]
+    fake_connector.devices = [
+        make_device(assigned_user_external_id="u-1"),
+        make_device(external_id="dev-2", serial_number="SN-002", assigned_user_external_id="u-2"),
+    ]
+
+    run = run_sync(db, integration)
+
+    other = db.scalar(select(Asset).where(Asset.external_id == "dev-2"))
+    assert other.status == "assigned"
+    assert other.open_assignment.person.email == "bob@example.com"
+    db.refresh(flagged)
+    assert flagged.open_assignment is None
+    assert f"asset {other.asset_tag} assigned to bob@example.com" in run.log
+
+
+def test_reconcile_still_flags_missing_upstream_when_assignment_sync_ignored(
+    db, fake_connector, integration
+):
+    """The opt-out governs assignment only — other phases are untouched."""
+    asset = synced_asset(db, "Laptop", {ASSIGNMENT_SYNC_IGNORED_FLAG: True})
+    fake_connector.devices = []  # the device is gone upstream
+
+    run_sync(db, integration)
+
+    db.refresh(asset)
+    assert asset.custom_fields["missing_upstream"] is True
+    assert asset.custom_fields[ASSIGNMENT_SYNC_IGNORED_FLAG] is True  # preserved
+
+
+# --- Service layer: set_assignment_sync_ignored -------------------------------------
+
+
+def _audit_updates(db, asset_id: int) -> list[AuditLog]:
+    return list(
+        db.scalars(
+            select(AuditLog).where(
+                AuditLog.entity_type == "asset",
+                AuditLog.entity_id == asset_id,
+                AuditLog.action == "update",
+            )
+        ).all()
+    )
+
+
+def test_set_assignment_sync_ignored_toggles_and_audits(db, fake_connector, integration):
+    asset = synced_asset(db, "Laptop")
+
+    set_assignment_sync_ignored(db, asset.id, True, _admin_actor())
+    db.refresh(asset)
+    assert asset.custom_fields[ASSIGNMENT_SYNC_IGNORED_FLAG] is True
+    entries = _audit_updates(db, asset.id)
+    assert len(entries) == 1
+    assert entries[0].diff == {
+        "before": {ASSIGNMENT_SYNC_IGNORED_FLAG: False},
+        "after": {ASSIGNMENT_SYNC_IGNORED_FLAG: True},
+    }
+
+    set_assignment_sync_ignored(db, asset.id, False, _admin_actor())
+    db.refresh(asset)
+    # Clearing removes the key outright rather than storing False.
+    assert ASSIGNMENT_SYNC_IGNORED_FLAG not in asset.custom_fields
+    assert len(_audit_updates(db, asset.id)) == 2
+
+
+def test_set_assignment_sync_ignored_is_idempotent(db, fake_connector, integration):
+    asset = synced_asset(db, "Laptop", {"synced_category_hint": "Laptop"})
+
+    set_assignment_sync_ignored(db, asset.id, False, _admin_actor())  # already off
+    assert _audit_updates(db, asset.id) == []
+
+    set_assignment_sync_ignored(db, asset.id, True, _admin_actor())
+    set_assignment_sync_ignored(db, asset.id, True, _admin_actor())  # no-op
+    assert len(_audit_updates(db, asset.id)) == 1
+    db.refresh(asset)
+    assert asset.custom_fields["synced_category_hint"] == "Laptop"  # other keys kept
 
 
 def test_connector_error_marks_run_error_without_raising(db, fake_connector, integration):

@@ -24,7 +24,8 @@ by the same process on a single port (8080); there is no separate frontend servi
   thumbnails).
 - **Directory & MDM sync** — pull devices and users from JumpCloud (including Apple MDM
   enrichment for phones/tablets) and Microsoft Intune. One-way and non-destructive:
-  manual data is never overwritten and nothing is auto-deleted.
+  manual data is never overwritten and nothing is auto-deleted. Any synced asset can be
+  detached from its connector's device→user binding so its assignment is managed by hand.
 - **CSV imports** — bulk-import assets, people, and software licenses with all-or-nothing
   validation and per-row error reports.
 - **Webhook notifications** — JSON events for n8n or any endpoint (assets, people,

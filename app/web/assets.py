@@ -17,6 +17,7 @@ from app.services import attachments as attachments_service
 from app.services import lookups
 from app.services.audit import build_diff, write_audit
 from app.services.people import list_people
+from app.services.sync import provider_label
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import form_to_dict, validate
@@ -25,6 +26,9 @@ router = APIRouter(prefix="/assets")
 
 #: custom_fields key set by the public QR report page (app.web.public).
 STOLEN_FLAG = "stolen_report"
+
+#: Form values the Detach/Re-attach control can submit for its boolean.
+_TRUTHY_FORM_VALUES = ("true", "1", "on", "yes")
 
 
 def _qr_svg(data: str) -> str:
@@ -310,6 +314,9 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
             "user": user,
             "active_nav": "assets",
             "asset": asset,
+            # Only meaningful for connector-synced assets; the template hides the
+            # assignment-sync control entirely when the source is "manual".
+            "provider_label": provider_label(asset.source),
             **_history_context(db, asset_id),
         },
     )
@@ -465,6 +472,28 @@ def _action_error(request: Request, exc: HTTPException) -> Response:
 def return_submit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
     try:
         service.return_asset(db, asset_id, actor_for(user))
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
+@router.post("/{asset_id}/assignment-sync")
+def assignment_sync_submit(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    ignored: Annotated[str, Form()] = "false",
+) -> Response:
+    """Detach/Re-attach the asset's assignment from its connector binding.
+
+    The detail page's two buttons post this with ``hx-vals`` (``"true"`` /
+    ``"false"``); anything unrecognized re-attaches, the safer default.
+    """
+    try:
+        service.set_assignment_sync_ignored(
+            db, asset_id, ignored.strip().lower() in _TRUTHY_FORM_VALUES, actor_for(user)
+        )
     except HTTPException as exc:
         return _action_error(request, exc)
     return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})

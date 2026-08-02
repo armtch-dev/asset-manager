@@ -30,6 +30,12 @@ from app.services.webhooks import emit
 # category as a user override and never auto-reverts it (see sync._maybe_correct_category).
 SYNCED_CATEGORY_HINT = "synced_category_hint"
 
+# Mirror of app.services.sync.ASSIGNMENT_SYNC_IGNORED_FLAG, duplicated for the same
+# reason as above. Truthy on an asset means the sync engine skips its upstream
+# device->user binding entirely, so a manual return/reassignment sticks instead of
+# being re-created on the next run (see sync._sync_assignment).
+ASSIGNMENT_SYNC_IGNORED = "assignment_sync_ignored"
+
 SORTABLE_COLUMNS = {
     "updated_at": Asset.updated_at,
     "created_at": Asset.created_at,
@@ -337,6 +343,39 @@ def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
     asset = get_asset(db, asset.id)
     emit("asset.returned", AssetRead.from_model(asset).model_dump(mode="json"))
     return asset
+
+
+def set_assignment_sync_ignored(
+    db: Session, asset_id: int, ignored: bool, actor: Actor
+) -> Asset:
+    """Detach (or re-attach) an asset's assignment from its connector binding.
+
+    With the flag set the sync engine skips this asset's upstream device->user
+    binding, so a deliberate manual return or reassignment is no longer undone
+    on the next run. Clearing it removes the key outright (rather than storing
+    ``False``), matching how :func:`bulk_update` strips ``SYNCED_CATEGORY_HINT``.
+
+    Idempotent: setting the value the asset already has writes no audit entry
+    and no row. Emits no webhook — this is asset configuration, not a lifecycle
+    event. Works on any asset; it is simply inert on manual ones, which have no
+    upstream binding.
+    """
+    asset = get_asset(db, asset_id)
+    fields = dict(asset.custom_fields or {})
+    current = bool(fields.get(ASSIGNMENT_SYNC_IGNORED))
+    if current == ignored:
+        return asset
+    if ignored:
+        fields[ASSIGNMENT_SYNC_IGNORED] = True
+    else:
+        fields.pop(ASSIGNMENT_SYNC_IGNORED, None)
+    asset.custom_fields = fields
+    write_audit(
+        db, actor, "update", "asset", asset.id,
+        build_diff({ASSIGNMENT_SYNC_IGNORED: current}, {ASSIGNMENT_SYNC_IGNORED: ignored}),
+    )
+    db.commit()
+    return get_asset(db, asset.id)
 
 
 # --- Bulk actions ----------------------------------------------------------------

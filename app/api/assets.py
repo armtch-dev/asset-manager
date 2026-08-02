@@ -9,6 +9,7 @@ from app.schemas.assets import (
     AssetStatus,
     AssetUpdate,
     AssignmentRead,
+    AssignmentSyncRequest,
     AssignRequest,
     BulkAssignRequest,
     BulkAssignResult,
@@ -133,6 +134,17 @@ def assign_asset(
 @router.post("/{asset_id}/return", response_model=AssetRead)
 def return_asset(asset_id: int, db: DbSession, actor: AdminActor) -> AssetRead:
     return AssetRead.from_model(service.return_asset(db, asset_id, actor))
+
+
+@router.post("/{asset_id}/assignment-sync", response_model=AssetRead)
+def set_assignment_sync(
+    asset_id: int, payload: AssignmentSyncRequest, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    """Detach ({"ignored": true}) or re-attach this asset's assignment from the
+    connector binding; mirrors the Detach/Re-attach control on the detail page."""
+    return AssetRead.from_model(
+        service.set_assignment_sync_ignored(db, asset_id, payload.ignored, actor)
+    )
 
 
 @router.get("/{asset_id}/history", response_model=AssetHistory)

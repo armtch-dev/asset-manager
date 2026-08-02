@@ -138,6 +138,12 @@ class AssignRequest(BaseModel):
     note: str | None = None
 
 
+class AssignmentSyncRequest(BaseModel):
+    """``True`` detaches the asset's assignment from its connector binding."""
+
+    ignored: bool
+
+
 class AssignmentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

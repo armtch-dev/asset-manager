@@ -1,11 +1,34 @@
 import re
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.models import Asset
+from app.main import app
+from app.models import Asset, User
+from app.services.auth import hash_password
 from tests.helpers import create_asset, create_person
 
 TAG_RE = re.compile(r"^AT-[0-9A-F]{8}$")
+
+
+def _web_viewer_client(db) -> TestClient:
+    """Session-cookie client for a viewer, for server-rendered page assertions."""
+    db.add(
+        User(
+            email="assets-viewer@test.local",
+            password_hash=hash_password("viewer-pw"),
+            role="viewer",
+        )
+    )
+    db.commit()
+    viewer = TestClient(app)
+    response = viewer.post(
+        "/login",
+        data={"email": "assets-viewer@test.local", "password": "viewer-pw"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    return viewer
 
 
 def _lookup_id(admin_client, prefix: str, name: str) -> int:
@@ -246,3 +269,112 @@ def test_viewer_can_read_but_not_mutate(admin_client, viewer_client):
     assert forbidden.headers["content-type"] == "application/problem+json"
     assert viewer_client.patch(f"/api/v1/assets/{asset['id']}", json={"name": "N"}).status_code == 403
     assert viewer_client.delete(f"/api/v1/assets/{asset['id']}").status_code == 403
+
+
+# --- Assignment sync opt-out (API + detail page control) ---------------------------
+#
+# Synced assets follow the connector's device->user binding; detaching one hands
+# its assignment to humans for good (see app.services.sync._sync_assignment).
+
+
+def _synced_asset(admin_client, db, source: str = "jumpcloud") -> dict:
+    """An asset that looks like a connector created it."""
+    created = create_asset(admin_client)
+    row = db.get(Asset, created["id"])
+    row.source = source
+    row.external_id = "dev-1"
+    db.commit()
+    return created
+
+
+def test_assignment_sync_endpoint_sets_and_clears_flag(admin_client, db):
+    asset = _synced_asset(admin_client, db)
+
+    response = admin_client.post(
+        f"/api/v1/assets/{asset['id']}/assignment-sync", json={"ignored": True}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["custom_fields"]["assignment_sync_ignored"] is True
+
+    cleared = admin_client.post(
+        f"/api/v1/assets/{asset['id']}/assignment-sync", json={"ignored": False}
+    )
+    assert cleared.status_code == 200
+    assert "assignment_sync_ignored" not in cleared.json()["custom_fields"]
+
+
+def test_assignment_sync_endpoint_404s_for_unknown_asset(admin_client):
+    response = admin_client.post("/api/v1/assets/9999/assignment-sync", json={"ignored": True})
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+
+
+def test_assignment_sync_endpoint_forbidden_for_viewer(admin_client, viewer_client, db):
+    asset = _synced_asset(admin_client, db)
+    response = viewer_client.post(
+        f"/api/v1/assets/{asset['id']}/assignment-sync", json={"ignored": True}
+    )
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/problem+json"
+
+
+def test_patch_custom_fields_can_clobber_the_flag(admin_client, db):
+    """Documented interaction: PATCH replaces custom_fields wholesale (last write
+    wins), so it can both set and drop the engine-owned key."""
+    asset = _synced_asset(admin_client, db)
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assignment-sync", json={"ignored": True})
+
+    patched = admin_client.patch(
+        f"/api/v1/assets/{asset['id']}", json={"custom_fields": {"rack": "B2"}}
+    )
+    assert patched.status_code == 200
+    assert "assignment_sync_ignored" not in patched.json()["custom_fields"]
+
+
+def test_detail_page_shows_assignment_sync_control_for_synced_asset(admin_client, db):
+    asset = _synced_asset(admin_client, db)
+
+    detail = admin_client.get(f"/assets/{asset['id']}")
+    assert detail.status_code == 200
+    assert "Assignment follows JumpCloud" in detail.text
+    assert "Detach" in detail.text
+    assert f"/assets/{asset['id']}/assignment-sync" in detail.text
+
+    admin_client.post(f"/api/v1/assets/{asset['id']}/assignment-sync", json={"ignored": True})
+    detached = admin_client.get(f"/assets/{asset['id']}")
+    assert "Assignment sync off — managed manually here" in detached.text
+    assert "Re-attach" in detached.text
+
+
+def test_detail_page_hides_assignment_sync_control_for_manual_asset(admin_client):
+    asset = create_asset(admin_client)
+
+    detail = admin_client.get(f"/assets/{asset['id']}")
+    assert detail.status_code == 200
+    assert "Assignment sync" not in detail.text
+    assert "assignment-sync" not in detail.text
+
+
+def test_web_detach_action_redirects_and_persists(admin_client, db):
+    asset = _synced_asset(admin_client, db, source="intune")
+
+    response = admin_client.post(
+        f"/assets/{asset['id']}/assignment-sync", data={"ignored": "true"}
+    )
+    assert response.status_code == 200
+    assert response.headers["HX-Redirect"] == f"/assets/{asset['id']}"
+
+    row = db.get(Asset, asset["id"])
+    db.refresh(row)
+    assert row.custom_fields["assignment_sync_ignored"] is True
+    assert "Assignment follows Intune" not in admin_client.get(f"/assets/{asset['id']}").text
+
+
+def test_viewer_sees_assignment_sync_state_without_action(admin_client, db):
+    asset = _synced_asset(admin_client, db)
+    viewer = _web_viewer_client(db)
+
+    detail = viewer.get(f"/assets/{asset['id']}")
+    assert detail.status_code == 200
+    assert "Assignment follows JumpCloud" in detail.text
+    assert "assignment-sync" not in detail.text  # no admin control

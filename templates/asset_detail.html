@@ -104,6 +104,38 @@
       <p class="mt-0.5 text-xs text-zinc-500">since {{ asset.open_assignment.assigned_at | dateformat }}</p>
     </div>
     {% endif %}
+    {# Connector-synced assets only: manual assets have no upstream binding to detach from. #}
+    {% if asset.source != 'manual' %}
+    {% set assignment_detached = (asset.custom_fields or {}).get('assignment_sync_ignored') %}
+    <div class="card p-5">
+      <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Assignment sync</p>
+      {% if assignment_detached %}
+      <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+        Assignment sync off — managed manually here
+      </p>
+      <p class="mt-2 text-xs text-zinc-500">{{ provider_label }} device bindings no longer change who holds this asset.</p>
+      {% if user.role == 'admin' %}
+      <button type="button" class="btn-secondary mt-3"
+              hx-post="/assets/{{ asset.id }}/assignment-sync" hx-vals='{"ignored": "false"}'
+              hx-target="#page-alert" hx-swap="innerHTML"
+              hx-confirm="Let {{ provider_label }} manage the assignment of {{ asset.asset_tag }} again?">
+        <span class="spinner htmx-indicator"></span>{{ icon('refresh', 'h-4 w-4') }} Re-attach
+      </button>
+      {% endif %}
+      {% else %}
+      <p class="mt-2 text-sm text-zinc-700 dark:text-zinc-300">Assignment follows {{ provider_label }}</p>
+      <p class="mt-1 text-xs text-zinc-500">Each sync re-creates the assignment from the upstream device binding.</p>
+      {% if user.role == 'admin' %}
+      <button type="button" class="btn-secondary mt-3"
+              hx-post="/assets/{{ asset.id }}/assignment-sync" hx-vals='{"ignored": "true"}'
+              hx-target="#page-alert" hx-swap="innerHTML"
+              hx-confirm="Manage the assignment of {{ asset.asset_tag }} manually? {{ provider_label }} bindings will be ignored for this asset.">
+        <span class="spinner htmx-indicator"></span>{{ icon('undo', 'h-4 w-4') }} Detach
+      </button>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 
   <div class="card" x-data="{ tab: 'history' }">
