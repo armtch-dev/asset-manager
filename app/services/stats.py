@@ -18,11 +18,16 @@ def dashboard_stats(db: Session) -> dict:
     def asset_count(*conditions) -> int:
         return db.scalar(select(func.count(Asset.id)).where(live, *conditions)) or 0
 
+    # Warranty/EOL stats are "needs replacement attention" numbers: assets whose
+    # lifecycle already ended (retired/disposed) never contribute to them.
+    lifecycle_active = Asset.status.notin_(("retired", "disposed"))
+
     expiring = asset_count(
+        lifecycle_active,
         or_(
             Asset.warranty_expires.between(today, horizon),
             Asset.end_of_life_date.between(today, horizon),
-        )
+        ),
     )
     renewals = db.scalar(
         select(func.count(License.id)).where(
@@ -48,12 +53,15 @@ def dashboard_stats(db: Session) -> dict:
         {
             "year": year,
             "count": asset_count(
-                Asset.end_of_life_date.between(date(year, 1, 1), date(year, 12, 31))
+                lifecycle_active,
+                Asset.end_of_life_date.between(date(year, 1, 1), date(year, 12, 31)),
             ),
         }
         for year in years
     ]
-    eol_overdue = asset_count(Asset.end_of_life_date < date(current_year, 1, 1))
+    eol_overdue = asset_count(
+        lifecycle_active, Asset.end_of_life_date < date(current_year, 1, 1)
+    )
 
     return {
         "assets": {

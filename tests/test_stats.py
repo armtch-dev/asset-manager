@@ -77,3 +77,26 @@ def test_end_of_life_by_year_buckets_and_overdue(admin_client):
     # a year beyond the 5-year forecast window is excluded entirely
     assert (this_year + 5) not in by_year
     assert body["end_of_life_overdue"] == 1
+
+
+def test_lifecycle_ended_assets_excluded_from_eol_and_expiry_stats(admin_client):
+    this_year = date.today().year
+    past = str(date(this_year - 1, 6, 1))
+    soon = str(date.today())
+    # Retired/disposed assets never contribute to attention numbers.
+    retired = create_asset(
+        admin_client, name="RetiredPastEol", end_of_life_date=past, warranty_expires=soon
+    )
+    admin_client.patch(f"/api/v1/assets/{retired['id']}", json={"status": "retired"})
+    disposed = create_asset(
+        admin_client, name="DisposedThisYear",
+        end_of_life_date=str(date(this_year, 12, 1)),
+    )
+    admin_client.patch(f"/api/v1/assets/{disposed['id']}", json={"status": "disposed"})
+    create_asset(admin_client, name="ActiveOverdue", end_of_life_date=past)
+
+    body = admin_client.get("/api/v1/stats").json()
+    assert body["end_of_life_overdue"] == 1  # only the active asset
+    by_year = {row["year"]: row["count"] for row in body["end_of_life_by_year"]}
+    assert by_year[this_year] == 0  # the disposed asset does not forecast
+    assert body["assets"]["expiring_within_60_days"] == 0  # retired warranty ignored
