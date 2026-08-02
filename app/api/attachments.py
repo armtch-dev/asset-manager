@@ -57,8 +57,7 @@ def list_license_attachments(
 
 # Both routes serve through the app (local file or proxied object stream) so
 # access stays behind the same auth check and the bucket can remain private.
-@router.get("/attachments/{attachment_id}/download")
-def download_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) -> Response:
+def _serve_stored_file(attachment_id: int, db: DbSession, *, disposition: str) -> Response:
     attachment = service.get_attachment(db, attachment_id)
     storage = get_storage()
     if not storage.exists(attachment.stored_path):
@@ -67,8 +66,23 @@ def download_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) 
         attachment.stored_path,
         media_type=attachment.content_type,
         filename=attachment.filename,
-        disposition="inline",
+        disposition=disposition,
     )
+
+
+@router.get("/attachments/{attachment_id}/download")
+def download_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) -> Response:
+    return _serve_stored_file(attachment_id, db, disposition="inline")
+
+
+# Dedicated endpoint for the in-page preview lightbox: `<img>`/`<iframe>` embeds
+# need a URL that is *guaranteed* inline regardless of what `/download` does,
+# so the front end never has to depend on that route's disposition staying
+# put. Same bytes, same auth, same 404 behavior as `/download` — only the
+# name (and the contract it promises) differs.
+@router.get("/attachments/{attachment_id}/preview")
+def preview_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) -> Response:
+    return _serve_stored_file(attachment_id, db, disposition="inline")
 
 
 @router.get("/attachments/{attachment_id}/thumbnail")

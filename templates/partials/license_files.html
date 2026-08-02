@@ -1,5 +1,13 @@
 {% from "partials/_macros.html" import icon, soft_badge, error_banner %}
-<div id="license-files" class="space-y-6">
+<div id="license-files" class="space-y-6"
+     x-data="{ previewUrl: null, previewKind: null, previewFilename: null, previewDownloadUrl: null,
+               open(id, filename, kind) {
+                 this.previewUrl = '/api/v1/attachments/' + id + '/preview';
+                 this.previewDownloadUrl = '/api/v1/attachments/' + id + '/download';
+                 this.previewFilename = filename;
+                 this.previewKind = kind;
+               } }"
+     @keydown.escape.window="previewUrl = null">
   {% if files_error %}{{ error_banner(files_error) }}{% endif %}
 
   <div class="card">
@@ -10,11 +18,11 @@
       {% if agreement %}
       <div class="flex items-center gap-3 rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-800">
         <span class="text-zinc-400">{{ icon('file-text', 'h-5 w-5') }}</span>
-        <div class="min-w-0 flex-1">
-          <a href="/api/v1/attachments/{{ agreement.id }}/download" target="_blank" rel="noopener"
-             class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ agreement.filename }}</a>
-          <p class="text-xs text-zinc-500">{{ (agreement.size_bytes / 1024) | round(0) | int }} KB &middot; {{ agreement.created_at | timeago }}</p>
-        </div>
+        <button type="button" class="block min-w-0 flex-1 text-left"
+                @click='open({{ agreement.id }}, {{ agreement.filename | tojson }}, "pdf")'>
+          <span class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ agreement.filename }}</span>
+          <span class="mt-0.5 block text-xs text-zinc-500">{{ (agreement.size_bytes / 1024) | round(0) | int }} KB &middot; {{ agreement.created_at | timeago }}</span>
+        </button>
         {{ soft_badge('emerald', 'Agreement') }}
         {% if user.role == 'admin' %}
         <button type="button" class="btn-danger !px-2.5 !py-1.5 text-xs"
@@ -73,11 +81,11 @@
         {% for a in invoices %}
         <li class="flex items-center gap-3 px-4 py-3">
           <span class="text-zinc-400">{{ icon('image' if a.kind == 'image' else 'file-text', 'h-5 w-5') }}</span>
-          <div class="min-w-0 flex-1">
-            <a href="/api/v1/attachments/{{ a.id }}/download" target="_blank" rel="noopener"
-               class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ a.filename }}</a>
-            <p class="text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</p>
-          </div>
+          <button type="button" class="block min-w-0 flex-1 text-left"
+                  @click='open({{ a.id }}, {{ a.filename | tojson }}, {{ ("image" if a.kind == "image" else "pdf") | tojson }})'>
+            <span class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ a.filename }}</span>
+            <span class="mt-0.5 block text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</span>
+          </button>
           {{ soft_badge('violet' if a.doc_type == 'invoice' else 'zinc', a.doc_type | humanize) }}
           {% if user.role == 'admin' %}
           <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
@@ -95,4 +103,6 @@
       {% endif %}
     </div>
   </div>
+
+  {% include "partials/_attachment_preview.html" %}
 </div>

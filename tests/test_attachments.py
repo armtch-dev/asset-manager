@@ -80,6 +80,115 @@ def test_pdf_upload_and_inline_download(admin_client):
     assert thumb.status_code == 404
 
 
+# --- /preview: dedicated inline endpoint for the in-page lightbox -----------
+#
+# `/download` already serves `Content-Disposition: inline` (see the test
+# above) — that default is left untouched. `/preview` exists so the lightbox's
+# <img>/<iframe> src never has to depend on that staying true: it is a
+# separate, explicitly-named contract that always serves the same bytes
+# inline, regardless of what `/download` does now or in the future.
+
+
+def test_preview_serves_image_inline(admin_client):
+    asset = create_asset(admin_client)
+    png = make_png()
+    response = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "photo.png", png, "image/png", doc_type="photo",
+    )
+    attachment_id = response.json()["id"]
+
+    preview = admin_client.get(f"/api/v1/attachments/{attachment_id}/preview")
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "image/png"
+    disposition = preview.headers["content-disposition"]
+    assert disposition.startswith("inline")
+    assert "photo.png" in disposition
+    assert preview.content == png
+
+    # The plain download route's own disposition is unaffected by /preview existing.
+    download = admin_client.get(f"/api/v1/attachments/{attachment_id}/download")
+    assert download.headers["content-disposition"].startswith("inline")
+
+
+def test_preview_serves_pdf_inline(admin_client):
+    asset = create_asset(admin_client)
+    response = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "invoice.pdf", MINIMAL_PDF, "application/pdf", doc_type="invoice",
+    )
+    attachment_id = response.json()["id"]
+
+    preview = admin_client.get(f"/api/v1/attachments/{attachment_id}/preview")
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "application/pdf"
+    disposition = preview.headers["content-disposition"]
+    assert disposition.startswith("inline")
+    assert "invoice.pdf" in disposition
+    assert preview.content == MINIMAL_PDF
+
+
+def test_preview_requires_auth(admin_client):
+    asset = create_asset(admin_client)
+    response = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "photo.png", make_png(), "image/png",
+    )
+    attachment_id = response.json()["id"]
+    anon = TestClient(app)
+    assert anon.get(f"/api/v1/attachments/{attachment_id}/preview").status_code == 401
+
+
+def test_preview_of_missing_file_is_404(admin_client, db):
+    asset = create_asset(admin_client)
+    response = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "photo.png", make_png(), "image/png",
+    )
+    attachment_id = response.json()["id"]
+    attachment = db.get(Attachment, attachment_id)
+    files.absolute_path(attachment.stored_path).unlink()
+    assert admin_client.get(f"/api/v1/attachments/{attachment_id}/preview").status_code == 404
+
+
+def test_attachment_tab_markup_carries_preview_affordance(admin_client):
+    """The asset attachments tab wires clicks to the Alpine lightbox, not a
+    navigation — and keeps an explicit download link/attribute inside it."""
+    asset = create_asset(admin_client)
+    response = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "photo.png", make_png(), "image/png", doc_type="photo",
+    )
+    attachment_id = response.json()["id"]
+
+    tab = admin_client.get(f"/assets/{asset['id']}/tabs/attachments")
+    assert tab.status_code == 200
+    html = tab.text
+    assert "previewUrl" in html
+    assert "/api/v1/attachments/' + id + '/preview" in html
+    assert "/api/v1/attachments/' + id + '/download" in html
+    assert f"open({attachment_id}," in html
+    assert ":download=" in html
+    assert "@keydown.escape.window" in html
+
+
+def test_license_files_markup_carries_preview_affordance(admin_client):
+    license_ = create_license(admin_client)
+    response = upload(
+        admin_client, f"/api/v1/licenses/{license_['id']}/attachments",
+        "msa.pdf", MINIMAL_PDF, "application/pdf", doc_type="agreement",
+    )
+    attachment_id = response.json()["id"]
+
+    page = admin_client.get(f"/licenses/{license_['id']}")
+    assert page.status_code == 200
+    html = page.text
+    assert "previewUrl" in html
+    assert "/api/v1/attachments/' + id + '/preview" in html
+    assert f"open({attachment_id}," in html
+    assert ":download=" in html
+
+
 def test_content_sniffing_rejects_fake_png(admin_client):
     asset = create_asset(admin_client)
     response = upload(

@@ -425,6 +425,27 @@ def test_s3_download_and_thumbnail_stream(admin_client, s3_storage):
         assert image.width == 400
 
 
+def test_s3_preview_endpoint_streams_inline(admin_client, s3_storage):
+    """The dedicated preview route streams the same bytes as /download,
+    inline, through the S3 (proxied StreamingResponse) code path too."""
+    asset = create_asset(admin_client)
+    created = upload(
+        admin_client, f"/api/v1/assets/{asset['id']}/attachments",
+        "invoice.pdf", MINIMAL_PDF, "application/pdf", doc_type="invoice",
+    )
+    attachment_id = created.json()["id"]
+
+    preview = admin_client.get(f"/api/v1/attachments/{attachment_id}/preview")
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "application/pdf"
+    assert preview.headers["content-disposition"] == 'inline; filename="invoice.pdf"'
+    assert preview.content == MINIMAL_PDF
+
+    # /download's own disposition is untouched by /preview existing.
+    download = admin_client.get(f"/api/v1/attachments/{attachment_id}/download")
+    assert download.headers["content-disposition"] == 'inline; filename="invoice.pdf"'
+
+
 def test_s3_download_requires_auth(admin_client, s3_storage):
     asset = create_asset(admin_client)
     created = upload(

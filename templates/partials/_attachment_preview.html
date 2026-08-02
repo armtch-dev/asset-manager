@@ -1,0 +1,31 @@
+{% from "partials/_macros.html" import icon %}
+{# In-page preview lightbox: pure Alpine, no server round-trip. Relies on the
+   including template's x-data exposing `previewUrl`, `previewKind`,
+   `previewFilename`, `previewDownloadUrl` and clearing `previewUrl` to close. #}
+<div x-show="previewUrl" x-cloak
+     class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-sm"
+     @click.self="previewUrl = null">
+  <div class="flex max-h-full w-full max-w-[90vw] flex-col items-center gap-3">
+    <div class="flex w-full max-w-3xl items-center justify-between gap-4">
+      <span class="truncate text-sm font-medium text-zinc-100" x-text="previewFilename"></span>
+      <div class="flex shrink-0 items-center gap-2">
+        <a :href="previewDownloadUrl" :download="previewFilename"
+           class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20">
+          {{ icon('download', 'h-3.5 w-3.5') }} Download
+        </a>
+        <button type="button" @click="previewUrl = null" aria-label="Close preview"
+                class="inline-flex items-center justify-center rounded-lg bg-white/10 p-1.5 text-white transition-colors hover:bg-white/20">
+          {{ icon('x', 'h-4 w-4') }}
+        </button>
+      </div>
+    </div>
+    <template x-if="previewKind === 'image'">
+      <img :src="previewUrl" :alt="previewFilename"
+           class="max-h-[80vh] max-w-[90vw] rounded-lg object-contain shadow-2xl">
+    </template>
+    <template x-if="previewKind === 'pdf'">
+      <iframe :src="previewUrl" :title="previewFilename"
+              class="h-[85vh] w-[80vw] rounded-lg border-0 bg-white shadow-2xl"></iframe>
+    </template>
+  </div>
+</div>
