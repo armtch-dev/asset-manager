@@ -1,27 +1,52 @@
-# Asset Manager
+<p align="center">
+  <img src="static/logo.png" alt="Asset Manager logo" width="96">
+</p>
 
-A low-footprint, self-hosted IT asset management tool for internal company use. Track IT
-assets (laptops, monitors, phones, licenses, network gear) through their lifecycle, assign
-them to people with full history, attach photos and invoices, and sync device/user inventory
-from directory & MDM services (JumpCloud, Microsoft Intune). Everything the UI can do is
-available through a clean REST API. Ships as a single Docker container with SQLite by
+<h1 align="center">Asset Manager</h1>
+
+<p align="center">A low-footprint, self-hosted IT asset management tool.</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"></a>
+</p>
+
+Track IT assets (laptops, monitors, phones, licenses, network gear) through their lifecycle,
+assign them to people with full history, attach photos and invoices, and sync device/user
+inventory from directory & MDM services (JumpCloud, Microsoft Intune). Everything the UI can
+do is available through a clean REST API. Ships as a single Docker container with SQLite by
 default (Postgres optional) — one image, one volume, trivial backups. UI and API are served
 by the same process on a single port (8080); there is no separate frontend service.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/dashboard.png" alt="Dashboard" width="400"></td>
+    <td><img src="docs/screenshots/dashboard-dark.png" alt="Dashboard, dark theme" width="400"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/assets.png" alt="Asset list with customizable columns" width="400"></td>
+    <td><img src="docs/screenshots/asset-detail.png" alt="Asset detail with attachments" width="400"></td>
+  </tr>
+</table>
+<p><em>Screenshots use demo data.</em></p>
 
 ## Features
 
 - **Asset lifecycle tracking** — statuses from in-stock through assigned, repair,
   retirement, and disposal; assignment history per person; auto-generated asset tags;
-  bulk multi-select actions (status, category, location, delete) with guardrails around
-  actively assigned assets.
+  direct reassignment; bulk multi-select actions (status, category, location, delete) with
+  guardrails around actively assigned assets.
+- **Dashboard** — EOL forecast and a needs-attention view over rolling 90-day windows.
 - **Search, filters, exports** — filter assets by status, category, location, company,
-  vendor, condition, source, brand, and assignee; CSV exports honor the active filters;
-  25/50/100 rows per page.
+  vendor, condition, source, brand, and assignee; customizable table columns with
+  column-aware CSV export; 25/50/100 rows per page.
 - **Software license tracking** — per-user or per-license billing with computed totals,
   renewal-date warnings, agreement and invoice attachments.
 - **People directory** — contract types, departments, locations, current and past assets.
 - **File attachments** — photos, invoices, and agreements (magic-byte validated, with
-  thumbnails).
+  thumbnails and in-app previews); optional S3/Backblaze B2 storage with an in-app health
+  warning if the backend is unreachable.
+- **QR asset labels** — printable labels with a public "found device" lookup page, an
+  optional per-instance uploaded logo, selectable dot styles, and an inverted color mode.
 - **Directory & MDM sync** — pull devices and users from JumpCloud (including Apple MDM
   enrichment for phones/tablets) and Microsoft Intune. One-way and non-destructive:
   manual data is never overwritten and nothing is auto-deleted. Any synced asset can be
@@ -32,8 +57,8 @@ by the same process on a single port (8080); there is no separate frontend servi
   renewals due, syncs, imports), optionally HMAC-signed, with retries and delivery
   history.
 - **Security** — TOTP two-factor authentication, admin/viewer roles, self-service account
-  page, admin portal (users, API tokens, webhooks, lost/stolen reports, lookups, audit
-  log), full audit trail on every mutation.
+  page, admin portal (users, API tokens, webhooks, lost/stolen reports with notes, lookups,
+  audit log), full audit trail on every mutation.
 
 Per-version changes live in the [GitHub releases](https://github.com/armtch-dev/asset-manager/releases).
 
@@ -87,22 +112,22 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `DATA_DIR` | `/data` (image) / `./data` (dev) | SQLite database and uploaded files (`$DATA_DIR/files`) live here. |
 | `BASE_URL` | `http://localhost:8080` | External base URL of the app. |
 | `MAX_UPLOAD_MB` | `25` | Maximum attachment upload size. |
-| `SESSION_TTL_HOURS` | `72` | UI session lifetime. |
+| `SESSION_TTL_HOURS` | `72` | UI session lifetime. Sessions are also invalidated whenever the container restarts. |
 | `LOG_LEVEL` | `info` | Log verbosity (structured logs to stdout). |
-| `ADMIN_EMAIL` | `admin@localhost` | Email of the admin account created on first run (only when no users exist). Its password is always generated and logged once to stdout — see `docker compose logs app` — never taken from an environment variable. |
-| `ALLOWED_HOSTS` | — (no restriction) | Comma-separated host allowlist. When set, requests whose `Host` header is not listed get a `400`. Entries may include a scheme/port/path (only the hostname is used, e.g. `https://assets.example.com`, `127.0.0.1:8901`); wildcards like `*.example.com` are supported. The port on the incoming request is ignored during matching. Leave empty to accept any host. |
+| `ADMIN_EMAIL` | `admin@localhost` | Email of the admin account created on first run (only when no users exist). Its password is always generated and logged once to stdout, never taken from an environment variable. |
+| `ALLOWED_HOSTS` | — (no restriction) | Comma-separated host allowlist. Requests whose `Host` header isn't listed get a `400`. Entries may include a scheme/port/path (only the hostname is used); wildcards like `*.example.com` are supported. Leave empty to accept any host. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse-proxy IP(s) trusted to set `X-Forwarded-Proto`/`X-Forwarded-Host`. uvicorn runs with `--proxy-headers`; set this to the proxy's IP (or `*` within a trusted network) so the app sees the real HTTPS scheme and host behind TLS termination. |
 | `ENVIRONMENT` | `production` (image) / `development` (local) | Controls dev conveniences (schema bootstrap, auto secret). |
 | `WEB_WORKERS` | `1` | Number of uvicorn workers in the container. |
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
 | `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
-| `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`. The repo is private, so a read-only token (`Contents: Read`, or classic `repo`/`public_repo` scope) is required for the check to succeed; without it the footer shows no update indicator. |
+| `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`, needed only if the repo is private. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
 | `S3_BUCKET` | — (local disk) | Bucket for attachment storage. Set together with `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to store uploads in S3-compatible object storage instead of `$DATA_DIR/files`. |
 | `S3_ACCESS_KEY_ID` | — | Access key (Backblaze B2: the application key ID). |
 | `S3_SECRET_ACCESS_KEY` | — | Secret key (Backblaze B2: the application key). |
-| `S3_ENDPOINT_URL` | — (AWS S3) | S3 API endpoint. Optional for AWS S3; **required** for any other provider, e.g. `https://s3.us-west-004.backblazeb2.com` for Backblaze B2. |
+| `S3_ENDPOINT_URL` | — (AWS S3) | S3 API endpoint. Optional for AWS S3; **required** for any other provider, e.g. `https://s3.us-west-004.backblazeb2.com` for Backblaze B2. A bare host is assumed to be `https://`. |
 | `S3_REGION` | — | Region name, e.g. `us-west-004`. Optional for most S3-compatible providers. |
 | `S3_PREFIX` | — (bucket root) | Key prefix for all objects, e.g. `assets` stores `assets/asset/12/<uuid>.png`. Useful for sharing one bucket across apps. |
 
@@ -120,23 +145,21 @@ to any S3-compatible object store — AWS S3, Backblaze B2, MinIO, Wasabi. All t
 set together: a partial configuration makes the app refuse to start rather than silently
 keep writing to disk.
 
-For Backblaze B2, use the bucket's S3-compatible endpoint (shown in the B2 bucket details)
-and an application key scoped to that bucket:
-
 ```
 S3_BUCKET=my-asset-attachments
 S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
 S3_REGION=us-west-004
 S3_ACCESS_KEY_ID=0045f1a2b3c4d5e0000000001
 S3_SECRET_ACCESS_KEY=K004xxxxxxxxxxxxxxxxxxxxxxxxxxx
-# Optional: keep everything under one prefix
 S3_PREFIX=asset-manager
 ```
 
-The **bucket can (and should) stay private**: downloads and thumbnails are streamed through
-the app itself, behind the same authentication as everything else, so no object is ever
-exposed via a public bucket or pre-signed URL. The database keeps the same relative keys in
-either mode (`asset/12/<uuid>.png`), so one database works against either backend.
+The bucket can (and should) stay private: downloads and thumbnails are streamed through the
+app itself, behind the same authentication as everything else, so no object is ever exposed
+via a public bucket or pre-signed URL. The database keeps the same relative keys in either
+mode (`asset/12/<uuid>.png`), so one database works against either backend. If the storage
+backend becomes unreachable, the app shows an in-app health warning rather than failing
+silently.
 
 > **Note:** switching backends does **not** migrate existing files. Copy `$DATA_DIR/files`
 > into the bucket (preserving the relative paths, plus `S3_PREFIX` if set) before enabling
@@ -156,7 +179,7 @@ set three variables so links, the Secure cookie flag, and host validation all wo
 
 ## API authentication
 
-Log in to get a session cookie, or use a static API token (create one under Settings → API
+Log in to get a session cookie, or use a static API token (create one under Admin → API
 tokens; it is shown once) as a bearer token:
 
 ```sh
@@ -178,44 +201,68 @@ curl -H 'Authorization: Bearer <your-api-token>' \
 
 Full interactive API documentation: http://localhost:8080/api/docs
 
-## Releases
+## MCP server
 
-Releases are built locally and pushed to GHCR (there is no CI pipeline):
+`mcp-server/` holds a standalone [MCP](https://modelcontextprotocol.io) server that lets
+Claude Desktop, Claude Code, or any other MCP client search the inventory, look people up,
+create and update assets, hand them out and take them back, read dashboard stats, and work
+through lost/stolen reports. It runs on your machine and talks to a deployed instance over
+the same REST API as everything else — nothing is installed on the server, and the app image
+is untouched.
 
 ```sh
-# one-time: grant the gh token permission to push packages
-gh auth refresh -h github.com -s write:packages
-
-# release the version in ./VERSION
-./scripts/release.sh
+uvx asset-manager-mcp   # or: pipx install asset-manager-mcp
 ```
 
-The script refuses to run on a dirty tree or an already-tagged version, runs `ruff` +
-`pytest`, builds the multi-arch image (`linux/amd64`, `linux/arm64`) with Docker buildx,
-pushes `ghcr.io/armtch-dev/asset-manager:{VERSION}`, `:{major.minor}`, and `:latest`,
-then creates the `v{VERSION}` git tag and a GitHub release with generated notes.
-To cut a release: bump `VERSION`, commit, push, run the script.
+Two environment variables configure it: `ASSET_MANAGER_URL` (e.g.
+`https://assets.example.com`) and `ASSET_MANAGER_TOKEN` (an API token from Admin → API
+tokens). The token's role is the permission model — a **viewer** token yields a read-only
+server, an **admin** token unlocks the write tools.
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "asset-manager": {
+      "command": "uvx",
+      "args": ["asset-manager-mcp"],
+      "env": {
+        "ASSET_MANAGER_URL": "https://assets.example.com",
+        "ASSET_MANAGER_TOKEN": "your-api-token"
+      }
+    }
+  }
+}
+```
+
+Tool reference, Claude Code setup, and troubleshooting: [`mcp-server/README.md`](mcp-server/README.md).
+
+## Releases
+
+Releases are published as [GitHub releases](https://github.com/armtch-dev/asset-manager/releases)
+and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
+
+```sh
+docker pull ghcr.io/armtch-dev/asset-manager:latest
+# or pin a version:
+docker pull ghcr.io/armtch-dev/asset-manager:1.0.0
+```
 
 ## Backups (SQLite)
 
 Everything lives on the `/data` volume: the SQLite database (`/data/app.db`) and uploaded
-files (`/data/files`). Two safe options:
+files (`/data/files`).
 
 ```sh
-# Option 1: online backup with sqlite3 (no downtime):
-docker compose exec app python -c \
-  "import sqlite3; sqlite3.connect('/data/app.db').execute(\"VACUUM INTO '/data/backup.db'\")"
-docker compose cp app:/data/backup.db ./backup.db
-
-# Option 2: stop, copy the volume, start:
-docker compose stop app
-docker run --rm -v asset-manager_asset_data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/asset-data-backup.tar.gz -C /data .
-docker compose start app
+# Online backup (no downtime):
+sqlite3 /data/app.db ".backup backup.db"
 ```
 
-If you use `sqlite3` directly on the host, prefer `sqlite3 /data/app.db ".backup backup.db"`
-over copying the file while the app is running. Remember to back up `/data/files` too —
-attachments are on disk, not in the database.
+Back up `/data/files` too — attachments are on disk, not in the database. For Postgres, use
+standard `pg_dump` tooling.
 
-For Postgres, use standard `pg_dump` tooling.
+## License
+
+[AGPL-3.0](LICENSE). Modifications must remain open source under the same license, including
+when the software is run as a network service rather than distributed.
