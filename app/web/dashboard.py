@@ -14,7 +14,18 @@ router = APIRouter()
 @router.get("/")
 def dashboard(request: Request, db: DbSession, user: WebUser) -> Response:
     stats = dashboard_stats(db)
-    max_category = max((row["count"] for row in stats["assets_by_category"]), default=0)
+    # Donut slices: at most 4 (dataviz rule — a single-hue ramp holds 4
+    # distinguishable steps). More categories fold into an unlinked "Other".
+    by_category = stats["assets_by_category"]
+    if len(by_category) > 4:
+        shown = by_category[:3]
+        folded = by_category[3:]
+        slices = [dict(row) for row in shown] + [
+            {"name": f"Other ({len(folded)} categories)",
+             "count": sum(row["count"] for row in folded), "other": True}
+        ]
+    else:
+        slices = [dict(row) for row in by_category]
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -22,7 +33,7 @@ def dashboard(request: Request, db: DbSession, user: WebUser) -> Response:
             "user": user,
             "active_nav": "dashboard",
             "stats": stats,
-            "max_category": max_category,
+            "category_slices": slices,
             # stats["assets_by_category"] carries names only; the category rows
             # link to /assets?category_id=N, so map name -> id here. Category
             # names are unique (lookups enforces it), so the mapping is exact.
