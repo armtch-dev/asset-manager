@@ -1220,6 +1220,32 @@ def test_connector_error_marks_run_error_without_raising(db, fake_connector, int
     assert integration.last_sync_status == "error"
 
 
+def test_sync_never_rolls_back_a_refined_model(db, fake_connector, integration):
+    fake_connector.devices = [make_device(model="MacBook Air")]
+    run_sync(db, integration)
+    asset = db.scalar(select(Asset).where(Asset.external_id == fake_connector.devices[0].external_id))
+    asset.model = "MacBook Air (M1, 2020) (MacBookAir10,1)"
+    db.commit()
+
+    run = run_sync(db, integration)
+    db.refresh(asset)
+    assert run.status == "success"
+    assert asset.model == "MacBook Air (M1, 2020) (MacBookAir10,1)"
+
+
+def test_sync_still_applies_a_genuinely_different_model(db, fake_connector, integration):
+    fake_connector.devices = [make_device(model="MacBook Air")]
+    run_sync(db, integration)
+    asset = db.scalar(select(Asset).where(Asset.external_id == fake_connector.devices[0].external_id))
+    asset.model = "MacBook Air (M1, 2020) (MacBookAir10,1)"
+    db.commit()
+
+    fake_connector.devices = [make_device(model="MacBook Pro")]
+    run_sync(db, integration)
+    db.refresh(asset)
+    assert asset.model == "MacBook Pro"
+
+
 # --- Stale ("zombie") run finalization ----------------------------------------------
 #
 # A process killed between create_run and _execute's epilogue leaves the row

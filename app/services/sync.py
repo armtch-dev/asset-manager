@@ -8,7 +8,9 @@ non-destructive:
   refreshed.
 - Assets upsert by ``(source, external_id)``, falling back to serial number
   (adopting the manual record). Synced fields (``name``/``brand``/``model`` and
-  the ``computer_detail`` row) refresh on every run; manual fields (cost,
+  the ``computer_detail`` row) refresh on every run — except that a stored
+  model which refines a coarser upstream one is never rolled back (see
+  ``_is_model_refinement``); manual fields (cost,
   purchase date, EOL, assignment, status after creation, location, company,
   attachments, notes, custom fields) are never touched — except the
   ``custom_fields`` keys this engine owns (``missing_upstream`` and
@@ -389,7 +391,7 @@ def _upsert_asset(
         changed |= _apply(asset, "name", device.name)
     if device.brand:
         changed |= _apply(asset, "brand", device.brand)
-    if device.model:
+    if device.model and not _is_model_refinement(asset.model, device.model):
         changed |= _apply(asset, "model", device.model)
     if MISSING_UPSTREAM_FLAG in (asset.custom_fields or {}):
         fields = dict(asset.custom_fields)
@@ -560,6 +562,21 @@ def _reconcile_missing(
 
 
 # --- Small helpers ---------------------------------------------------------------
+
+
+def _is_model_refinement(current: str | None, upstream: str) -> bool:
+    """True when the stored model is a refinement of the coarser upstream one.
+
+    Providers often report only a family name ("MacBook Air", "Mac mini");
+    admins refine that to the exact model ("MacBook Air (M1, 2020)
+    (MacBookAir10,1)"). A refresh must never roll that refinement back, so the
+    upstream value is skipped when the stored model starts with it. A genuinely
+    different upstream model (device replaced under the same record) still
+    applies.
+    """
+    if not current:
+        return False
+    return current.strip().lower().startswith(upstream.strip().lower())
 
 
 def _apply(obj: object, attr: str, value: object) -> bool:
