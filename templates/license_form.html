@@ -12,7 +12,7 @@
 {%- endmacro %}
 
 {% block content %}
-<form method="post" action="{{ '/licenses/' ~ license.id ~ '/edit' if editing else '/licenses/new' }}" class="max-w-2xl space-y-6"
+<form method="post" action="{{ '/licenses/' ~ license.id ~ '/edit' if editing else '/licenses/new' }}" class="mx-auto max-w-2xl space-y-6"
       x-data="{
         model: '{{ values.get('license_model') or 'per_license' }}',
         cpu: {{ values.get('cost_per_user') or 0 }},
@@ -32,7 +32,7 @@
       <div>
         {{ label('provider_id', 'Provider') }}
         <select id="provider_id" name="provider_id" class="input">
-          <option value="">—</option>
+          <option value="">No provider</option>
           {% for v in vendors %}
           <option value="{{ v.id }}" {{ sel('provider_id', v.id) }}>{{ v.name }}</option>
           {% endfor %}
@@ -42,7 +42,7 @@
       <div>
         {{ label('company_id', 'Company') }}
         <select id="company_id" name="company_id" class="input">
-          <option value="">—</option>
+          <option value="">No company</option>
           {% for c in companies %}
           <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
           {% endfor %}

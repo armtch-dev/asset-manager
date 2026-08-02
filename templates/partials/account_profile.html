@@ -26,6 +26,8 @@
              value="{{ user.email }}" disabled>
       <p class="mt-1 text-xs text-zinc-500">Ask an administrator to change your email address.</p>
     </div>
-    <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Save changes</button>
+    <div class="flex items-center justify-end gap-3">
+      <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Save changes</button>
+    </div>
   </form>
 </div>

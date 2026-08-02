@@ -12,7 +12,7 @@
 {%- endmacro %}
 
 {% block content %}
-<form method="post" action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="max-w-3xl space-y-6">
+<form method="post" action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="mx-auto max-w-3xl space-y-6">
   {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
 
   <div class="card p-5">
@@ -55,7 +55,7 @@
       <div>
         {{ label('condition', 'Condition') }}
         <select id="condition" name="condition" class="input">
-          <option value="">—</option>
+          <option value="">No condition</option>
           {% for c in ASSET_CONDITIONS %}
           <option value="{{ c }}" {{ sel('condition', c) }}>{{ c | humanize }}</option>
           {% endfor %}
@@ -98,7 +98,7 @@
       <div>
         {{ label('vendor_id', 'Vendor') }}
         <select id="vendor_id" name="vendor_id" class="input">
-          <option value="">—</option>
+          <option value="">No vendor</option>
           {% for v in vendors %}
           <option value="{{ v.id }}" {{ sel('vendor_id', v.id) }}>{{ v.name }}</option>
           {% endfor %}
@@ -124,7 +124,7 @@
       <div>
         {{ label('location_id', 'Location') }}
         <select id="location_id" name="location_id" class="input">
-          <option value="">—</option>
+          <option value="">No location</option>
           {% for l in locations %}
           <option value="{{ l.id }}" {{ sel('location_id', l.id) }}>{{ l.name }}</option>
           {% endfor %}
@@ -134,7 +134,7 @@
       <div>
         {{ label('company_id', 'Company') }}
         <select id="company_id" name="company_id" class="input">
-          <option value="">—</option>
+          <option value="">No company</option>
           {% for c in companies %}
           <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
           {% endfor %}
