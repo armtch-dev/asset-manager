@@ -1,4 +1,8 @@
-"""Attachment file storage: content sniffing, streaming writes, thumbnails."""
+"""Attachment file handling: content sniffing, streaming writes, thumbnails.
+
+Where the bytes end up is the storage layer's business (app/storage.py): this
+module only deals in backend-independent keys, which are what the DB stores.
+"""
 
 import hashlib
 import uuid
@@ -12,6 +16,7 @@ from app.config import get_settings
 from app.errors import problem
 from app.models import Attachment
 from app.services.auth import Actor
+from app.storage import get_storage
 
 # mime type -> (stored extension, attachment kind)
 ALLOWED_TYPES: dict[str, tuple[str, str]] = {
@@ -27,7 +32,7 @@ _THUMBNAIL_WIDTH = 400
 
 
 def absolute_path(stored_path: str) -> Path:
-    """Resolve a stored (files_dir-relative) path to an absolute filesystem path."""
+    """Resolve a stored key to an absolute filesystem path (local backend only)."""
     return get_settings().files_dir / stored_path
 
 
@@ -43,17 +48,19 @@ def sniff_content_type(head: bytes) -> str | None:
     return None
 
 
-def _make_thumbnail(source: Path, dest: Path) -> str | None:
+def _make_thumbnail(source: Path, key: str) -> str | None:
+    """Write a WEBP thumbnail of `source` to `key`; return the key, or None on failure."""
     try:
-        with Image.open(source) as image:
-            if image.mode not in ("RGB", "RGBA"):
-                image = image.convert("RGBA")
-            image.thumbnail((_THUMBNAIL_WIDTH, _THUMBNAIL_WIDTH * 100))
-            image.save(dest, "WEBP", quality=80)
-    except Exception:
-        dest.unlink(missing_ok=True)
+        with get_storage().stage(key, content_type="image/webp") as staged:
+            with Image.open(source) as image:
+                if image.mode not in ("RGB", "RGBA"):
+                    image = image.convert("RGBA")
+                image.thumbnail((_THUMBNAIL_WIDTH, _THUMBNAIL_WIDTH * 100))
+                image.save(staged.file, "WEBP", quality=80)
+            staged.flush()
+    except Exception:  # stage() already discarded the partial object
         return None
-    return str(dest.relative_to(get_settings().files_dir))
+    return key
 
 
 def save_upload(
@@ -61,6 +68,7 @@ def save_upload(
 ) -> dict:
     """Validate and persist an upload; return Attachment column values."""
     settings = get_settings()
+    storage = get_storage()
     max_bytes = settings.max_upload_mb * 1024 * 1024
 
     head = upload.file.read(_SNIFF_BYTES)
@@ -73,16 +81,16 @@ def save_upload(
         )
     ext, kind = ALLOWED_TYPES[content_type]
 
-    target_dir = settings.files_dir / entity_type / str(entity_id)
-    target_dir.mkdir(parents=True, exist_ok=True)
     file_id = uuid.uuid4().hex
-    stored = target_dir / f"{file_id}{ext}"
+    stored_key = f"{entity_type}/{entity_id}/{file_id}{ext}"
+    thumbnail_key = f"{entity_type}/{entity_id}/{file_id}.thumb.webp"
 
     hasher = hashlib.sha256()
     size = 0
+    thumbnail_path = None
     upload.file.seek(0)
     try:
-        with stored.open("wb") as out:
+        with storage.stage(stored_key, content_type=content_type) as staged:
             while chunk := upload.file.read(_CHUNK_BYTES):
                 size += len(chunk)
                 if size > max_bytes:
@@ -91,12 +99,17 @@ def save_upload(
                         f"File exceeds the {settings.max_upload_mb} MB upload limit.",
                     )
                 hasher.update(chunk)
-                out.write(chunk)
-        thumbnail_path = None
-        if kind == "image":
-            thumbnail_path = _make_thumbnail(stored, target_dir / f"{file_id}.thumb.webp")
+                staged.write(chunk)
+            staged.flush()
+            if kind == "image":
+                # Pillow needs a local file: read back the staged copy (the
+                # destination itself locally, a temp spool for S3) before either
+                # object is committed.
+                thumbnail_path = _make_thumbnail(staged.path, thumbnail_key)
     except Exception:
-        stored.unlink(missing_ok=True)
+        storage.delete(stored_key)
+        if thumbnail_path:
+            storage.delete(thumbnail_key)
         raise
 
     filename = (upload.filename or f"upload{ext}")[:255]
@@ -104,7 +117,7 @@ def save_upload(
         "entity_type": entity_type,
         "entity_id": entity_id,
         "filename": filename,
-        "stored_path": str(stored.relative_to(settings.files_dir)),
+        "stored_path": stored_key,
         "thumbnail_path": thumbnail_path,
         "content_type": content_type,
         "size_bytes": size,
@@ -116,7 +129,8 @@ def save_upload(
 
 
 def delete_files(attachment: Attachment) -> None:
-    """Remove the stored file and thumbnail, tolerating already-missing files."""
-    absolute_path(attachment.stored_path).unlink(missing_ok=True)
+    """Remove the stored object and thumbnail, tolerating already-missing keys."""
+    storage = get_storage()
+    storage.delete(attachment.stored_path)
     if attachment.thumbnail_path:
-        absolute_path(attachment.thumbnail_path).unlink(missing_ok=True)
+        storage.delete(attachment.thumbnail_path)

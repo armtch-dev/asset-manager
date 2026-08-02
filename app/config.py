@@ -42,9 +42,28 @@ class Settings(BaseSettings):
     asset_tag_prefix: str = "AT"
     org_name: str = ""
 
+    # Optional S3-compatible object storage for attachments (uploads, photos,
+    # PDFs). Unset -> attachments stay on the local filesystem under files_dir.
+    # S3_ENDPOINT_URL is optional for AWS S3 but required in practice for
+    # S3-compatible providers such as Backblaze B2
+    # (e.g. https://s3.us-west-004.backblazeb2.com).
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_region: str = ""
+    s3_prefix: str = ""
+
     @property
     def files_dir(self) -> Path:
         return self.data_dir / "files"
+
+    @property
+    def storage_backend(self) -> str:
+        """"s3" when the S3 credentials trio is fully set, else "local"."""
+        if self.s3_bucket and self.s3_access_key_id and self.s3_secret_access_key:
+            return "s3"
+        return "local"
 
     def parsed_allowed_hosts(self) -> list[str]:
         """Comma-separated ALLOWED_HOSTS parsed into bare hostnames.
@@ -70,9 +89,33 @@ class Settings(BaseSettings):
         return self.database_url or f"sqlite:///{self.data_dir / 'app.db'}"
 
 
+# Set together or not at all: a partial trio is a misconfiguration, not a
+# silent fallback to local disk (that would quietly write uploads to a
+# container filesystem the operator believes is object storage).
+_S3_REQUIRED = (
+    ("S3_BUCKET", "s3_bucket"),
+    ("S3_ACCESS_KEY_ID", "s3_access_key_id"),
+    ("S3_SECRET_ACCESS_KEY", "s3_secret_access_key"),
+)
+
+
+def validate_storage_settings(settings: Settings) -> None:
+    """Fail fast when S3 storage is half-configured."""
+    missing = [name for name, attr in _S3_REQUIRED if not getattr(settings, attr)]
+    if missing and len(missing) != len(_S3_REQUIRED):
+        provided = [name for name, attr in _S3_REQUIRED if getattr(settings, attr)]
+        raise RuntimeError(
+            "Incomplete S3 storage configuration: "
+            f"{', '.join(provided)} set but {', '.join(missing)} missing. "
+            "Set all of S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY to use "
+            "S3-compatible storage, or none of them to keep attachments on local disk."
+        )
+
+
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
+    validate_storage_settings(settings)
     if not settings.secret_key:
         if settings.is_production:
             raise RuntimeError("SECRET_KEY must be set when ENVIRONMENT=production")

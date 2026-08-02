@@ -40,6 +40,24 @@ services:
       # UPDATE_CHECK_URL: https://api.github.com/repos/armtch-dev/asset-manager/releases/latest
       # UPDATE_CHECK_TOKEN: ghp_xxxxxxxxxxxxxxxxxxxx
       #
+      # Attachments (photos, invoices, agreements) are stored on the local
+      # volume under $DATA_DIR/files by default. To keep them in S3-compatible
+      # object storage instead (AWS S3, Backblaze B2, MinIO, ...), set the
+      # bucket + key pair — all three are required together, a partial config
+      # stops the app at startup. Downloads stream through the app behind its
+      # normal auth, so the bucket can stay private.
+      # Switching backends does NOT migrate existing files: copy
+      # $DATA_DIR/files into the bucket (same relative paths, under S3_PREFIX
+      # if set) first, or old attachments 404.
+      # S3_BUCKET: my-asset-attachments
+      # S3_ACCESS_KEY_ID: 0045f1a2b3c4d5e0000000001
+      # S3_SECRET_ACCESS_KEY: K004xxxxxxxxxxxxxxxxxxxxxxxxxxx
+      # Endpoint is optional for AWS S3, required for everyone else — this is
+      # the Backblaze B2 form (see the bucket's details page for yours):
+      # S3_ENDPOINT_URL: https://s3.us-west-004.backblazeb2.com
+      # S3_REGION: us-west-004
+      # S3_PREFIX: asset-manager
+      #
       # To use Postgres instead of the default SQLite, uncomment the postgres
       # service below and this line:
       # DATABASE_URL: postgresql+psycopg://assets:assets@db:5432/assets

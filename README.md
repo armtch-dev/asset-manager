@@ -99,12 +99,49 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`. The repo is private, so a read-only token (`Contents: Read`, or classic `repo`/`public_repo` scope) is required for the check to succeed; without it the footer shows no update indicator. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
+| `S3_BUCKET` | — (local disk) | Bucket for attachment storage. Set together with `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to store uploads in S3-compatible object storage instead of `$DATA_DIR/files`. |
+| `S3_ACCESS_KEY_ID` | — | Access key (Backblaze B2: the application key ID). |
+| `S3_SECRET_ACCESS_KEY` | — | Secret key (Backblaze B2: the application key). |
+| `S3_ENDPOINT_URL` | — (AWS S3) | S3 API endpoint. Optional for AWS S3; **required** for any other provider, e.g. `https://s3.us-west-004.backblazeb2.com` for Backblaze B2. |
+| `S3_REGION` | — | Region name, e.g. `us-west-004`. Optional for most S3-compatible providers. |
+| `S3_PREFIX` | — (bucket root) | Key prefix for all objects, e.g. `assets` stores `assets/asset/12/<uuid>.png`. Useful for sharing one bucket across apps. |
 
 > **Warning:** Rotating `SECRET_KEY` breaks decryption of everything encrypted with the old
 > one, since the Fernet key used for integration settings, webhook secrets, and users' TOTP
 > secrets is derived from it. After a rotation, integrations must be reconfigured and webhook
 > secrets re-entered, and every user with 2FA enabled is locked out until an admin resets
 > their 2FA.
+
+### S3 / Backblaze B2 attachment storage
+
+Attachments (photos, invoices, agreements) live on local disk under `$DATA_DIR/files` by
+default. Setting `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` switches them
+to any S3-compatible object store — AWS S3, Backblaze B2, MinIO, Wasabi. All three must be
+set together: a partial configuration makes the app refuse to start rather than silently
+keep writing to disk.
+
+For Backblaze B2, use the bucket's S3-compatible endpoint (shown in the B2 bucket details)
+and an application key scoped to that bucket:
+
+```
+S3_BUCKET=my-asset-attachments
+S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
+S3_REGION=us-west-004
+S3_ACCESS_KEY_ID=0045f1a2b3c4d5e0000000001
+S3_SECRET_ACCESS_KEY=K004xxxxxxxxxxxxxxxxxxxxxxxxxxx
+# Optional: keep everything under one prefix
+S3_PREFIX=asset-manager
+```
+
+The **bucket can (and should) stay private**: downloads and thumbnails are streamed through
+the app itself, behind the same authentication as everything else, so no object is ever
+exposed via a public bucket or pre-signed URL. The database keeps the same relative keys in
+either mode (`asset/12/<uuid>.png`), so one database works against either backend.
+
+> **Note:** switching backends does **not** migrate existing files. Copy `$DATA_DIR/files`
+> into the bucket (preserving the relative paths, plus `S3_PREFIX` if set) before enabling
+> S3 — e.g. `rclone copy /data/files remote:my-asset-attachments/asset-manager` — otherwise
+> attachments uploaded under the old backend return 404. The same applies in reverse.
 
 ### Behind a reverse proxy
 

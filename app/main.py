@@ -34,6 +34,13 @@ def _dev_bootstrap() -> None:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     logging.basicConfig(level=settings.log_level.upper(), stream=sys.stdout)
+    if settings.storage_backend == "s3":
+        logging.getLogger(__name__).info(
+            "Attachment storage: S3 bucket=%s endpoint=%s prefix=%s",
+            settings.s3_bucket,
+            settings.s3_endpoint_url or "(aws default)",
+            settings.s3_prefix or "(none)",
+        )
     if settings.environment == "test":
         # Test fixtures manage their own engine, schema, and seed data.
         yield

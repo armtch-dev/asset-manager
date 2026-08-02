@@ -1,13 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
-from app import files
 from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.errors import problem
 from app.schemas.attachments import AttachmentRead
 from app.services import attachments as service
+from app.storage import get_storage
 
 router = APIRouter()
 
@@ -55,29 +55,31 @@ def list_license_attachments(
     return [AttachmentRead.model_validate(a) for a in items]
 
 
+# Both routes serve through the app (local file or proxied object stream) so
+# access stays behind the same auth check and the bucket can remain private.
 @router.get("/attachments/{attachment_id}/download")
-def download_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) -> FileResponse:
+def download_attachment(attachment_id: int, db: DbSession, actor: CurrentActor) -> Response:
     attachment = service.get_attachment(db, attachment_id)
-    path = files.absolute_path(attachment.stored_path)
-    if not path.is_file():
+    storage = get_storage()
+    if not storage.exists(attachment.stored_path):
         problem(404, f"Stored file for attachment {attachment_id} is missing.")
-    return FileResponse(
-        path,
+    return storage.response(
+        attachment.stored_path,
         media_type=attachment.content_type,
         filename=attachment.filename,
-        content_disposition_type="inline",
+        disposition="inline",
     )
 
 
 @router.get("/attachments/{attachment_id}/thumbnail")
-def attachment_thumbnail(attachment_id: int, db: DbSession, actor: CurrentActor) -> FileResponse:
+def attachment_thumbnail(attachment_id: int, db: DbSession, actor: CurrentActor) -> Response:
     attachment = service.get_attachment(db, attachment_id)
     if attachment.thumbnail_path is None:
         problem(404, f"Attachment {attachment_id} has no thumbnail.")
-    path = files.absolute_path(attachment.thumbnail_path)
-    if not path.is_file():
+    storage = get_storage()
+    if not storage.exists(attachment.thumbnail_path):
         problem(404, f"Thumbnail for attachment {attachment_id} is missing.")
-    return FileResponse(path, media_type="image/webp")
+    return storage.response(attachment.thumbnail_path, media_type="image/webp")
 
 
 @router.delete("/attachments/{attachment_id}", status_code=204)

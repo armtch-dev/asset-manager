@@ -31,6 +31,11 @@ qrcode>=7.4
 pillow>=10.3
 puremagic>=1.23
 
+# Optional S3-compatible attachment storage (AWS S3, Backblaze B2, MinIO).
+# Only imported when S3_BUCKET/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY are set;
+# local-disk deployments never load it.
+boto3>=1.34
+
 # Integrations (JumpCloud REST, Microsoft Graph for Intune)
 httpx>=0.27
 msal>=1.28
