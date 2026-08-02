@@ -88,16 +88,15 @@
 {{ soft_badge(STATUS_COLORS.get(status, 'zinc'), status | humanize) }}
 {%- endmacro %}
 
-{% set CYCLE_COLORS = {'monthly': 'sky', 'yearly': 'violet', 'one_time': 'zinc'} %}
+{# Billing cycle and contract type are categorical facts, not states — always
+   the neutral zinc pill (matching the Retired/Inactive treatment), never
+   color-coded. #}
 {% macro cycle_badge(cycle) -%}
-{{ soft_badge(CYCLE_COLORS.get(cycle, 'zinc'), cycle | humanize) }}
+{{ soft_badge('zinc', cycle | humanize) }}
 {%- endmacro %}
 
-{% set CONTRACT_COLORS = {'full_time': 'emerald', 'part_time': 'sky',
-                          'contractor': 'violet', 'co_op': 'amber'} %}
 {% macro contract_badge(contract_type) -%}
-{{ soft_badge(CONTRACT_COLORS.get(contract_type, 'zinc'),
-              CONTRACT_TYPE_LABELS.get(contract_type, contract_type | humanize)) }}
+{{ soft_badge('zinc', CONTRACT_TYPE_LABELS.get(contract_type, contract_type | humanize)) }}
 {%- endmacro %}
 
 {% set RUN_COLORS = {'success': 'emerald', 'error': 'red', 'running': 'amber'} %}
@@ -154,15 +153,17 @@
 </div>
 {%- endmacro %}
 
-{% macro pagination(page, per_page, total, url, qs, target, sync=none, indicator=none) %}
+{% macro pagination(page, per_page, total, url, qs, target, sync=none, indicator=none, per_page_choices=none) %}
 {# sync: a CSS selector (e.g. "#asset-filters") shared with the rest of that page's
    filter-triggering elements, so a pagination click and a racing filter change
    can never both land — the latest request wins via the "replace" strategy.
    indicator: forwarded to hx-indicator so the same busy-dim target/spinner used
-   by the filter bar also lights up for prev/next clicks. #}
+   by the filter bar also lights up for prev/next clicks.
+   per_page_choices: when given, renders a "Rows per page" select alongside the
+   chevrons in this same footer row (instead of a separate row above it). #}
 {% set pages = (((total - 1) // per_page) + 1) if total > 0 else 1 %}
 {% set prefix = url ~ '?' ~ (qs ~ '&' if qs else '') %}
-<div class="flex items-center justify-between border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
+<div class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
   <p class="text-xs text-zinc-500">
     {% if total %}
       Showing <span class="font-medium text-zinc-700 dark:text-zinc-300">{{ (page - 1) * per_page + 1 }}&ndash;{{ [page * per_page, total] | min }}</span> of {{ total }}
@@ -170,18 +171,33 @@
       No results
     {% endif %}
   </p>
-  <div class="flex items-center gap-1">
-    <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
-            {% if page > 1 %}hx-get="{{ prefix }}page={{ page - 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
-            {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
-            {% else %}disabled{% endif %}
-            aria-label="Previous page">{{ icon('chevron-left', 'h-3.5 w-3.5') }}</button>
-    <span class="px-2 text-xs text-zinc-500">{{ page }} / {{ pages }}</span>
-    <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
-            {% if page < pages %}hx-get="{{ prefix }}page={{ page + 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
-            {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
-            {% else %}disabled{% endif %}
-            aria-label="Next page">{{ icon('chevron-right', 'h-3.5 w-3.5') }}</button>
+  <div class="flex items-center gap-3">
+    {% if per_page_choices %}
+    <div class="flex items-center gap-2 text-xs text-zinc-500">
+      <label for="per_page">Rows per page</label>
+      <select id="per_page" name="per_page" class="input h-7 w-20 py-0 text-xs"
+              hx-get="{{ url }}" hx-trigger="change" hx-include="{{ sync }}"
+              hx-target="#{{ target }}" hx-swap="outerHTML"
+              {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}>
+        {% for choice in per_page_choices %}
+        <option value="{{ choice }}" {% if per_page == choice %}selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="flex items-center gap-1">
+      <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
+              {% if page > 1 %}hx-get="{{ prefix }}page={{ page - 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
+              {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
+              {% else %}disabled{% endif %}
+              aria-label="Previous page">{{ icon('chevron-left', 'h-3.5 w-3.5') }}</button>
+      <span class="px-2 text-xs text-zinc-500">{{ page }} / {{ pages }}</span>
+      <button type="button" class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 disabled:opacity-40 disabled:hover:bg-transparent dark:border-zinc-800 dark:hover:bg-zinc-800"
+              {% if page < pages %}hx-get="{{ prefix }}page={{ page + 1 }}" hx-target="#{{ target }}" hx-swap="outerHTML"
+              {% if sync %}hx-sync="{{ sync }}:replace"{% endif %} {% if indicator %}hx-indicator="{{ indicator }}"{% endif %}
+              {% else %}disabled{% endif %}
+              aria-label="Next page">{{ icon('chevron-right', 'h-3.5 w-3.5') }}</button>
+    </div>
   </div>
 </div>
 {% endmacro %}

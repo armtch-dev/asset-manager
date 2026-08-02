@@ -4,13 +4,20 @@
    when one was set, otherwise clear any stale error banner left above the table. #}
 <div id="bulk-banner" class="empty:hidden" hx-swap-oob="true">{% if bulk_message is defined and bulk_message %}{{ success_banner(bulk_message) }}{% endif %}</div>
 {% endif %}
+{% if request.headers.get('HX-Request') %}
+{# The Export CSV link itself lives in the filter bar (templates/assets_list.html),
+   which htmx never re-renders. Every swap of this partial OOB-refreshes that same
+   link by id so its query string keeps tracking the applied filters. Only emitted
+   on standalone (htmx) responses — when this partial is included inline for the
+   full-page render, the filter bar already renders the link, and adding a second
+   copy here would duplicate the id. #}
+<a id="assets-export-link" hx-swap-oob="true"
+   href="/api/v1/export/assets.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">
+  {{ icon('download', 'h-4 w-4') }} Export CSV
+</a>
+{% endif %}
 <div id="assets-table" class="card overflow-hidden busy-dim"
      {% if user.role == 'admin' %}x-data="{ selected: [], pageIds: {{ assets | map(attribute='id') | list | tojson }} }"{% endif %}>
-  <div class="flex items-center justify-end border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
-    <a href="/api/v1/export/assets.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">
-      {{ icon('download', 'h-4 w-4') }} Export CSV
-    </a>
-  </div>
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead>
@@ -74,18 +81,7 @@
       </tbody>
     </table>
   </div>
-  <div class="flex items-center justify-end gap-2 border-t border-zinc-200 px-4 py-2 text-xs text-zinc-500 dark:border-zinc-800">
-    <label for="per_page">Rows per page</label>
-    <select id="per_page" name="per_page" class="input h-7 w-20 py-0 text-xs"
-            hx-get="/assets" hx-trigger="change" hx-include="#asset-filters"
-            hx-target="#assets-table" hx-swap="outerHTML"
-            hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-      {% for choice in per_page_choices %}
-      <option value="{{ choice }}" {% if per_page == choice %}selected{% endif %}>{{ choice }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  {{ pagination(page, per_page, total, '/assets', base_qs, 'assets-table', sync='#asset-filters', indicator='#assets-table, #assets-spinner') }}
+  {{ pagination(page, per_page, total, '/assets', base_qs, 'assets-table', sync='#asset-filters', indicator='#assets-table, #assets-spinner', per_page_choices=per_page_choices) }}
 
   {% if user.role == 'admin' %}
   {# Floating bulk-action bar: appears only while rows are selected. Selection is

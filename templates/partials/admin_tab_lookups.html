@@ -47,7 +47,7 @@
           <td class="td {{ 'font-medium text-zinc-900 dark:text-zinc-100' if loop.first else 'text-zinc-500' }}">{{ item[field] or '—' }}</td>
           {% endfor %}
           {% for box in meta.checkboxes %}
-          <td class="td">{% if item[box] %}{{ soft_badge('emerald', 'Yes') }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">No</span>{% endif %}</td>
+          <td class="td">{% if item[box] %}{{ soft_badge('zinc', 'Yes') }}{% else %}<span class="text-zinc-400 dark:text-zinc-600">No</span>{% endif %}</td>
           {% endfor %}
           <td class="td text-right">
             <span class="inline-flex items-center gap-1.5">
