@@ -14,8 +14,7 @@ from app.models import Category, Company, Location, Person, Vendor
 from app.schemas.assets import AssetCreate, AssetUpdate
 from app.services import assets as service
 from app.services import attachments as attachments_service
-from app.services import lookups
-from app.services.audit import build_diff, write_audit
+from app.services import lookups, reports
 from app.services.people import list_people
 from app.services.sync import provider_label
 from app.web import templates
@@ -23,9 +22,6 @@ from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import form_to_dict, validate
 
 router = APIRouter(prefix="/assets")
-
-#: custom_fields key set by the public QR report page (app.web.public).
-STOLEN_FLAG = "stolen_report"
 
 #: Form values the Detach/Re-attach control can submit for its boolean.
 _TRUTHY_FORM_VALUES = ("true", "1", "on", "yes")
@@ -351,16 +347,8 @@ def asset_label(request: Request, db: DbSession, user: WebAdmin, asset_id: int) 
 def asset_dismiss_report(
     request: Request, db: DbSession, user: WebAdmin, asset_id: int
 ) -> Response:
-    asset = service.get_asset(db, asset_id)
-    fields = asset.custom_fields or {}
-    if STOLEN_FLAG in fields:
-        before = fields[STOLEN_FLAG]
-        asset.custom_fields = {key: value for key, value in fields.items() if key != STOLEN_FLAG}
-        write_audit(
-            db, actor_for(user), "update", "asset", asset.id,
-            build_diff({STOLEN_FLAG: before}, {STOLEN_FLAG: None}),
-        )
-        db.commit()
+    service.get_asset(db, asset_id)  # 404s for unknown/deleted assets
+    reports.dismiss_report_for_asset(db, asset_id, actor_for(user))
     return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
 
 

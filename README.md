@@ -32,8 +32,8 @@ by the same process on a single port (8080); there is no separate frontend servi
   renewals due, syncs, imports), optionally HMAC-signed, with retries and delivery
   history.
 - **Security** — TOTP two-factor authentication, admin/viewer roles, self-service account
-  page, admin portal (users, API tokens, lookups, audit log), full audit trail on every
-  mutation.
+  page, admin portal (users, API tokens, webhooks, lost/stolen reports, lookups, audit
+  log), full audit trail on every mutation.
 
 Per-version changes live in the [GitHub releases](https://github.com/armtch-dev/asset-manager/releases).
 

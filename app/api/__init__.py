@@ -10,6 +10,7 @@ from app.api import (
     licenses,
     lookups,
     people,
+    reports,
     stats,
     webhooks,
 )
@@ -26,3 +27,4 @@ api_router.include_router(imports.router, tags=["import"])
 api_router.include_router(attachments.router, tags=["attachments"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
+api_router.include_router(reports.router, prefix="/reports", tags=["reports"])

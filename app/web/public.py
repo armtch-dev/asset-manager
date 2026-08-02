@@ -6,9 +6,10 @@ finder file a one-tap stolen/found report. The only mutation an anonymous
 visitor can trigger is setting the fixed ``stolen_report`` flag; the finder
 may optionally attach a name, email, and/or phone number so the owner can
 reach them. Submitted values are sanitized (stripped, length-capped, empty
-values dropped) and stored only in ``asset.custom_fields.stolen_report`` for
-admins to see on the asset detail page — they are never rendered back on this
-public page, and there are no off-site redirects.
+values dropped) and stored in ``asset.custom_fields.stolen_report`` (the banner
+flag on the asset detail page) plus a ``stolen_report`` history row for the admin
+Reports tab — they are never rendered back on this public page, and there are no
+off-site redirects.
 """
 
 from fastapi import APIRouter, Form, Request
@@ -23,13 +24,13 @@ from app.schemas.assets import AssetRead
 from app.services.assets import get_asset
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.reports import STOLEN_FLAG, create_report
 from app.services.webhooks import emit
 from app.web import templates
 from app.web.deps import DbSession
 
 router = APIRouter()
 
-STOLEN_FLAG = "stolen_report"
 #: Audit actor for anonymous QR reports -> "public:qr-report" in the log.
 _PUBLIC_ACTOR = Actor(kind="public", id=0, label="qr-report", role="viewer")
 
@@ -84,8 +85,10 @@ def public_report(
 ) -> Response:
     asset = _lookup(db, asset_tag)
     if STOLEN_FLAG in (asset.custom_fields or {}):
-        return _render(request, asset, state="already")  # idempotent: no second audit/webhook
-    report = {"reported_at": utcnow().isoformat()}
+        # Idempotent: no second audit/webhook, and no second history row either.
+        return _render(request, asset, state="already")
+    reported_at = utcnow()
+    report = {"reported_at": reported_at.isoformat()}
     name = _clean(reporter_name, 200)
     email = _clean(reporter_email, 200)
     phone = _clean(reporter_phone, 50)
@@ -96,6 +99,8 @@ def public_report(
     if phone:
         report["reporter_phone"] = phone
     asset.custom_fields = {**(asset.custom_fields or {}), STOLEN_FLAG: report}
+    # The durable history row and the banner flag are written in one transaction.
+    create_report(db, asset, reported_at=reported_at, name=name, email=email, phone=phone)
     db.flush()
     write_audit(
         db, _PUBLIC_ACTOR, "update", "asset", asset.id,

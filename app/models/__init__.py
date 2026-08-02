@@ -6,6 +6,7 @@ from app.models.licenses import License
 from app.models.lookups import Category, Company, Location, Vendor
 from app.models.ops import AuditLog, Integration, SyncRun
 from app.models.people import Person
+from app.models.reports import StolenReport
 from app.models.webhooks import Webhook, WebhookDelivery
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "License",
     "Location",
     "Person",
+    "StolenReport",
     "SyncRun",
     "User",
     "Vendor",

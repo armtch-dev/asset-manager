@@ -15,6 +15,7 @@ from app.errors import problem
 from app.models import ApiToken, Category, Company, Location, User, Vendor
 from app.schemas.webhooks import WebhookCreate, WebhookUpdate
 from app.services import lookups as lookup_service
+from app.services import reports as report_service
 from app.services import webhooks as webhook_service
 from app.services.audit import build_diff, entity_labels, list_audit, write_audit
 from app.services.auth import create_api_token, hash_password, reset_totp
@@ -34,12 +35,13 @@ LOOKUP_KINDS: dict[str, dict] = {
     "companies": {"model": Company, "label": "Companies", "singular": "company",
                   "fields": ("name", "notes"), "checkboxes": ()},
 }
-TABS = ("users", "tokens", "webhooks", "lookups", "audit")
+TABS = ("users", "tokens", "webhooks", "reports", "lookups", "audit")
 AUDIT_ENTITY_TYPES = (
     "asset", "license", "person", "category", "location", "vendor", "company",
     "attachment", "integration", "api_token", "user", "webhook",
 )
 AUDIT_PER_PAGE = 25
+REPORTS_PER_PAGE = 25
 WEBHOOK_HISTORY_LIMIT = 20
 
 
@@ -82,6 +84,10 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
                 for webhook in webhooks
             },
         )
+    elif tab == "reports":
+        page = extra.get("page", 1)
+        reports, total = report_service.list_reports(db, page=page, per_page=REPORTS_PER_PAGE)
+        context.update(reports=reports, total=total, page=page, per_page=REPORTS_PER_PAGE)
     elif tab == "audit":
         entity_type = extra.get("entity_type", "")
         page = extra.get("page", 1)
@@ -494,6 +500,31 @@ def webhook_test(request: Request, db: DbSession, user: WebAdmin, webhook_id: in
                                   notice=f"Test event sent to {webhook.name!r}: {message}")
     return _webhooks_response(request, db, user,
                               error=f"Test event to {webhook.name!r} failed: {message}")
+
+
+# --- Stolen/found reports --------------------------------------------------------
+
+
+def _reports_response(
+    request: Request, db: DbSession, user, *, notice: str | None = None,
+    page: int = 1, status_code: int = 200,
+) -> Response:
+    context = _tab_context(db, user, "reports", notice=notice, page=page)
+    return templates.TemplateResponse(
+        request, "partials/admin_tab_reports.html", context, status_code=status_code
+    )
+
+
+@router.post("/reports/assets/{asset_id}/dismiss")
+def report_dismiss(
+    request: Request,
+    db: DbSession,
+    user: WebAdmin,
+    asset_id: int,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    report_service.dismiss_report_for_asset(db, asset_id, actor_for(user))
+    return _reports_response(request, db, user, page=page, notice="Report dismissed.")
 
 
 # --- API tokens ------------------------------------------------------------------
