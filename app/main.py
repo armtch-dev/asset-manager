@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import Response
 
 from app.api import api_router
 from app.config import get_settings
@@ -46,6 +47,22 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 
+class CachedStaticFiles(StaticFiles):
+    """StaticFiles with a Cache-Control header on successful responses.
+
+    Assets (app.css, htmx.min.js, alpine.min.js, the Inter woff2 fonts) only
+    change between image builds, so a day of caching is safe: StaticFiles
+    already sends ETag/Last-Modified, so the browser still revalidates once
+    max-age expires and gets a cheap 304 in the meantime.
+    """
+
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Asset Manager",
@@ -68,7 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(web_router)
     app.mount(
         "/static",
-        StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "static")),
+        CachedStaticFiles(directory=str(Path(__file__).resolve().parent.parent / "static")),
         name="static",
     )
 
