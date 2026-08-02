@@ -29,6 +29,9 @@
     });
   </script>
   <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="icon" href="/static/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <script defer src="/static/js/htmx.min.js"></script>
   <script defer src="/static/js/alpine.min.js"></script>
 </head>
@@ -56,9 +59,7 @@
 
   <aside class="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[230px]">
     <a href="/" class="flex h-14 items-center gap-2.5 border-b border-zinc-200 px-4 dark:border-zinc-800 lg:px-5">
-      <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white">
-        {{ icon('box', 'h-4 w-4') }}
-      </span>
+      <img src="/static/logo.png" alt="" class="h-7 w-7 shrink-0 rounded-lg">
       <span class="hidden text-[15px] font-semibold tracking-tight lg:block">Asset Manager</span>
     </a>
 
