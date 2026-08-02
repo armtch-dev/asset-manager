@@ -16,6 +16,9 @@ def _sqlite_pragmas(dbapi_conn, _record) -> None:
     # Wait up to 5s for a competing writer (e.g. a long sync commit) instead of
     # failing immediately with "database is locked".
     cursor.execute("PRAGMA busy_timeout=5000")
+    # Standard pairing with WAL: durability trade is that a power loss may lose the
+    # last commits but cannot corrupt the DB, and it cuts an fsync per commit.
+    cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
 
 
