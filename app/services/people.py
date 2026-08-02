@@ -17,6 +17,7 @@ def list_people(
     q: str | None = None,
     contract_type: str | None = None,
     department: str | None = None,
+    is_active: bool | None = None,
     page: int = 1,
     per_page: int = 50,
 ) -> tuple[list[Person], int]:
@@ -28,6 +29,8 @@ def list_people(
         stmt = stmt.where(Person.contract_type == contract_type)
     if department:
         stmt = stmt.where(Person.department == department)
+    if is_active is not None:
+        stmt = stmt.where(Person.is_active == is_active)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     stmt = (
         stmt.options(*_LOAD_OPTIONS)

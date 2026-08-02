@@ -410,8 +410,8 @@ def asset_tab(
 
 
 def _active_people(db: DbSession) -> list[Person]:
-    people, _ = list_people(db, per_page=1000)
-    return [person for person in people if person.is_active]
+    people, _ = list_people(db, per_page=1000, is_active=True)
+    return people
 
 
 @router.get("/{asset_id}/assign")
