@@ -7,7 +7,9 @@ Every minute it checks for enabled integrations that are due (never synced, or
 day it emits ``license.renewal_due`` webhook events for licenses renewing
 within 60/30/7 days (see ``app.services.webhooks.check_license_renewals``) and
 refreshes the cached GitHub release version used by the sidebar footer (see
-``app.services.updates``).
+``app.services.updates``). On startup, once it wins the scheduler lock, it also
+sweeps sync runs a previous process left ``running`` when it died mid-sync (see
+``app.services.sync.finalize_stale_runs``).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import get_session_factory
 from app.models import Integration, utcnow
-from app.services.sync import create_run, execute_run
+from app.services.sync import create_run, execute_run, finalize_stale_runs
 from app.services.updates import refresh_update_status
 from app.services.webhooks import check_license_renewals
 
@@ -88,6 +90,28 @@ def check_due_integrations() -> None:
         execute_run(run_id)  # never raises
 
 
+def _sweep_stale_runs() -> None:
+    """Finalize sync runs a previous process left ``running`` when it died.
+
+    Only safe from the lock-owning process at startup, and only there: at that
+    moment this process has started no sync of its own, and holding the flock
+    proves no other worker's scheduler is mid-run. (With WEB_WORKERS>1 a
+    non-owning worker can still execute an API-triggered sync via
+    BackgroundTasks — but only once it has served a request, which cannot have
+    happened before the lifespan startup that calls this.)
+
+    Never raises: a failed sweep must not take the app down with it.
+    """
+    try:
+        with get_session_factory()() as db:
+            swept = finalize_stale_runs(db)
+    except Exception:  # cosmetic repair must never take startup down with it
+        logger.exception("Failed to finalize interrupted sync runs")
+        return
+    if swept:
+        logger.info("Finalized %s sync run(s) interrupted by a previous process", swept)
+
+
 def start_scheduler() -> BackgroundScheduler | None:
     """Start the background scheduler (no-op in tests and when already running)."""
     global _scheduler
@@ -98,6 +122,7 @@ def start_scheduler() -> BackgroundScheduler | None:
     if not _acquire_scheduler_lock():
         logger.info("Another worker holds the scheduler lock; not starting a scheduler here")
         return None
+    _sweep_stale_runs()
     _scheduler = BackgroundScheduler(timezone=UTC)
     _scheduler.add_job(
         check_due_integrations,

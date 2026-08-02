@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,9 +16,18 @@ from app.integrations.apple_models import prettify_apple_model
 from app.integrations.base import ExternalDevice, ExternalUser, guess_category
 from app.integrations.intune import IntuneConnector
 from app.integrations.jumpcloud import JumpCloudConnector
-from app.models import Asset, Assignment, AuditLog, Category, Integration, Person, SyncRun
+from app.models import (
+    Asset,
+    Assignment,
+    AuditLog,
+    Category,
+    Integration,
+    Person,
+    SyncRun,
+    utcnow,
+)
 from app.services import sync as sync_module
-from app.services.sync import run_sync
+from app.services.sync import INTERRUPTED_LOG_LINE, finalize_stale_runs, run_sync
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -1052,6 +1061,105 @@ def test_connector_error_marks_run_error_without_raising(db, fake_connector, int
     assert run.error_count == 1
     assert "boom mid-run" in run.log
     assert run.finished_at is not None
+    assert integration.last_sync_status == "error"
+
+
+# --- Stale ("zombie") run finalization ----------------------------------------------
+#
+# A process killed between create_run and _execute's epilogue leaves the row
+# "running" forever: the integrations UI shows a phantom in-flight sync and
+# partials/run_row.html re-polls it every 2s for every viewer, forever.
+
+
+def stale_run(db, integration, *, started_at=None, log="") -> SyncRun:
+    """A run left behind in ``running`` state by a process that died mid-sync."""
+    run = SyncRun(
+        integration_id=integration.id,
+        status="running",
+        log=log,
+        started_at=started_at or utcnow(),
+    )
+    db.add(run)
+    db.commit()
+    return run
+
+
+def test_finalize_stale_runs_marks_run_and_integration_as_error(db, integration):
+    integration.last_sync_at = None
+    integration.last_sync_status = None
+    run = stale_run(db, integration, log="person ada@example.com created")
+
+    assert finalize_stale_runs(db) == 1
+
+    assert run.status == "error"
+    assert run.finished_at is not None
+    assert run.error_count == 1
+    # Appended, not clobbered: the partial log of the interrupted run survives.
+    assert run.log == f"person ada@example.com created\n{INTERRUPTED_LOG_LINE}"
+    assert "the app process restarted" in run.log
+    assert integration.last_sync_status == "error"
+    assert integration.last_sync_at is None  # only finished runs set this
+
+    # No audit rows: this is crash-debris repair, not an actor mutation.
+    assert db.scalars(select(AuditLog)).all() == []
+    # Idempotent — the swept run is no longer "running".
+    assert finalize_stale_runs(db) == 0
+
+
+def test_finalize_stale_runs_appends_to_empty_log(db, integration):
+    run = stale_run(db, integration)
+
+    assert finalize_stale_runs(db) == 1
+    assert run.log == INTERRUPTED_LOG_LINE  # no leading blank line
+
+
+def test_finalize_stale_runs_ignores_finished_runs(db, fake_connector, integration):
+    fake_connector.devices = [make_device()]
+    success = run_sync(db, integration)
+    assert success.status == "success"
+    failed = SyncRun(integration_id=integration.id, status="error", log="error: boom")
+    db.add(failed)
+    db.commit()
+    running = stale_run(db, integration)
+
+    assert finalize_stale_runs(db) == 1  # only the running one counts
+
+    assert success.status == "success"
+    assert success.error_count == 0
+    assert INTERRUPTED_LOG_LINE not in success.log
+    assert failed.status == "error"
+    assert failed.error_count == 0  # not double-counted
+    assert failed.log == "error: boom"
+    assert failed.finished_at is None
+    assert running.status == "error"
+
+
+def test_finalize_stale_runs_keeps_newer_integration_status(db, integration):
+    # An ancient orphan must not clobber the status of a later successful run.
+    now = utcnow()
+    integration.last_sync_at = now
+    integration.last_sync_status = "success"
+    run = stale_run(db, integration, started_at=now - timedelta(hours=2))
+    db.expire_all()  # force the SQLite naive-UTC round-trip through the comparison
+
+    assert finalize_stale_runs(db) == 1
+
+    assert run.status == "error"  # the run itself is always finalized
+    assert run.error_count == 1
+    assert integration.last_sync_status == "success"  # newer success preserved
+
+
+def test_finalize_stale_runs_downgrades_when_last_sync_is_older(db, integration):
+    now = utcnow()
+    integration.last_sync_at = now - timedelta(hours=2)
+    integration.last_sync_status = "success"
+    run = stale_run(db, integration, started_at=now)
+    # Expire only the run: started_at reloads naive from SQLite while
+    # last_sync_at is still the tz-aware value in the identity map — the mixed
+    # comparison the tz fixup exists for (it raises TypeError without it).
+    db.expire(run)
+
+    assert finalize_stale_runs(db) == 1
     assert integration.last_sync_status == "error"
 
 

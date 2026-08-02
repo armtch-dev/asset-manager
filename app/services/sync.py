@@ -26,6 +26,10 @@ non-destructive:
 ``run_sync`` executes synchronously in the caller's session; the API layer uses
 ``create_run`` + ``execute_run`` so the run id can be returned immediately (202)
 while execution happens in a background task with its own session.
+
+A run that never reaches ``_execute``'s epilogue (the process was killed
+mid-sync) would stay ``running`` forever; ``finalize_stale_runs`` sweeps that
+debris once at startup — see the scheduler.
 """
 
 from __future__ import annotations
@@ -67,6 +71,11 @@ _SYSTEM_ACTOR = Actor(kind="system", id=0, label="sync", role="admin")
 #: device binding"); unknown providers fall back to the raw provider key.
 _PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Intune"}
 
+#: Log line appended to runs finalized by ``finalize_stale_runs``.
+INTERRUPTED_LOG_LINE = (
+    "error: interrupted — the app process restarted while this run was in progress"
+)
+
 
 def create_run(db: Session, integration: Integration) -> SyncRun:
     """Create (and commit) a SyncRun row in ``running`` state."""
@@ -91,6 +100,48 @@ def execute_run(run_id: int) -> None:
             logger.warning("Integration for sync run %s not found", run_id)
             return
         _execute(db, integration, run)
+
+
+def finalize_stale_runs(db: Session) -> int:
+    """Close out ``running`` runs orphaned by a process that died mid-sync.
+
+    ``_execute`` is the only writer that finalizes a run, so a SIGKILL/restart
+    between ``create_run`` and that epilogue leaves the row ``running``
+    forever: the integrations UI shows a phantom in-flight sync and
+    ``partials/run_row.html`` re-polls every 2s, for every viewer, indefinitely.
+
+    Called once at startup by the scheduler-owning process (see
+    ``app.scheduler.start_scheduler``) — at that point no run of this process
+    can be in flight, so every ``running`` row is by definition debris.
+
+    The parent integration's ``last_sync_status`` is only downgraded when it
+    still reflects this run or something older: a *newer* successful run must
+    keep its status (the stale row can be an ancient orphan). ``last_sync_at``
+    is never touched — it records the last run that actually finished.
+
+    Deliberately writes no audit entries: the audit log records actor
+    mutations, and the per-run ``sync`` entry is written by ``_execute`` on
+    completion — which is exactly what never happened here. Returns the number
+    of runs finalized; commits.
+    """
+    runs = db.scalars(select(SyncRun).where(SyncRun.status == "running")).all()
+    if not runs:
+        return 0
+    finished_at = utcnow()
+    for run in runs:
+        run.status = "error"
+        run.finished_at = finished_at
+        run.error_count += 1
+        run.log = f"{run.log}\n{INTERRUPTED_LOG_LINE}" if run.log else INTERRUPTED_LOG_LINE
+        integration = db.get(Integration, run.integration_id)
+        if integration is None:
+            continue
+        last_sync_at = _as_utc(integration.last_sync_at)
+        started_at = _as_utc(run.started_at)
+        if last_sync_at is None or started_at is None or last_sync_at <= started_at:
+            integration.last_sync_status = "error"
+    db.commit()
+    return len(runs)
 
 
 def run_sync(db: Session, integration: Integration) -> SyncRun:
@@ -487,11 +538,14 @@ def _apply(obj: object, attr: str, value: object) -> bool:
     return True
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """SQLite round-trips ``DateTime(timezone=True)`` as naive UTC; re-tag it."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
 def _same_datetime(old: datetime | None, new: datetime | None) -> bool:
     if old is None or new is None:
         return old == new
-    if old.tzinfo is None:
-        old = old.replace(tzinfo=UTC)  # SQLite round-trips as naive UTC
-    if new.tzinfo is None:
-        new = new.replace(tzinfo=UTC)
-    return old == new
+    return _as_utc(old) == _as_utc(new)
