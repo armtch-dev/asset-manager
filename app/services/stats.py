@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Asset, AuditLog, Category, License, utcnow
 
-EXPIRY_WINDOW_DAYS = 60
+EXPIRY_WINDOW_DAYS = 90
 RECENT_ACTIVITY_LIMIT = 15
 EOL_FORECAST_YEARS = 5
 
@@ -62,6 +62,8 @@ def dashboard_stats(db: Session) -> dict:
     eol_overdue = asset_count(
         lifecycle_active, Asset.end_of_life_date < date(current_year, 1, 1)
     )
+    # Attention number: lifecycle-active devices whose EOL date has already passed.
+    past_eol = asset_count(lifecycle_active, Asset.end_of_life_date < today)
 
     return {
         "assets": {
@@ -70,9 +72,10 @@ def dashboard_stats(db: Session) -> dict:
             "in_stock": asset_count(Asset.status == "in_stock"),
             "in_repair": asset_count(Asset.status == "in_repair"),
             "retired": asset_count(Asset.status == "retired"),
-            "expiring_within_60_days": expiring,
+            "expiring_within_90_days": expiring,
+            "past_end_of_life": past_eol,
         },
-        "license_renewals_within_60_days": renewals,
+        "license_renewals_within_90_days": renewals,
         "assets_by_category": [{"name": name, "count": count} for name, count in by_category],
         "end_of_life_by_year": eol_by_year,
         "end_of_life_overdue": eol_overdue,

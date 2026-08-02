@@ -24,7 +24,7 @@ from app.version import app_version
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-RENEWAL_WARN_DAYS = 60
+RENEWAL_WARN_DAYS = 90
 
 
 def _as_aware(value: datetime) -> datetime:

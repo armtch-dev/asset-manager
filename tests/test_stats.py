@@ -22,8 +22,8 @@ def test_stats_shape_and_counts(admin_client):
     assert body["assets"]["in_stock"] == 2
     assert body["assets"]["in_repair"] == 1
     assert body["assets"]["retired"] == 0
-    assert body["assets"]["expiring_within_60_days"] == 1
-    assert body["license_renewals_within_60_days"] == 1
+    assert body["assets"]["expiring_within_90_days"] == 1
+    assert body["license_renewals_within_90_days"] == 1
     assert body["assets_by_category"] == [{"name": "Laptop", "count": 4}]
     assert len(body["end_of_life_by_year"]) == 5
     assert [row["year"] for row in body["end_of_life_by_year"]] == list(
@@ -99,4 +99,5 @@ def test_lifecycle_ended_assets_excluded_from_eol_and_expiry_stats(admin_client)
     assert body["end_of_life_overdue"] == 1  # only the active asset
     by_year = {row["year"]: row["count"] for row in body["end_of_life_by_year"]}
     assert by_year[this_year] == 0  # the disposed asset does not forecast
-    assert body["assets"]["expiring_within_60_days"] == 0  # retired warranty ignored
+    assert body["assets"]["expiring_within_90_days"] == 0  # retired warranty ignored
+    assert body["assets"]["past_end_of_life"] == 1  # only the active overdue asset

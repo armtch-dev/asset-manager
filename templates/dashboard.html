@@ -17,7 +17,7 @@
 
 {% block content %}
 {% set a = stats.assets %}
-{% set due = a.expiring_within_60_days + stats.license_renewals_within_60_days %}
+{% set due = a.expiring_within_90_days + stats.license_renewals_within_90_days + a.past_end_of_life %}
 {# Petrol ramp, not the status pill colours: on this bar the statuses are shares
    of one inventory, not alarms — amber stays reserved for "needs attention".
    stats.py exposes four of the six statuses, so whatever is left (disposed,
@@ -47,10 +47,12 @@
     <div class="mt-3 flex flex-wrap gap-x-10 gap-y-3">
       {# No assets filter covers warranty/EOL windows, so that number stays
          unlinked; renewals open the software list. #}
-      {{ reading(a.expiring_within_60_days, 'Warranty ≤ 60d', none,
-                 'text-amber-600 dark:text-amber-400' if a.expiring_within_60_days else 'text-zinc-500 dark:text-zinc-400') }}
-      {{ reading(stats.license_renewals_within_60_days, 'Renewals ≤ 60d', '/licenses',
-                 'text-amber-600 dark:text-amber-400' if stats.license_renewals_within_60_days else 'text-zinc-500 dark:text-zinc-400') }}
+      {{ reading(a.past_end_of_life, 'Past EOL', none,
+                 'text-amber-600 dark:text-amber-400' if a.past_end_of_life else 'text-zinc-500 dark:text-zinc-400') }}
+      {{ reading(a.expiring_within_90_days, 'Warranty ≤ 90d', none,
+                 'text-amber-600 dark:text-amber-400' if a.expiring_within_90_days else 'text-zinc-500 dark:text-zinc-400') }}
+      {{ reading(stats.license_renewals_within_90_days, 'Renewals ≤ 90d', '/licenses',
+                 'text-amber-600 dark:text-amber-400' if stats.license_renewals_within_90_days else 'text-zinc-500 dark:text-zinc-400') }}
     </div>
   </div>
 
