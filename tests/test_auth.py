@@ -1,3 +1,8 @@
+import pytest
+from sqlalchemy import select
+
+from app.models import User
+from app.services import auth
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 
 
@@ -90,3 +95,67 @@ def test_duplicate_token_name_409(admin_client):
 def test_viewer_cannot_manage_tokens(viewer_client):
     assert viewer_client.get("/api/v1/tokens").status_code == 403
     assert viewer_client.post("/api/v1/tokens", json={"name": "x"}).status_code == 403
+
+
+# --- Boot id: sessions/preauth invalidated on container restart --------------
+
+
+def _boot_id_path():
+    return auth.get_settings().data_dir / ".boot_id"
+
+
+def _write_boot_id(value: str) -> None:
+    """Simulate docker/entrypoint.sh writing a fresh boot id on container start."""
+    _boot_id_path().write_text(value)
+    auth._boot_id.cache_clear()
+
+
+def _clear_boot_id_file() -> None:
+    """Simulate local dev / test environments, where no entrypoint ever runs."""
+    _boot_id_path().unlink(missing_ok=True)
+    auth._boot_id.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_boot_id():
+    """Every test starts and ends with no .boot_id file (falls back to "dev")."""
+    _clear_boot_id_file()
+    yield
+    _clear_boot_id_file()
+
+
+def test_boot_id_defaults_to_dev_sentinel_when_file_missing():
+    assert auth._boot_id() == "dev"
+
+
+def test_session_cookie_invalidated_by_boot_id_rotation(db):
+    admin = db.scalars(select(User)).one()
+    _write_boot_id("boot-a")
+    cookie = auth._serializer().dumps({"uid": admin.id})
+    assert auth.resolve_session(db, cookie) is not None
+
+    # Simulate a container restart/update: entrypoint.sh overwrites .boot_id.
+    _write_boot_id("boot-b")
+    assert auth.resolve_session(db, cookie) is None
+
+
+def test_session_survives_process_restart_without_container_restart(db):
+    """Dev reloads (no entrypoint, no .boot_id file) must not log everyone out."""
+    admin = db.scalars(select(User)).one()
+    cookie = auth._serializer().dumps({"uid": admin.id})
+    # Simulate the dev server reloading: cache cleared, but no boot file appears.
+    auth._boot_id.cache_clear()
+    assert auth.resolve_session(db, cookie) is not None
+
+
+def test_preauth_cookie_invalidated_by_boot_id_rotation(db):
+    admin = db.scalars(select(User)).one()
+    admin.totp_enabled = True
+    db.commit()
+
+    _write_boot_id("boot-a")
+    cookie = auth.sign_preauth(admin)
+    assert auth.resolve_preauth(db, cookie) is not None
+
+    _write_boot_id("boot-b")
+    assert auth.resolve_preauth(db, cookie) is None

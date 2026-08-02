@@ -4,6 +4,7 @@ import io
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
 import pyotp
 import qrcode
@@ -34,6 +35,33 @@ LAST_USED_REFRESH = timedelta(minutes=5)
 
 _hasher = PasswordHasher()
 
+#: Fallback used when "$DATA_DIR/.boot_id" doesn't exist (local dev, tests):
+#: a stable value so the --reload dev server and the test suite don't log
+#: everyone out on every process restart. Only docker/entrypoint.sh writes a
+#: fresh random boot id on real container starts.
+_DEV_BOOT_ID = "dev"
+
+
+@lru_cache
+def _boot_id() -> str:
+    """Per-process boot id, read once from "$DATA_DIR/.boot_id".
+
+    docker/entrypoint.sh writes a fresh random value there before launching
+    uvicorn on every container start/update; every worker process reads the
+    same file, so all workers agree on one id without any IPC. Mixed into the
+    session/preauth serializer salts below, so a restart invalidates every
+    outstanding cookie by making its signature fail to verify.
+
+    Testing escape hatch: call ``_boot_id.cache_clear()`` (it's an
+    ``lru_cache``) to force a re-read, e.g. after writing a new ``.boot_id``
+    file to simulate a container restart mid-test.
+    """
+    boot_id_path = get_settings().data_dir / ".boot_id"
+    try:
+        return boot_id_path.read_text().strip() or _DEV_BOOT_ID
+    except OSError:
+        return _DEV_BOOT_ID
+
 
 @dataclass
 class Actor:
@@ -55,7 +83,9 @@ def verify_password(password_hash: str, password: str) -> bool:
 
 
 def _serializer() -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(get_settings().secret_key, salt="session")
+    # Boot id is mixed into the salt so a container restart/update rotates it
+    # and invalidates every session cookie signed under the previous boot.
+    return URLSafeTimedSerializer(get_settings().secret_key, salt=f"session-{_boot_id()}")
 
 
 def _session_max_age() -> int:
@@ -234,8 +264,9 @@ def reset_totp(db: Session, target_user: User, actor: Actor) -> None:
 
 
 def _preauth_serializer() -> URLSafeTimedSerializer:
-    # Distinct salt so a preauth value can never be replayed as a session cookie.
-    return URLSafeTimedSerializer(get_settings().secret_key, salt="preauth")
+    # Distinct salt so a preauth value can never be replayed as a session
+    # cookie; boot id mixed in too, so a preauth cookie also dies on restart.
+    return URLSafeTimedSerializer(get_settings().secret_key, salt=f"preauth-{_boot_id()}")
 
 
 def sign_preauth(user: User, attempts: int = 0) -> str:
