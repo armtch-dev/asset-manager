@@ -99,6 +99,12 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
 
+> **Warning:** Rotating `SECRET_KEY` breaks decryption of everything encrypted with the old
+> one, since the Fernet key used for integration settings, webhook secrets, and users' TOTP
+> secrets is derived from it. After a rotation, integrations must be reconfigured and webhook
+> secrets re-entered, and every user with 2FA enabled is locked out until an admin resets
+> their 2FA.
+
 ### Behind a reverse proxy
 
 When the app runs behind a reverse proxy that terminates TLS (nginx, Caddy, Traefik),
