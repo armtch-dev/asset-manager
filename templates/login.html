@@ -29,6 +29,7 @@
     <div class="rounded-lg border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
       {% if error %}{{ error_banner(error) }}{% endif %}
       <form method="post" action="/login" class="space-y-4">
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
         <div>
           <label for="email" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email</label>
           <input id="email" name="email" type="email" autocomplete="email" required autofocus

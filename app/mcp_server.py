@@ -12,12 +12,21 @@ in full, so any of the app's uvicorn workers can serve any request and no
 session state is shared between them.
 
 Authentication is the app's own: every request to ``/mcp`` must carry
-``Authorization: Bearer <api token>`` (Admin -> API tokens). ``_McpAuthGuard``
-validates it before a single byte reaches the MCP machinery, and the tools then
-re-send that same header on their own calls. So the token's role *is* the
-permission model — a viewer token yields a read-only connector because the API
-itself refuses the writes — and the audit trail attributes every change to the
-token that asked for it.
+``Authorization: Bearer <token>``. Two kinds of token work, and this module does
+not care which:
+
+* a static **API token** (Admin -> API tokens), for Claude Code and scripts; and
+* an **OAuth access token** issued by the app's own authorization server
+  (``app/web/oauth.py``), which is the only thing claude.ai and Claude Desktop
+  custom connectors can use — their UI has no header field. The 401 below
+  advertises that flow through ``WWW-Authenticate: … resource_metadata=…``.
+
+``_McpAuthGuard`` validates the header before a single byte reaches the MCP
+machinery, and the tools then re-send that same header on their own calls. Both
+kinds resolve in ``app/api/deps.current_actor``, so the token's role *is* the
+permission model — a viewer token (or a read-scoped OAuth grant) yields a
+read-only connector because the API itself refuses the writes — and the audit
+trail attributes every change to whoever asked for it.
 
 Tools do not talk to the API over the network. They call this very FastAPI app
 in-process through ``httpx.ASGITransport``, which keeps full parity with the
@@ -228,14 +237,16 @@ def _raise_for_status(response: httpx.Response) -> None:
     status = response.status_code
     if status == 401:
         raise ToolError(
-            f"{detail} The API rejected this connector's API token: it is wrong, revoked, "
-            "or expired. Create a fresh one under Admin -> API tokens and update the "
-            "connector's Authorization header."
+            f"{detail} The API rejected this connector's credentials: they are wrong, "
+            "revoked, or expired. Reconnect the connector to sign in again, or create a "
+            "fresh API token under Admin -> API tokens and update the connector's "
+            "Authorization header."
         )
     if status == 403:
         raise ToolError(
-            f"{detail} This operation needs an admin-role API token; this connector's "
-            "token is viewer-role, which is read-only. Read tools still work."
+            f"{detail} This operation needs admin-level write access: an admin-role API "
+            "token, or an OAuth connection approved by an admin with write scope. This "
+            "connector is viewer-role / read-only. Read tools still work."
         )
     if status == 404:
         raise ToolError(
@@ -1412,9 +1423,10 @@ async def dismiss_stolen_report(
 # --------------------------------------------------------------------------- #
 
 _AUTH_HINT = (
-    "Send an Asset Manager API token as 'Authorization: Bearer <token>' with every "
-    "request to /mcp. Create one under Admin -> API tokens: an admin-role token allows "
-    "writes, a viewer-role token makes the connector read-only."
+    "Sign in with OAuth (claude.ai / Claude Desktop do this for you when you add the "
+    "connector), or send an Asset Manager API token as 'Authorization: Bearer <token>' "
+    "with every request to /mcp. Create one under Admin -> API tokens: an admin-role "
+    "token allows writes, a viewer-role token makes the connector read-only."
 )
 
 
@@ -1432,14 +1444,27 @@ class _McpAuthGuard:
     up, so nothing about a request leaks into module state.
     """
 
-    def __init__(self, mcp_app: Any, app: FastAPI, base_url: str) -> None:
+    def __init__(
+        self, mcp_app: Any, app: FastAPI, base_url: str, resource_metadata_url: str
+    ) -> None:
         self._mcp_app = mcp_app
         self._app = app
         self._base_url = base_url
+        self._resource_metadata_url = resource_metadata_url
 
     def _unauthorized(self, detail: str):
+        # RFC 9728: the resource_metadata pointer is how an MCP client discovers
+        # that this endpoint can be reached with OAuth at all. claude.ai and
+        # Claude Desktop only offer OAuth when a 401 carries it, so this header
+        # is the entire entry point to app/web/oauth.py.
         return _problem_response(
-            401, f"{detail} {_AUTH_HINT}", headers={"WWW-Authenticate": "Bearer"}
+            401,
+            f"{detail} {_AUTH_HINT}",
+            headers={
+                "WWW-Authenticate": (
+                    f'Bearer resource_metadata="{self._resource_metadata_url}"'
+                )
+            },
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -1492,8 +1517,20 @@ def mount_mcp(app: FastAPI, settings: Settings) -> None:
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     app.state.mcp_session_manager = mcp.session_manager
+    # Imported here so the OAuth router and the MCP endpoint stay one feature
+    # behind one env var (see app/main.py).
+    from app.web.oauth import resource_metadata_url
+
     # A plain Route (not a Mount) so the connector URL is exactly "/mcp": a
     # mount would only match "/mcp/" and redirect the POST.
     app.router.routes.append(
-        Route(MCP_PATH, endpoint=_McpAuthGuard(mcp_app, app, f"http://{self_call_host(settings)}"))
+        Route(
+            MCP_PATH,
+            endpoint=_McpAuthGuard(
+                mcp_app,
+                app,
+                f"http://{self_call_host(settings)}",
+                resource_metadata_url(),
+            ),
+        )
     )

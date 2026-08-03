@@ -16,6 +16,7 @@ from app.models import ApiToken, Category, Company, Location, User, Vendor
 from app.schemas.webhooks import WebhookCreate, WebhookUpdate
 from app.services import branding as branding_service
 from app.services import lookups as lookup_service
+from app.services import oauth as oauth_service
 from app.services import reports as report_service
 from app.services import webhooks as webhook_service
 from app.services.audit import build_diff, entity_labels, list_audit, write_audit
@@ -39,7 +40,7 @@ LOOKUP_KINDS: dict[str, dict] = {
 TABS = ("users", "tokens", "webhooks", "reports", "lookups", "branding", "audit")
 AUDIT_ENTITY_TYPES = (
     "asset", "license", "person", "category", "location", "vendor", "company",
-    "attachment", "integration", "api_token", "user", "webhook", "branding",
+    "attachment", "integration", "api_token", "oauth_grant", "user", "webhook", "branding",
 )
 AUDIT_PER_PAGE = 25
 REPORTS_PER_PAGE = 25
@@ -72,7 +73,11 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
     elif tab == "users":
         context["users"] = list(db.scalars(select(User).order_by(User.email.asc())).all())
     elif tab == "tokens":
+        # The tab carries two credential kinds: static API tokens, and the OAuth
+        # grants ("Connected apps") that claude.ai / Claude Desktop connectors
+        # get by signing in. Both are revoked from the same place.
         context["tokens"] = list(db.scalars(select(ApiToken).order_by(ApiToken.id.asc())).all())
+        context["grants"] = oauth_service.list_grants(db)
     elif tab == "webhooks":
         webhooks = webhook_service.list_webhooks(db)
         context.update(
@@ -615,9 +620,10 @@ def report_notes(
 
 def _tokens_response(
     request: Request, db: DbSession, user, *, error: str | None = None,
-    new_token: str | None = None, new_token_name: str | None = None, status_code: int = 200,
+    notice: str | None = None, new_token: str | None = None,
+    new_token_name: str | None = None, status_code: int = 200,
 ) -> Response:
-    context = _tab_context(db, user, "tokens", error=error, new_token=new_token,
+    context = _tab_context(db, user, "tokens", error=error, notice=notice, new_token=new_token,
                            new_token_name=new_token_name)
     return templates.TemplateResponse(
         request, "partials/admin_tab_tokens.html", context, status_code=status_code
@@ -660,3 +666,23 @@ def token_revoke(request: Request, db: DbSession, user: WebAdmin, token_id: int)
     db.delete(token)
     db.commit()
     return _tokens_response(request, db, user)
+
+
+# --- Connected apps (OAuth grants) -----------------------------------------------
+
+
+@router.post("/oauth-grants/{client_pk}/{user_id}/revoke")
+def oauth_grant_revoke(
+    request: Request, db: DbSession, user: WebAdmin, client_pk: int, user_id: int
+) -> Response:
+    """Disconnect one app for one user; every token it holds stops working now.
+
+    A grant is keyed by (client, user) rather than by a single token row, because
+    refreshing rotates the row — revoking the pair is what actually ends the
+    connection instead of ending one hour of it.
+    """
+    if not oauth_service.revoke_grant(db, client_pk, user_id, actor_for(user)):
+        return _tokens_response(request, db, user,
+                                error="That connected app has already been revoked.",
+                                status_code=404)
+    return _tokens_response(request, db, user, notice="Connected app revoked.")

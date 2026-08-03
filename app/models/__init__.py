@@ -4,6 +4,7 @@ from app.models.auth import ApiToken, User
 from app.models.base import Base, utcnow
 from app.models.licenses import License
 from app.models.lookups import Category, Company, Location, Vendor
+from app.models.oauth import OAuthClient, OAuthCode, OAuthToken
 from app.models.ops import AuditLog, Integration, SyncRun
 from app.models.people import Person
 from app.models.reports import StolenReport
@@ -22,6 +23,9 @@ __all__ = [
     "Integration",
     "License",
     "Location",
+    "OAuthClient",
+    "OAuthCode",
+    "OAuthToken",
     "Person",
     "StolenReport",
     "SyncRun",

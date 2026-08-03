@@ -1,0 +1,68 @@
+{% from "partials/_macros.html" import icon %}
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect {{ client_name }} · Asset Manager</title>
+  <script>
+    if (localStorage.theme === 'dark' ||
+        (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ app_version }}">
+  <link rel="icon" href="/static/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+</head>
+<body class="flex min-h-full items-center justify-center bg-brand-50 px-4 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+  <div class="w-full max-w-sm">
+    <div class="mb-6 flex flex-col items-center gap-3">
+      <img src="/static/logo.png" alt="" class="h-11 w-11 rounded-xl">
+      <div class="text-center">
+        <h1 class="text-lg font-semibold tracking-tight">{{ client_name }} wants access to Asset Manager</h1>
+        <p class="mt-0.5 text-xs text-zinc-500">Review what it will be able to do before you approve.</p>
+      </div>
+    </div>
+
+    <div class="rounded-lg border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+      <div class="flex items-start gap-2.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/40">
+        {{ icon('key', 'h-4 w-4 mt-0.5 shrink-0 text-zinc-500') }}
+        <div>
+          <p class="font-medium text-zinc-900 dark:text-zinc-100">
+            {% if scope == 'read' %}Read-only access{% else %}Read and write access{% endif %}
+          </p>
+          <p class="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{{ scope_description }}</p>
+        </div>
+      </div>
+
+      <p class="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
+        It will act as you{% if scope != 'read' %}, and its changes are recorded in the audit log
+        under your name{% endif %}. You can disconnect it at any time under
+        Admin &rarr; API tokens &rarr; Connected apps.
+      </p>
+
+      <form method="post" action="/oauth/authorize" class="mt-5 space-y-3">
+        <input type="hidden" name="client_id" value="{{ client_id }}">
+        <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        {% if state is not none %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+        <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
+        <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">
+        <button type="submit" name="decision" value="approve" class="btn-primary w-full justify-center">Approve</button>
+        <button type="submit" name="decision" value="deny" class="btn-secondary w-full justify-center">Deny</button>
+      </form>
+    </div>
+
+    <p class="mt-6 text-center text-xs text-zinc-400 dark:text-zinc-600">
+      Signed in as <span class="font-medium text-zinc-500 dark:text-zinc-500">{{ user.full_name or user.email }}</span>
+      &middot;
+      <form method="post" action="/logout" class="inline">
+        <input type="hidden" name="next" value="{{ resume_url }}">
+        <button type="submit" class="font-medium underline underline-offset-2 hover:text-zinc-600 dark:hover:text-zinc-400">Not you?</button>
+      </form>
+    </p>
+  </div>
+</body>
+</html>

@@ -31,6 +31,7 @@
     <div class="rounded-lg border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
       {% if error %}{{ error_banner(error) }}{% endif %}
       <form method="post" action="/login/2fa" class="space-y-4">
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
         <div>
           <label for="code" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code</label>
           <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
@@ -40,7 +41,7 @@
         <button type="submit" class="btn-primary w-full justify-center">Verify</button>
       </form>
       <p class="mt-4 text-center">
-        <a href="/login" class="text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">Back to sign in</a>
+        <a href="/login{% if next_url %}?next={{ next_url | urlencode }}{% endif %}" class="text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">Back to sign in</a>
       </p>
     </div>
 

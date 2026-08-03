@@ -135,7 +135,13 @@ def create_app() -> FastAPI:
         # Imported here, not at module scope: with MCP_ENABLED off the MCP SDK
         # is never imported and /mcp simply does not exist (404).
         from app.mcp_server import mount_mcp
+        from app.web.oauth import router as oauth_router
 
+        # The OAuth authorization server exists to let claude.ai / Claude Desktop
+        # attach the connector, so it lives and dies with /mcp: same gate, same
+        # 404 when off. Included before mount_mcp so /mcp's 401 can point at the
+        # discovery document that is now actually served.
+        app.include_router(oauth_router, include_in_schema=False)
         mount_mcp(app, settings)
 
     return app

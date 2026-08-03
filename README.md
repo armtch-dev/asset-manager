@@ -124,7 +124,7 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`, needed only if the repo is private. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
-| `MCP_ENABLED` | `false` | Serve the built-in [MCP](#mcp-connector) connector at `/mcp`. Off by default; when off the path 404s. Every request needs an API token, and the token's role decides read-only (viewer) vs. read-write (admin). |
+| `MCP_ENABLED` | `false` | Serve the built-in [MCP](#mcp-connector) connector at `/mcp`, plus the OAuth endpoints that let claude.ai / Claude Desktop sign in to it. Off by default; when off all of those paths 404. Every request needs credentials — an OAuth sign-in or an API token — and the role behind them decides read-only (viewer) vs. read-write (admin). |
 | `S3_BUCKET` | — (local disk) | Bucket for attachment storage. Set together with `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to store uploads in S3-compatible object storage instead of `$DATA_DIR/files`. |
 | `S3_ACCESS_KEY_ID` | — | Access key (Backblaze B2: the application key ID). |
 | `S3_SECRET_ACCESS_KEY` | — | Secret key (Backblaze B2: the application key). |
@@ -218,32 +218,49 @@ environment:
 ```
 
 The connector URL is then **`https://your-host/mcp`** (streamable HTTP). With
-`MCP_ENABLED` unset or `false` nothing is mounted and the path simply 404s.
+`MCP_ENABLED` unset or `false` nothing is mounted and the path — along with the OAuth
+endpoints below — simply 404s.
 
-Authentication is the app's own API tokens — every request must carry
-`Authorization: Bearer <api-token>`, and a request without one is refused. Create a token
-under **Admin → API tokens** (it is shown once). The token's role is the permission model:
-an **admin** token unlocks the write tools, a **viewer** token gives a read-only connector
-where the write tools come back with a permission error and everything else keeps working.
-Actions are audited against the token that made them, exactly like REST API calls.
+Authentication is the app's own, in two flavours — a request with neither is refused:
 
-Claude Code:
+- **Sign in (OAuth).** The app is its own authorization server, so there is no external
+  identity provider to set up. A client that hits `/mcp` without credentials is pointed at
+  the deployment's sign-in page, and after you approve the connector it holds a token tied
+  to *your* account: it acts as you, with your role, and its changes are audited under your
+  name.
+- **An API token.** Create one under **Admin → API tokens** (shown once) and send it as
+  `Authorization: Bearer <api-token>`. The token's role is the permission model: an
+  **admin** token unlocks the write tools, a **viewer** token gives a read-only connector
+  where the write tools come back with a permission error and everything else keeps working.
+
+**Claude.ai / Claude Desktop** — add a *custom connector* with the URL
+`https://assets.example.com/mcp` and **sign in when prompted**. Their connector UI has no
+field for a custom header, so OAuth is the way in; a browser window opens on your own
+deployment, you sign in (2FA included) and approve, and that is the whole setup.
+
+**Claude Code** — either works:
 
 ```sh
+# OAuth: add it, then run /mcp inside Claude Code and pick "authenticate"
+claude mcp add --transport http assets https://assets.example.com/mcp
+
+# or a static API token, with no browser step
 claude mcp add --transport http assets https://assets.example.com/mcp \
   --header "Authorization: Bearer your-api-token"
 ```
 
-Claude.ai / Claude Desktop **custom connector**: add a connector with the URL
-`https://assets.example.com/mcp` and, under the connector's advanced/header settings, an
-`Authorization` header of `Bearer your-api-token`.
+Connected apps are listed under **Admin → API tokens → Connected apps** — one row per app
+and user, with a **Revoke** button that disconnects it immediately (the app then has to be
+reconnected and approved again).
 
 Notes:
 
-- Serve it over HTTPS — the token travels in a request header.
+- Serve it over HTTPS — tokens travel in a request header.
+- `BASE_URL` must be the deployment's real public URL: OAuth discovery, the redirect back
+  to the client, and the sign-in link are all built from it.
 - If `ALLOWED_HOSTS` is set, it must contain the host the connector URL uses.
 - The endpoint is stateless, so it works unchanged with several `WEB_WORKERS` behind a proxy.
-- Start a session with `check_connection` (reports the token's role) and
+- Start a session with `check_connection` (reports the role you are connected with) and
   `list_categories_and_lookups` (resolves category/location/vendor/company ids).
 
 ## Releases

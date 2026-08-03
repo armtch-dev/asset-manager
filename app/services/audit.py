@@ -7,7 +7,16 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Asset, AuditLog, Integration, License, Person, User, Webhook
+from app.models import (
+    Asset,
+    AuditLog,
+    Integration,
+    License,
+    OAuthClient,
+    Person,
+    User,
+    Webhook,
+)
 from app.services.auth import Actor
 
 
@@ -65,6 +74,9 @@ _ENTITY_SOURCES: dict[str, tuple[Any, Callable[[Any], str], str]] = {
     "integration": (Integration, lambda row: row.name, "/integrations"),
     "webhook": (Webhook, lambda row: row.name, "/admin?tab=webhooks"),
     "user": (User, lambda row: row.full_name or row.email, "/admin?tab=users"),
+    # A grant is audited against its OAuth client; the row lives under Connected
+    # apps in the API tokens tab.
+    "oauth_grant": (OAuthClient, lambda row: row.client_name, "/admin?tab=tokens"),
 }
 
 

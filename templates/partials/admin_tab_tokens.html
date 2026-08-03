@@ -1,6 +1,7 @@
-{% from "partials/_macros.html" import icon, role_badge, error_banner %}
+{% from "partials/_macros.html" import icon, role_badge, soft_badge, error_banner, success_banner %}
 <div class="max-w-3xl">
   {% if error %}{{ error_banner(error) }}{% endif %}
+  {% if notice %}{{ success_banner(notice) }}{% endif %}
 
   {% if new_token %}
   <div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-500/20 dark:bg-emerald-500/10"
@@ -63,6 +64,56 @@
         </tr>
         {% else %}
         <tr><td colspan="5" class="px-4 py-10 text-center text-sm text-zinc-500">No API tokens.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="mb-1 mt-8 text-sm font-semibold tracking-tight">Connected apps</h3>
+  <p class="mb-4 text-xs text-zinc-500 dark:text-zinc-400">
+    Apps you signed in to from the MCP connector (claude.ai, Claude Desktop). Each one acts as
+    the person who approved it, limited by the access they granted. Revoking disconnects it
+    immediately &mdash; the app has to be reconnected and approved again.
+  </p>
+
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th class="th">App</th>
+          <th class="th">User</th>
+          <th class="th">Access</th>
+          <th class="th">Connected</th>
+          <th class="th">Last used</th>
+          <th class="th w-24 text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+        {% for grant in grants %}
+        <tr>
+          <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ grant.client_name }}</td>
+          <td class="td text-zinc-500">{{ grant.user_label }}</td>
+          <td class="td">
+            {{ soft_badge('emerald' if grant.scope == 'write' else 'zinc',
+                          'Read & write' if grant.scope == 'write' else 'Read only') }}
+          </td>
+          <td class="td text-zinc-500">{{ grant.created_at | dateformat }}</td>
+          <td class="td text-zinc-500">{{ grant.last_used_at | timeago }}</td>
+          <td class="td text-right">
+            {% if grant.active %}
+            <button type="button" class="btn-danger !px-2.5 !py-1 text-xs"
+                    hx-post="/admin/oauth-grants/{{ grant.client_pk }}/{{ grant.user_id }}/revoke"
+                    hx-target="#admin-panel" hx-swap="innerHTML"
+                    hx-confirm="Disconnect {{ grant.client_name }} for {{ grant.user_label }}? It will lose access immediately.">
+              <span class="spinner htmx-indicator"></span>Revoke
+            </button>
+            {% else %}
+            {{ soft_badge('zinc', 'Revoked') }}
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="px-4 py-10 text-center text-sm text-zinc-500">No connected apps.</td></tr>
         {% endfor %}
       </tbody>
     </table>

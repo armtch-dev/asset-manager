@@ -1,6 +1,7 @@
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
@@ -30,13 +31,53 @@ LOGIN_FLASH_MESSAGES = {
 }
 
 
+def safe_next(value: str | None) -> str | None:
+    """A same-origin destination to resume after sign-in, or None.
+
+    Only a root-relative path is accepted ("/oauth/authorize?client_id=..."):
+    anything carrying a scheme or an authority ("//evil.example",
+    "https://evil.example", or the "/\\evil.example" some browsers normalize to
+    a host) is discarded, so ``?next=`` can never bounce a freshly-authenticated
+    user off this deployment.
+
+    Added for the OAuth consent flow — /oauth/authorize sends anonymous visitors
+    to /login?next=<the authorize URL> so approving a connector is one sign-in,
+    not a dead end — but it is a general facility any web route may use.
+    """
+    if not value or not value.startswith("/"):
+        return None
+    if value.startswith(("//", "/\\")):
+        return None
+    return value
+
+
+def _after_login(next_url: str | None) -> str:
+    return safe_next(next_url) or "/"
+
+
+def _with_next(path: str, next_url: str | None) -> str:
+    """Append a validated ?next= to a login URL, preserving any existing query."""
+    target = safe_next(next_url)
+    if not target:
+        return path
+    separator = "&" if "?" in path else "?"
+    return f"{path}{separator}next={quote(target, safe='')}"
+
+
 @router.get("/login")
-def login_page(request: Request, db: DbSession, flash: str | None = None) -> Response:
+def login_page(
+    request: Request,
+    db: DbSession,
+    flash: str | None = None,
+    next_url: Annotated[str | None, Query(alias="next")] = None,
+) -> Response:
     cookie = request.cookies.get(SESSION_COOKIE)
     if cookie and resolve_session(db, cookie) is not None:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(_after_login(next_url), status_code=303)
     response = templates.TemplateResponse(
-        request, "login.html", {"error": LOGIN_FLASH_MESSAGES.get(flash or "")}
+        request,
+        "login.html",
+        {"error": LOGIN_FLASH_MESSAGES.get(flash or ""), "next_url": safe_next(next_url)},
     )
     # Landing back on the password step abandons any pending 2FA preauth.
     if request.cookies.get(PREAUTH_COOKIE):
@@ -50,35 +91,44 @@ def login_submit(
     db: DbSession,
     email: Annotated[str, Form()] = "",
     password: Annotated[str, Form()] = "",
+    next_url: Annotated[str, Form(alias="next")] = "",
 ) -> Response:
     user = db.scalar(select(User).where(User.email == email.strip()))
     if user is None or not user.is_active or not verify_password(user.password_hash, password):
         return templates.TemplateResponse(
             request,
             "login.html",
-            {"error": "Invalid email or password.", "email": email},
+            {"error": "Invalid email or password.", "email": email,
+             "next_url": safe_next(next_url)},
             status_code=401,
         )
     if user.totp_enabled:
         # Password is only half the story: no session yet, just a short-lived preauth.
-        response = RedirectResponse("/login/2fa", status_code=303)
+        # The destination rides along in the URL and is re-validated on use.
+        response = RedirectResponse(_with_next("/login/2fa", next_url), status_code=303)
         set_preauth_cookie(response, user)
         return response
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(_after_login(next_url), status_code=303)
     set_session_cookie(response, user)
     return response
 
 
 @router.get("/login/2fa")
-def login_2fa_page(request: Request, db: DbSession) -> Response:
+def login_2fa_page(
+    request: Request,
+    db: DbSession,
+    next_url: Annotated[str | None, Query(alias="next")] = None,
+) -> Response:
     cookie = request.cookies.get(PREAUTH_COOKIE)
     resolved = resolve_preauth(db, cookie) if cookie else None
     if resolved is None:
-        response = RedirectResponse("/login", status_code=303)
+        response = RedirectResponse(_with_next("/login", next_url), status_code=303)
         clear_preauth_cookie(response)
         return response
     user, _attempts = resolved
-    return templates.TemplateResponse(request, "login_2fa.html", {"email": user.email})
+    return templates.TemplateResponse(
+        request, "login_2fa.html", {"email": user.email, "next_url": safe_next(next_url)}
+    )
 
 
 @router.post("/login/2fa")
@@ -86,28 +136,34 @@ def login_2fa_submit(
     request: Request,
     db: DbSession,
     code: Annotated[str, Form()] = "",
+    next_url: Annotated[str, Form(alias="next")] = "",
 ) -> Response:
     cookie = request.cookies.get(PREAUTH_COOKIE)
     resolved = resolve_preauth(db, cookie) if cookie else None
     if resolved is None:
-        response = RedirectResponse("/login?flash=totp-expired", status_code=303)
+        response = RedirectResponse(
+            _with_next("/login?flash=totp-expired", next_url), status_code=303
+        )
         clear_preauth_cookie(response)
         return response
     user, attempts = resolved
     if verify_totp(user, code):
-        response = RedirectResponse("/", status_code=303)
+        response = RedirectResponse(_after_login(next_url), status_code=303)
         clear_preauth_cookie(response)
         set_session_cookie(response, user)
         return response
     attempts += 1
     if attempts >= PREAUTH_MAX_ATTEMPTS:
-        response = RedirectResponse("/login?flash=totp-restart", status_code=303)
+        response = RedirectResponse(
+            _with_next("/login?flash=totp-restart", next_url), status_code=303
+        )
         clear_preauth_cookie(response)
         return response
     response = templates.TemplateResponse(
         request,
         "login_2fa.html",
         {"email": user.email,
+         "next_url": safe_next(next_url),
          "error": "That code is not valid. Check your authenticator app and try again."},
         status_code=401,
     )
@@ -116,7 +172,7 @@ def login_2fa_submit(
 
 
 @router.post("/logout")
-def logout(request: Request) -> Response:
-    response = RedirectResponse("/login", status_code=303)
+def logout(request: Request, next_url: Annotated[str, Form(alias="next")] = "") -> Response:
+    response = RedirectResponse(_with_next("/login", next_url), status_code=303)
     clear_session_cookie(response)
     return response

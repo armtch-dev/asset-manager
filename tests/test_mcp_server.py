@@ -217,7 +217,13 @@ def test_missing_bearer_is_rejected(mcp_client):
     response = rpc(mcp_client, "tools/list")
     assert response.status_code == 401
     assert response.headers["content-type"].startswith("application/problem+json")
-    assert response.headers["WWW-Authenticate"] == "Bearer"
+    # The challenge points at the RFC 9728 document, which is how claude.ai and
+    # Claude Desktop discover the OAuth flow (see tests/test_oauth.py).
+    from app.web.oauth import resource_metadata_url
+
+    assert response.headers["WWW-Authenticate"] == (
+        f'Bearer resource_metadata="{resource_metadata_url()}"'
+    )
     assert "Admin -> API tokens" in response.json()["detail"]
 
 
