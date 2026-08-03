@@ -76,6 +76,30 @@
     immediately &mdash; the app has to be reconnected and approved again.
   </p>
 
+  {% if mcp_enabled %}
+  <div class="mb-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/50"
+       x-data="{ copied: false }">
+    <p class="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+      MCP connector URL &mdash; paste this when adding the connector in claude.ai or Claude Desktop.
+    </p>
+    <div class="mt-2 flex items-center gap-2">
+      <code class="min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">{{ mcp_url }}</code>
+      <button type="button" class="btn-secondary shrink-0 !px-3 !py-2 text-xs"
+              @click="navigator.clipboard.writeText('{{ mcp_url }}'); copied = true; setTimeout(() => copied = false, 2000)">
+        <span x-show="!copied" class="flex items-center gap-1.5">{{ icon('copy', 'h-3.5 w-3.5') }} Copy</span>
+        <span x-show="copied" x-cloak class="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">{{ icon('check', 'h-3.5 w-3.5') }} Copied</span>
+      </button>
+    </div>
+  </div>
+  {% else %}
+  <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/20 dark:bg-amber-500/10">
+    <p class="text-xs text-amber-800 dark:text-amber-300">
+      The MCP connector is disabled. Set <code class="font-mono">MCP_ENABLED=true</code> to serve it at
+      <code class="font-mono">{{ mcp_url }}</code>.
+    </p>
+  </div>
+  {% endif %}
+
   <div class="card overflow-hidden">
     <table class="w-full text-sm">
       <thead>

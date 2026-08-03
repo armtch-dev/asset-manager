@@ -11,6 +11,7 @@ from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.errors import problem
 from app.models import ApiToken, Category, Company, Location, User, Vendor
 from app.schemas.webhooks import WebhookCreate, WebhookUpdate
@@ -78,6 +79,12 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
         # get by signing in. Both are revoked from the same place.
         context["tokens"] = list(db.scalars(select(ApiToken).order_by(ApiToken.id.asc())).all())
         context["grants"] = oauth_service.list_grants(db)
+        # Same "/mcp" literal as app/web/oauth.py — the constant in
+        # app/mcp_server.py is not imported so the module stays unloaded
+        # when MCP_ENABLED is off.
+        settings = get_settings()
+        context["mcp_enabled"] = settings.mcp_enabled
+        context["mcp_url"] = f"{settings.base_url.rstrip('/')}/mcp"
     elif tab == "webhooks":
         webhooks = webhook_service.list_webhooks(db)
         context.update(
