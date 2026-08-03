@@ -121,7 +121,6 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `WEB_WORKERS` | `1` | Number of uvicorn workers in the container. |
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
 | `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
-| `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`, needed only if the repo is private. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
 | `MCP_ENABLED` | `false` | Serve the built-in [MCP](#mcp-connector) connector at `/mcp`, plus the OAuth endpoints that let claude.ai / Claude Desktop sign in to it. Off by default; when off all of those paths 404. Every request needs credentials — an OAuth sign-in or an API token — and the role behind them decides read-only (viewer) vs. read-write (admin). |
