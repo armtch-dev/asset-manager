@@ -151,23 +151,24 @@
   }
 }
 
-/* htmx plumbing: an .htmx-indicator fades in while its request is in flight.
-   visibility (not just opacity) is toggled because the reduced-motion fallback
-   animates opacity via the spinner-pulse keyframes, and a running animation
-   overrides the static opacity:0 — which left idle spinners faintly visible on
-   Reduce Motion systems. The keyframes never touch visibility, so
-   visibility:hidden wins at rest; visibility:visible re-shows it under
-   .htmx-request. Layout space is still reserved (no display/width change), so
-   buttons don't shift when the spinner appears. */
+/* htmx plumbing: an .htmx-indicator appears while its request is in flight.
+   display (not opacity/visibility) is toggled because a merely-invisible
+   spinner still occupies its 1em box plus the button's flex gap — every
+   "+ label" button carried ~22px of dead space left of the icon. While the
+   request runs the spinner takes the leading icon's slot (the svg right after
+   it is hidden), so icon buttons keep a constant width; icon-less buttons
+   grow by one spinner for the duration instead. display:none also beats the
+   reduced-motion opacity-pulse keyframes, which used to override a static
+   opacity:0 and leave idle spinners faintly visible. */
 .htmx-indicator {
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.15s ease-in;
+  display: none;
 }
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator {
-  opacity: 1;
-  visibility: visible;
+  display: inline-block;
+}
+.htmx-request .htmx-indicator + svg {
+  display: none;
 }
 /* Run the spinner animation only while its request is in flight (paused at rest
    above), so no animation cycles burn behind the hidden indicator. */
