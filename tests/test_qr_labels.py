@@ -469,3 +469,14 @@ def test_label_style_controls_link_to_the_same_page(admin_client, label_data_dir
     # Controls are plain links, so the printed label matches the screen exactly.
     assert f'href="/assets/{asset_id}/label?dots=square"' in page
     assert f'href="/assets/{asset_id}/label?dots=circle&amp;invert=1"' in page
+
+
+def test_label_compact_size_drops_org_and_logo(admin_client, label_data_dir):
+    asset_id = create_asset(admin_client)["id"]
+    compact = admin_client.get(f"/assets/{asset_id}/label?size=compact").text
+    assert 'class="label rounded-md border border-zinc-200 compact"' in compact
+    # Style links carry the size along so the picker never loses the choice.
+    assert f'href="/assets/{asset_id}/label?dots=square&amp;size=compact"' in compact
+    # Unknown sizes fall back to the standard card.
+    bogus = admin_client.get(f"/assets/{asset_id}/label?size=poster").text
+    assert bogus == admin_client.get(f"/assets/{asset_id}/label").text

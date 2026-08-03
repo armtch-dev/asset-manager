@@ -67,6 +67,22 @@
       color: #333;
     }
     .label.inverted .org { color: #ccc; }
+    /* Compact variant for small rolls (28x15mm): QR beside the tag, no org
+       line and no centre logo — at 13mm the code needs every module it has. */
+    .label.compact {
+      width: 28mm;
+      height: 15mm;
+      padding: 1mm;
+      display: flex;
+      align-items: center;
+      gap: 1.2mm;
+      text-align: left;
+      overflow: hidden;
+    }
+    .label.compact .qr-wrap { width: 13mm; flex-shrink: 0; }
+    .label.compact .qr-logo { display: none; }
+    .label.compact .tag { margin-top: 0; min-width: 0; font-size: 2.4mm; line-height: 1.25; }
+    .label.compact .org { display: none; }
     @media print {
       @page { margin: 0; }
       .screen-only { display: none !important; }
@@ -81,7 +97,7 @@
 </head>
 <body class="min-h-full bg-brand-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
   <div class="stage flex min-h-full flex-col items-center justify-center gap-6 p-8">
-    <div class="label rounded-md border border-zinc-200 {% if invert %}inverted{% endif %}">
+    <div class="label rounded-md border border-zinc-200{% if invert %} inverted{% endif %}{% if size == 'compact' %} compact{% endif %}">
       <div class="qr-wrap">
         {{ qr_svg | safe }}
         {% if has_logo %}<img class="qr-logo" src="/assets/label-logo.svg" alt="">{% endif %}
@@ -93,6 +109,15 @@
     <div class="screen-only flex flex-col items-center gap-3">
       {# Style controls are plain links: the server re-renders the label with the
          chosen style, so the print output is exactly what is on screen. #}
+      <div class="flex flex-wrap items-center justify-center gap-1.5">
+        {% for choice in size_links %}
+        <a href="{{ choice.href }}"
+           class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors
+                  {% if choice.active %}border-brand-300 bg-brand-100 text-brand-700 dark:border-brand-400/20 dark:bg-brand-500/10 dark:text-brand-300{% else %}border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100{% endif %}">
+          {{ choice.label }}
+        </a>
+        {% endfor %}
+      </div>
       <div class="flex flex-wrap items-center justify-center gap-1.5">
         {% for choice in dot_links %}
         <a href="{{ choice.href }}"
@@ -120,7 +145,7 @@
         disable margins/headers). The QR opens
         <span class="font-mono">{{ target_url }}</span>.
       </p>
-      {% if not has_logo %}
+      {% if not has_logo and size != 'compact' %}
       <p class="max-w-xs text-center text-xs text-zinc-500">
         No centre logo: upload one under
         <a href="/admin?tab=branding" class="text-brand-600 hover:underline dark:text-brand-300">Admin &rarr; Branding</a>.

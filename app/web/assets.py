@@ -408,12 +408,21 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
     )
 
 
-def _label_href(asset_id: int, dots: str, invert: bool) -> str:
+#: Label sizes -> picker label. "standard" is the original 40mm-wide card;
+#: "compact" targets small rolls (28x15mm, e.g. NIIMBOT M2 28x15/28x14) with
+#: the QR beside the tag and no org line or centre logo.
+LABEL_SIZES = (("standard", "Standard · 40mm"), ("compact", "Compact · 28×15mm"))
+DEFAULT_LABEL_SIZE = LABEL_SIZES[0][0]
+
+
+def _label_href(asset_id: int, dots: str, invert: bool, size: str) -> str:
     """A label URL carrying the given style — the controls are plain links, so
     what the screen shows is exactly what the print job renders (no JS)."""
     params = {"dots": dots}
     if invert:
         params["invert"] = "1"
+    if size != DEFAULT_LABEL_SIZE:
+        params["size"] = size
     return f"/assets/{asset_id}/label?{urlencode(params)}"
 
 
@@ -425,12 +434,15 @@ def asset_label(
     asset_id: int,
     dots: str = DEFAULT_DOT_STYLE,
     invert: bool = False,
+    size: str = DEFAULT_LABEL_SIZE,
 ) -> Response:
     asset = service.get_asset(db, asset_id)
     settings = get_settings()
     target_url = f"{settings.base_url.rstrip('/')}/t/{asset.asset_tag}"
     if dots not in DOT_DRAWERS:
         dots = DEFAULT_DOT_STYLE
+    if size not in {key for key, _ in LABEL_SIZES}:
+        size = DEFAULT_LABEL_SIZE
     return templates.TemplateResponse(
         request,
         "asset_label.html",
@@ -441,13 +453,19 @@ def asset_label(
             "target_url": target_url,
             "dots": dots,
             "invert": invert,
+            "size": size,
             "has_logo": branding.has_logo(),
             "dot_links": [
                 {"key": key, "label": label, "active": key == dots,
-                 "href": _label_href(asset_id, key, invert)}
+                 "href": _label_href(asset_id, key, invert, size)}
                 for key, label in DOT_STYLES
             ],
-            "invert_href": _label_href(asset_id, dots, not invert),
+            "size_links": [
+                {"key": key, "label": label, "active": key == size,
+                 "href": _label_href(asset_id, dots, invert, key)}
+                for key, label in LABEL_SIZES
+            ],
+            "invert_href": _label_href(asset_id, dots, not invert, size),
         },
     )
 
