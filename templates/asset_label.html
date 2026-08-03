@@ -67,22 +67,48 @@
       color: #333;
     }
     .label.inverted .org { color: #ccc; }
-    /* Compact variant for small rolls (30x20mm): QR beside the tag, no org
-       line and no centre logo — at 17mm the code needs every module it has. */
+    /* Compact variant for small rolls (30x20mm): QR left, tag + org run as
+       rotated "spine" lines beside it — the 20mm height gives 18mm of running
+       length, so the full tag fits on one unbroken line where a horizontal
+       column would force an arbitrary wrap. No centre logo — at 17mm the code
+       needs every module it has. */
     .label.compact {
       width: 30mm;
       height: 20mm;
       padding: 1mm;
       display: flex;
       align-items: center;
-      gap: 1.2mm;
+      gap: 1mm;
       text-align: left;
       overflow: hidden;
     }
     .label.compact .qr-wrap { width: 17mm; flex-shrink: 0; }
     .label.compact .qr-logo { display: none; }
-    .label.compact .tag { margin-top: 0; min-width: 0; font-size: 2.4mm; line-height: 1.25; }
-    .label.compact .org { display: none; }
+    /* .meta only exists as a layout box in compact; the standard card keeps
+       its stacked flow as if the wrapper were not there. */
+    .meta { display: contents; }
+    .label.compact .meta {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: center;
+      align-self: stretch;
+      min-width: 0;
+      gap: 0.6mm;
+      overflow: hidden;
+    }
+    .label.compact .tag,
+    .label.compact .org {
+      display: block;
+      margin: 0;
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
+      max-height: 18mm;
+      overflow: hidden;
+    }
+    .label.compact .tag { font-size: 2.4mm; letter-spacing: 0.04em; }
+    .label.compact .org { font-size: 1.7mm; }
     @media print {
       @page { margin: 0; }
       .screen-only { display: none !important; }
@@ -102,8 +128,10 @@
         {{ qr_svg | safe }}
         {% if has_logo %}<img class="qr-logo" src="/assets/label-logo.svg" alt="">{% endif %}
       </div>
-      <div class="tag">{{ asset.asset_tag }}</div>
-      {% if org_name %}<div class="org">{{ org_name }}</div>{% endif %}
+      <div class="meta">
+        <div class="tag">{{ asset.asset_tag }}</div>
+        {% if org_name %}<div class="org">{{ org_name }}</div>{% endif %}
+      </div>
     </div>
 
     <div class="screen-only flex flex-col items-center gap-3">
