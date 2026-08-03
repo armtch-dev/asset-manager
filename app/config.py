@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     asset_tag_prefix: str = "AT"
     org_name: str = ""
 
+    # Serve the built-in MCP connector at /mcp (see app/mcp_server.py). Off by
+    # default: enabling it publishes an AI-agent entry point to the inventory,
+    # so it is an explicit operator decision. Every request still needs an API
+    # token, and the token's role decides read-only vs. read-write.
+    mcp_enabled: bool = False
+
     # Optional S3-compatible object storage for attachments (uploads, photos,
     # PDFs). Unset -> attachments stay on the local filesystem under files_dir.
     # S3_ENDPOINT_URL is optional for AWS S3 but required in practice for

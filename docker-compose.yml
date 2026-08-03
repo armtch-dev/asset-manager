@@ -27,6 +27,11 @@ services:
       # labels when an asset has no company set.
       # ORG_NAME: Acme Inc
       #
+      # Built-in MCP connector at https://<your-host>/mcp for Claude and other
+      # MCP clients. Off by default; every request needs an API token and the
+      # token's role decides read-only (viewer) vs. read-write (admin).
+      # MCP_ENABLED: "true"
+      #
       # Behind a reverse proxy terminating TLS, set the public URL + host
       # allowlist, and trust the proxy's forwarded scheme/host headers:
       # BASE_URL: https://assets.example.com

@@ -124,6 +124,7 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `UPDATE_CHECK_TOKEN` | — | GitHub token sent as `Authorization: Bearer <token>`, needed only if the repo is private. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
 | `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
+| `MCP_ENABLED` | `false` | Serve the built-in [MCP](#mcp-connector) connector at `/mcp`. Off by default; when off the path 404s. Every request needs an API token, and the token's role decides read-only (viewer) vs. read-write (admin). |
 | `S3_BUCKET` | — (local disk) | Bucket for attachment storage. Set together with `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to store uploads in S3-compatible object storage instead of `$DATA_DIR/files`. |
 | `S3_ACCESS_KEY_ID` | — | Access key (Backblaze B2: the application key ID). |
 | `S3_SECRET_ACCESS_KEY` | — | Secret key (Backblaze B2: the application key). |
@@ -201,42 +202,49 @@ curl -H 'Authorization: Bearer <your-api-token>' \
 
 Full interactive API documentation: http://localhost:8080/api/docs
 
-## MCP server
+## MCP connector
 
-`mcp-server/` holds a standalone [MCP](https://modelcontextprotocol.io) server that lets
-Claude Desktop, Claude Code, or any other MCP client search the inventory, look people up,
-create and update assets, hand them out and take them back, read dashboard stats, and work
-through lost/stolen reports. It runs on your machine and talks to a deployed instance over
-the same REST API as everything else — nothing is installed on the server, and the app image
-is untouched.
+The app can serve its own [MCP](https://modelcontextprotocol.io) endpoint, so Claude (and any
+other MCP client) can search the inventory, look people up, create and update assets, hand
+them out and take them back, read dashboard stats, and work through lost/stolen reports.
+There is nothing to install on the client side: it is one URL on the deployment itself.
+
+Turn it on with a single environment variable and restart:
+
+```yaml
+# docker-compose.yml
+environment:
+  MCP_ENABLED: "true"
+```
+
+The connector URL is then **`https://your-host/mcp`** (streamable HTTP). With
+`MCP_ENABLED` unset or `false` nothing is mounted and the path simply 404s.
+
+Authentication is the app's own API tokens — every request must carry
+`Authorization: Bearer <api-token>`, and a request without one is refused. Create a token
+under **Admin → API tokens** (it is shown once). The token's role is the permission model:
+an **admin** token unlocks the write tools, a **viewer** token gives a read-only connector
+where the write tools come back with a permission error and everything else keeps working.
+Actions are audited against the token that made them, exactly like REST API calls.
+
+Claude Code:
 
 ```sh
-uvx asset-manager-mcp   # or: pipx install asset-manager-mcp
+claude mcp add --transport http assets https://assets.example.com/mcp \
+  --header "Authorization: Bearer your-api-token"
 ```
 
-Two environment variables configure it: `ASSET_MANAGER_URL` (e.g.
-`https://assets.example.com`) and `ASSET_MANAGER_TOKEN` (an API token from Admin → API
-tokens). The token's role is the permission model — a **viewer** token yields a read-only
-server, an **admin** token unlocks the write tools.
+Claude.ai / Claude Desktop **custom connector**: add a connector with the URL
+`https://assets.example.com/mcp` and, under the connector's advanced/header settings, an
+`Authorization` header of `Bearer your-api-token`.
 
-Claude Desktop (`claude_desktop_config.json`):
+Notes:
 
-```json
-{
-  "mcpServers": {
-    "asset-manager": {
-      "command": "uvx",
-      "args": ["asset-manager-mcp"],
-      "env": {
-        "ASSET_MANAGER_URL": "https://assets.example.com",
-        "ASSET_MANAGER_TOKEN": "your-api-token"
-      }
-    }
-  }
-}
-```
-
-Tool reference, Claude Code setup, and troubleshooting: [`mcp-server/README.md`](mcp-server/README.md).
+- Serve it over HTTPS — the token travels in a request header.
+- If `ALLOWED_HOSTS` is set, it must contain the host the connector URL uses.
+- The endpoint is stateless, so it works unchanged with several `WEB_WORKERS` behind a proxy.
+- Start a session with `check_connection` (reports the token's role) and
+  `list_categories_and_lookups` (resolves category/location/vendor/company ids).
 
 ## Releases
 

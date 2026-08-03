@@ -1,48 +1,80 @@
-"""MCP server for a self-hosted Asset Manager instance.
+"""Remote MCP endpoint served by the app itself, at ``/mcp``.
 
-Wraps the instance's REST API (``/api/v1``) as MCP tools over stdio. Configured
-entirely by two environment variables:
+Enabled with ``MCP_ENABLED=true``; when it is off nothing is mounted and ``/mcp``
+404s like any other unknown path. When it is on, the deployment exposes a single
+connector URL — ``https://<your-host>/mcp`` — that Claude Code, claude.ai custom
+connectors, or any other MCP client can point at directly. Nothing runs on the
+user's machine.
 
-``ASSET_MANAGER_URL``
-    Base URL of the deployment, e.g. ``https://assets.example.com``. A trailing
-    slash and a trailing ``/api/v1`` are both tolerated.
-``ASSET_MANAGER_TOKEN``
-    A static API token created under Admin -> API tokens, sent as a bearer
-    token. The token's role decides what this server can do: a ``viewer`` token
-    yields a read-only server (write tools surface the API's 403 verbatim), an
-    ``admin`` token unlocks the write tools.
+Transport is the MCP streamable HTTP transport in **stateless** mode with JSON
+responses: every request carries its own JSON-RPC message and is answered
+in full, so any of the app's uvicorn workers can serve any request and no
+session state is shared between them.
 
-The token is only ever placed in an ``Authorization`` header; it is never
-logged, echoed into an error message, or written to stdout (which stdio
-transport reserves for the protocol).
+Authentication is the app's own: every request to ``/mcp`` must carry
+``Authorization: Bearer <api token>`` (Admin -> API tokens). ``_McpAuthGuard``
+validates it before a single byte reaches the MCP machinery, and the tools then
+re-send that same header on their own calls. So the token's role *is* the
+permission model — a viewer token yields a read-only connector because the API
+itself refuses the writes — and the audit trail attributes every change to the
+token that asked for it.
+
+Tools do not talk to the API over the network. They call this very FastAPI app
+in-process through ``httpx.ASGITransport``, which keeps full parity with the
+REST API (validation, permissions, auditing, business rules) while never opening
+a socket back to ourselves.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, AsyncIterator, Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.datastructures import Headers
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
+
+from app.errors import _problem_response
+from app.version import app_version
+
+if TYPE_CHECKING:  # pragma: no cover - imports for type checking only
+    from fastapi import FastAPI
+
+    from app.config import Settings
 
 # --------------------------------------------------------------------------- #
 # Constants
 # --------------------------------------------------------------------------- #
 
 SERVER_NAME = "asset_manager_mcp"
-SERVER_VERSION = "0.1.0"
 
-URL_ENV_VAR = "ASSET_MANAGER_URL"
-TOKEN_ENV_VAR = "ASSET_MANAGER_TOKEN"
+#: Public path of the connector URL, i.e. https://assets.example.com/mcp
+MCP_PATH = "/mcp"
 
 API_PREFIX = "/api/v1"
 REQUEST_TIMEOUT_SECONDS = 30.0
+
+#: Host used for the in-process self-calls when ALLOWED_HOSTS is unset. It never
+#: leaves the process — ASGITransport dials no socket — but TrustedHostMiddleware
+#: still sees it, so a deployment that restricts hosts gets one of its own
+#: (see ``self_call_host``).
+FALLBACK_SELF_HOST = "mcp.local"
+
+#: Key under which the guard hands the per-request caller to the tools
+#: (``request.scope["state"]``). Passing it through the request scope rather than
+#: a module global keeps several apps in one process — the test suite builds
+#: more than one — from stealing each other's target app and token.
+CALLER_SCOPE_KEY = "asset_manager_mcp_caller"
 
 #: Asset statuses accepted by the API (``app/constants.py`` ASSET_STATUSES).
 AssetStatus = Literal["in_stock", "assigned", "in_repair", "retired", "disposed", "lost"]
@@ -88,14 +120,9 @@ PERSON_SUMMARY_FIELDS = (
     "source",
 )
 
-#: Test seam. When set, every request goes through this transport instead of the
-#: network, which is how ``tests/test_mcp_server.py`` fakes the API. Production
-#: code never assigns it.
-_TRANSPORT: httpx.AsyncBaseTransport | None = None
-
 mcp = MCPServer(
     SERVER_NAME,
-    version=SERVER_VERSION,
+    version=app_version(),
     instructions=(
         "Tools for a self-hosted Asset Manager instance: IT hardware inventory, the people "
         "it is assigned to, and lost/stolen device reports. Start with "
@@ -108,57 +135,72 @@ mcp = MCPServer(
 
 
 # --------------------------------------------------------------------------- #
-# HTTP plumbing
+# Per-request caller
 # --------------------------------------------------------------------------- #
 
 
-def _base_url() -> str:
-    """Normalized API root, e.g. ``https://assets.example.com/api/v1``.
+@dataclass(frozen=True)
+class Caller:
+    """Everything a tool needs to call the API back in-process, per request."""
 
-    Tolerates a trailing slash and a pasted-in ``/api/v1`` suffix so operators
-    cannot mis-configure the server in the two obvious ways.
+    #: The FastAPI app to re-enter. Injected by the guard, never imported, so
+    #: this module has no import-time dependency on ``app.main``.
+    app: Any
+    #: Scheme + host for the self-call, e.g. "http://assets.example.com".
+    base_url: str
+    #: The caller's own Authorization header, forwarded verbatim.
+    authorization: str
+
+
+def _caller(ctx: Context) -> Caller:
+    """The caller behind the MCP request currently being served."""
+    request = getattr(ctx.request_context, "request", None)
+    state = getattr(request, "scope", {}).get("state") or {}
+    caller = state.get(CALLER_SCOPE_KEY)
+    if caller is None:  # pragma: no cover - unreachable through the mounted route
+        raise ToolError(
+            "This tool can only be called over the Asset Manager /mcp endpoint, "
+            "which supplies the API token it runs as."
+        )
+    return caller
+
+
+def self_call_host(settings: Settings) -> str:
+    """Host header the in-process self-calls should use.
+
+    ``httpx.ASGITransport`` re-enters the app at the very top, so a self-call
+    passes through ``TrustedHostMiddleware`` exactly like a request off the wire.
+    With ALLOWED_HOSTS unset there is no host check and anything works; with it
+    set, an arbitrary Host would come back as 400 "Invalid host header". So the
+    first usable entry from the operator's own allowlist is used, with a
+    wildcard turned into a concrete subdomain ("*.example.com" ->
+    "mcp.example.com").
     """
-    raw = (os.environ.get(URL_ENV_VAR) or "").strip()
-    if not raw:
-        raise ToolError(
-            f"{URL_ENV_VAR} is not set. Point it at your Asset Manager deployment, "
-            "e.g. ASSET_MANAGER_URL=https://assets.example.com"
-        )
-    url = raw.rstrip("/")
-    if url.endswith(API_PREFIX):
-        url = url[: -len(API_PREFIX)]
-    if not url.startswith(("http://", "https://")):
-        raise ToolError(
-            f"{URL_ENV_VAR} must start with http:// or https:// (got {url!r})."
-        )
-    return f"{url}{API_PREFIX}"
+    for host in settings.parsed_allowed_hosts():
+        if host.startswith("*.") and len(host) > 2:
+            return f"mcp{host[1:]}"
+        if "*" not in host:
+            return host
+    return FALLBACK_SELF_HOST
 
 
-def _token() -> str:
-    token = (os.environ.get(TOKEN_ENV_VAR) or "").strip()
-    if not token:
-        raise ToolError(
-            f"{TOKEN_ENV_VAR} is not set. Create an API token in Asset Manager under "
-            "Admin -> API tokens (it is shown once) and export it as "
-            f"{TOKEN_ENV_VAR}. An admin-role token allows writes; a viewer-role token "
-            "makes this server read-only."
-        )
-    return token
+# --------------------------------------------------------------------------- #
+# HTTP plumbing (in-process; no socket is opened)
+# --------------------------------------------------------------------------- #
 
 
 @asynccontextmanager
-async def _api_client() -> AsyncIterator[httpx.AsyncClient]:
-    """One configured, authenticated client. Credentials stay in the header."""
+async def _api_client(caller: Caller) -> AsyncIterator[httpx.AsyncClient]:
+    """One client wired straight into the running app, as the calling token."""
     async with httpx.AsyncClient(
-        base_url=_base_url(),
+        transport=httpx.ASGITransport(app=caller.app),
+        base_url=f"{caller.base_url}{API_PREFIX}",
         headers={
-            "Authorization": f"Bearer {_token()}",
+            "Authorization": caller.authorization,
             "Accept": "application/json",
-            "User-Agent": f"{SERVER_NAME}/{SERVER_VERSION}",
+            "User-Agent": f"{SERVER_NAME}/{app_version()}",
         },
         timeout=REQUEST_TIMEOUT_SECONDS,
-        transport=_TRANSPORT,
-        follow_redirects=True,
     ) as client:
         yield client
 
@@ -186,13 +228,14 @@ def _raise_for_status(response: httpx.Response) -> None:
     status = response.status_code
     if status == 401:
         raise ToolError(
-            f"{detail} The API rejected {TOKEN_ENV_VAR}: it is wrong, revoked, or expired. "
-            "Create a fresh token under Admin -> API tokens."
+            f"{detail} The API rejected this connector's API token: it is wrong, revoked, "
+            "or expired. Create a fresh one under Admin -> API tokens and update the "
+            "connector's Authorization header."
         )
     if status == 403:
         raise ToolError(
-            f"{detail} This operation needs an admin-role API token; the configured "
-            f"{TOKEN_ENV_VAR} is viewer-role, which is read-only. Read tools still work."
+            f"{detail} This operation needs an admin-role API token; this connector's "
+            "token is viewer-role, which is read-only. Read tools still work."
         )
     if status == 404:
         raise ToolError(
@@ -213,6 +256,7 @@ def _raise_for_status(response: httpx.Response) -> None:
 async def _request(
     method: str,
     path: str,
+    caller: Caller,
     *,
     params: dict[str, Any] | None = None,
     json_body: dict[str, Any] | None = None,
@@ -220,12 +264,14 @@ async def _request(
 ) -> Any:
     """Send one API request and return the decoded body (None for 204s).
 
-    Pass ``client`` to reuse a connection across several calls (see
+    Pass ``client`` to reuse one across several calls (see
     ``list_categories_and_lookups``); otherwise a client is opened per call.
     """
     if client is None:
-        async with _api_client() as owned:
-            return await _request(method, path, params=params, json_body=json_body, client=owned)
+        async with _api_client(caller) as owned:
+            return await _request(
+                method, path, caller, params=params, json_body=json_body, client=owned
+            )
 
     try:
         response = await client.request(
@@ -236,13 +282,13 @@ async def _request(
         )
     except httpx.TimeoutException as exc:
         raise ToolError(
-            f"Asset Manager did not respond within {REQUEST_TIMEOUT_SECONDS:.0f}s "
-            f"({method} {path}). It may be down or unreachable from this machine."
+            f"Asset Manager did not answer within {REQUEST_TIMEOUT_SECONDS:.0f}s "
+            f"({method} {path}). The request may be unusually large; try a smaller page."
         ) from exc
     except httpx.HTTPError as exc:
         raise ToolError(
-            f"Could not reach Asset Manager at {_base_url()}: {type(exc).__name__}. "
-            f"Check {URL_ENV_VAR} and that the instance is running."
+            f"Asset Manager failed to handle {method} {path} internally: "
+            f"{type(exc).__name__}. Check the application logs."
         ) from exc
 
     _raise_for_status(response)
@@ -252,8 +298,7 @@ async def _request(
         return response.json()
     except ValueError as exc:
         raise ToolError(
-            f"Asset Manager returned a non-JSON body for {method} {path}. "
-            f"Is {URL_ENV_VAR} pointing at the app and not at a proxy or login page?"
+            f"Asset Manager returned a non-JSON body for {method} {path}."
         ) from exc
 
 
@@ -346,33 +391,25 @@ def _asset_filters(
         openWorldHint=True,
     ),
 )
-async def check_connection() -> str:
-    """Verify the configured Asset Manager URL and API token, and report the token's role.
+async def check_connection(ctx: Context) -> str:
+    """Verify the API token this connector is using, and report its role.
 
     Calls ``GET /api/v1/auth/me``. Use this first when a tool failed with a
-    permission or connection error, or when you need to know up front whether
-    writes are possible: the reported ``role`` is ``admin`` (all tools usable)
-    or ``viewer`` (read-only; create/update/assign/return/reassign/dismiss will
-    be refused with 403 by the server).
+    permission error, or when you need to know up front whether writes are
+    possible: the reported ``role`` is ``admin`` (all tools usable) or
+    ``viewer`` (read-only; create/update/assign/return/reassign/dismiss will be
+    refused with 403 by the server).
 
     Returns:
-        str: JSON object ``{"base_url": str, "kind": "token"|"user", "id": int,
-        "label": str, "role": "admin"|"viewer", "can_write": bool}``. The API
-        token itself is never included.
+        str: JSON object ``{"kind": "token"|"user", "id": int, "label": str,
+        "role": "admin"|"viewer", "can_write": bool}``. The API token itself is
+        never included.
 
     Error Handling:
-        - Missing ASSET_MANAGER_URL / ASSET_MANAGER_TOKEN -> setup instructions.
-        - Bad or revoked token -> "The API rejected ASSET_MANAGER_TOKEN...".
-        - Unreachable host / timeout -> connection error naming the base URL.
+        - Bad or revoked token -> "The API rejected this connector's API token...".
     """
-    actor = await _request("GET", "/auth/me")
-    return _dumps(
-        {
-            "base_url": _base_url(),
-            **actor,
-            "can_write": actor.get("role") == "admin",
-        }
-    )
+    actor = await _request("GET", "/auth/me", _caller(ctx))
+    return _dumps({**actor, "can_write": actor.get("role") == "admin"})
 
 
 @mcp.tool(
@@ -386,7 +423,7 @@ async def check_connection() -> str:
         openWorldHint=True,
     ),
 )
-async def list_categories_and_lookups() -> str:
+async def list_categories_and_lookups(ctx: Context) -> str:
     """List every category, location, vendor and company with its numeric id.
 
     Cheap reference data for the rest of the server: ``create_asset`` and
@@ -412,13 +449,14 @@ async def list_categories_and_lookups() -> str:
           call search_assets with location_id.
         - Don't use when: you need the assets themselves (use search_assets).
     """
+    caller = _caller(ctx)
     keep = ("id", "name", "is_computer", "contact", "url", "notes")
-    async with _api_client() as client:
+    async with _api_client(caller) as client:
         categories, locations, vendors, companies = await asyncio.gather(
-            _request("GET", "/categories", client=client),
-            _request("GET", "/locations", client=client),
-            _request("GET", "/vendors", client=client),
-            _request("GET", "/companies", client=client),
+            _request("GET", "/categories", caller, client=client),
+            _request("GET", "/locations", caller, client=client),
+            _request("GET", "/vendors", caller, client=client),
+            _request("GET", "/companies", caller, client=client),
         )
     return _dumps(
         {
@@ -447,6 +485,7 @@ async def list_categories_and_lookups() -> str:
     ),
 )
 async def search_assets(
+    ctx: Context,
     q: Annotated[
         str | None,
         Field(
@@ -560,6 +599,7 @@ async def search_assets(
     payload = await _request(
         "GET",
         "/assets",
+        _caller(ctx),
         params={
             **_asset_filters(
                 q, status, category_id, assigned_to, company_id,
@@ -586,6 +626,7 @@ async def search_assets(
     ),
 )
 async def get_asset(
+    ctx: Context,
     asset_id: Annotated[
         int, Field(description="Numeric asset id (the 'id' from search_assets).", ge=1)
     ],
@@ -643,10 +684,13 @@ async def get_asset(
     Error Handling:
         - 404 -> "Asset <id> not found."; re-resolve the id with search_assets.
     """
-    async with _api_client() as client:
-        asset = await _request("GET", f"/assets/{asset_id}", client=client)
+    caller = _caller(ctx)
+    async with _api_client(caller) as client:
+        asset = await _request("GET", f"/assets/{asset_id}", caller, client=client)
         if include_history:
-            history = await _request("GET", f"/assets/{asset_id}/history", client=client)
+            history = await _request(
+                "GET", f"/assets/{asset_id}/history", caller, client=client
+            )
             asset = {**asset, **history}
     return _dumps(asset)
 
@@ -668,6 +712,7 @@ async def get_asset(
     ),
 )
 async def create_asset(
+    ctx: Context,
     name: Annotated[
         str,
         Field(
@@ -792,7 +837,10 @@ async def create_asset(
         "custom_fields": custom_fields if custom_fields is not None else {},
     }
     created = await _request(
-        "POST", "/assets", json_body={k: v for k, v in payload.items() if v is not None}
+        "POST",
+        "/assets",
+        _caller(ctx),
+        json_body={k: v for k, v in payload.items() if v is not None},
     )
     return _dumps(created)
 
@@ -809,6 +857,7 @@ async def create_asset(
     ),
 )
 async def update_asset(
+    ctx: Context,
     asset_id: Annotated[int, Field(description="Numeric asset id to update.", ge=1)],
     name: Annotated[
         str | None, Field(default=None, description="New name.", max_length=200)
@@ -821,7 +870,8 @@ async def update_asset(
         Field(default=None, description="New inventory tag; must stay unique.", max_length=100),
     ] = None,
     serial_number: Annotated[
-        str | None, Field(default=None, description="New serial; must stay unique.", max_length=200)
+        str | None,
+        Field(default=None, description="New serial; must stay unique.", max_length=200),
     ] = None,
     status: Annotated[
         AssetStatus | None,
@@ -929,7 +979,7 @@ async def update_asset(
             "Nothing to update: pass at least one field besides asset_id "
             "(e.g. status, name, location_id)."
         )
-    updated = await _request("PATCH", f"/assets/{asset_id}", json_body=body)
+    updated = await _request("PATCH", f"/assets/{asset_id}", _caller(ctx), json_body=body)
     return _dumps(updated)
 
 
@@ -945,6 +995,7 @@ async def update_asset(
     ),
 )
 async def assign_asset(
+    ctx: Context,
     asset_id: Annotated[int, Field(description="Numeric asset id to hand out.", ge=1)],
     person_id: Annotated[
         int, Field(description="Person id from search_people who receives the asset.", ge=1)
@@ -983,7 +1034,9 @@ async def assign_asset(
     body: dict[str, Any] = {"person_id": person_id}
     if note is not None:
         body["note"] = note
-    return _dumps(await _request("POST", f"/assets/{asset_id}/assign", json_body=body))
+    return _dumps(
+        await _request("POST", f"/assets/{asset_id}/assign", _caller(ctx), json_body=body)
+    )
 
 
 @mcp.tool(
@@ -998,6 +1051,7 @@ async def assign_asset(
     ),
 )
 async def return_asset(
+    ctx: Context,
     asset_id: Annotated[int, Field(description="Numeric asset id being handed back.", ge=1)],
 ) -> str:
     """Take an assigned asset back from its holder and return it to stock. Admin token required.
@@ -1019,7 +1073,7 @@ async def return_asset(
         - 409 "has no open assignment to return" -> it is already in stock.
         - 403 -> viewer-role token.
     """
-    return _dumps(await _request("POST", f"/assets/{asset_id}/return"))
+    return _dumps(await _request("POST", f"/assets/{asset_id}/return", _caller(ctx)))
 
 
 @mcp.tool(
@@ -1034,6 +1088,7 @@ async def return_asset(
     ),
 )
 async def reassign_asset(
+    ctx: Context,
     asset_id: Annotated[int, Field(description="Numeric asset id to hand over.", ge=1)],
     person_id: Annotated[int, Field(description="Person id of the new holder.", ge=1)],
     note: Annotated[
@@ -1065,7 +1120,9 @@ async def reassign_asset(
     body: dict[str, Any] = {"person_id": person_id}
     if note is not None:
         body["note"] = note
-    return _dumps(await _request("POST", f"/assets/{asset_id}/reassign", json_body=body))
+    return _dumps(
+        await _request("POST", f"/assets/{asset_id}/reassign", _caller(ctx), json_body=body)
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1085,6 +1142,7 @@ async def reassign_asset(
     ),
 )
 async def search_people(
+    ctx: Context,
     q: Annotated[
         str | None,
         Field(
@@ -1137,6 +1195,7 @@ async def search_people(
     payload = await _request(
         "GET",
         "/people",
+        _caller(ctx),
         params={
             "q": q,
             "contract_type": contract_type,
@@ -1160,6 +1219,7 @@ async def search_people(
     ),
 )
 async def get_person(
+    ctx: Context,
     person_id: Annotated[
         int, Field(description="Numeric person id (the 'id' from search_people).", ge=1)
     ],
@@ -1186,7 +1246,7 @@ async def get_person(
     Error Handling:
         - 404 -> "Person <id> not found."
     """
-    return _dumps(await _request("GET", f"/people/{person_id}"))
+    return _dumps(await _request("GET", f"/people/{person_id}", _caller(ctx)))
 
 
 # --------------------------------------------------------------------------- #
@@ -1205,7 +1265,7 @@ async def get_person(
         openWorldHint=True,
     ),
 )
-async def get_dashboard_stats() -> str:
+async def get_dashboard_stats(ctx: Context) -> str:
     """Get inventory totals, per-category counts, the EOL forecast and recent activity.
 
     One call answers most "how many / what's expiring / what changed" questions
@@ -1233,7 +1293,7 @@ async def get_dashboard_stats() -> str:
         - Don't use when: you need the individual assets behind a number
           (use search_assets with the matching filter).
     """
-    return _dumps(await _request("GET", "/stats"))
+    return _dumps(await _request("GET", "/stats", _caller(ctx)))
 
 
 # --------------------------------------------------------------------------- #
@@ -1253,6 +1313,7 @@ async def get_dashboard_stats() -> str:
     ),
 )
 async def list_stolen_reports(
+    ctx: Context,
     page: Annotated[int, Field(default=1, description="1-based page number.", ge=1)] = 1,
     per_page: Annotated[
         int, Field(default=25, description="Reports per page (1-200).", ge=1, le=200)
@@ -1288,7 +1349,9 @@ async def list_stolen_reports(
     Error Handling:
         - 403 -> a viewer-role token cannot read reports at all; use an admin token.
     """
-    payload = await _request("GET", "/reports", params={"page": page, "per_page": per_page})
+    payload = await _request(
+        "GET", "/reports", _caller(ctx), params={"page": page, "per_page": per_page}
+    )
     return _dumps(_page(payload, "reports"))
 
 
@@ -1304,6 +1367,7 @@ async def list_stolen_reports(
     ),
 )
 async def dismiss_stolen_report(
+    ctx: Context,
     asset_id: Annotated[
         int,
         Field(
@@ -1339,19 +1403,97 @@ async def dismiss_stolen_report(
         - 404 -> unknown asset_id.
         - 403 -> viewer-role token; dismissing requires admin.
     """
-    await _request("POST", f"/reports/assets/{asset_id}/dismiss")
+    await _request("POST", f"/reports/assets/{asset_id}/dismiss", _caller(ctx))
     return _dumps({"dismissed": True, "asset_id": asset_id})
 
 
 # --------------------------------------------------------------------------- #
-# Entry point
+# Transport: auth guard + mounting
 # --------------------------------------------------------------------------- #
 
+_AUTH_HINT = (
+    "Send an Asset Manager API token as 'Authorization: Bearer <token>' with every "
+    "request to /mcp. Create one under Admin -> API tokens: an admin-role token allows "
+    "writes, a viewer-role token makes the connector read-only."
+)
 
-def main() -> None:
-    """Run the server over stdio (the transport MCP desktop clients launch)."""
-    mcp.run(transport="stdio")
+
+class _McpAuthGuard:
+    """ASGI wrapper that authenticates /mcp before the MCP machinery sees it.
+
+    The token is checked by asking the app itself (``GET /api/v1/auth/me``),
+    which runs the same ``current_actor`` -> ``resolve_api_token`` path as every
+    other bearer request: one code path for token lookup, expiry, and
+    last-used bookkeeping. A session cookie cannot be used here — the header is
+    mandatory — so /mcp is reachable only with a real API token.
+
+    On success the caller (target app, self-call host, and the untouched
+    Authorization header) is placed in the request scope for the tools to pick
+    up, so nothing about a request leaks into module state.
+    """
+
+    def __init__(self, mcp_app: Any, app: FastAPI, base_url: str) -> None:
+        self._mcp_app = mcp_app
+        self._app = app
+        self._base_url = base_url
+
+    def _unauthorized(self, detail: str):
+        return _problem_response(
+            401, f"{detail} {_AUTH_HINT}", headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["method"] != "POST":
+            # Stateless + JSON responses means there is no server-initiated
+            # channel to hang a GET stream on and no session for DELETE to end,
+            # so the spec's answer is 405 rather than a connection left open.
+            await _problem_response(
+                405,
+                "Only POST is supported on /mcp: this MCP endpoint is stateless and "
+                "answers each JSON-RPC request inline.",
+                headers={"Allow": "POST"},
+            )(scope, receive, send)
+            return
+
+        authorization = Headers(scope=scope).get("authorization", "")
+        if not authorization.lower().startswith("bearer ") or not authorization[7:].strip():
+            await self._unauthorized("Missing bearer token.")(scope, receive, send)
+            return
+
+        caller = Caller(app=self._app, base_url=self._base_url, authorization=authorization)
+        async with _api_client(caller) as client:
+            response = await client.get("/auth/me")
+        if response.status_code != 200:
+            await self._unauthorized(
+                _problem_detail(response) or "Invalid or expired API token."
+            )(scope, receive, send)
+            return
+
+        scope.setdefault("state", {})[CALLER_SCOPE_KEY] = caller
+        await self._mcp_app(scope, receive, send)
 
 
-if __name__ == "__main__":  # pragma: no cover
-    main()
+def mount_mcp(app: FastAPI, settings: Settings) -> None:
+    """Serve the MCP endpoint at /mcp on ``app``. Called only when MCP_ENABLED.
+
+    Stateless + JSON responses: no session is kept between requests, so the
+    endpoint works unchanged across several uvicorn workers behind a proxy.
+    The session manager needs a running task group, so it is parked on
+    ``app.state`` for the app's lifespan to enter (see ``app/main.py``).
+    """
+    mcp_app = mcp.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        json_response=True,
+        stateless_http=True,
+        # DNS-rebinding protection defaults to a localhost-only allowlist, which
+        # would reject the deployment's real Host. Host checking is the job of
+        # ALLOWED_HOSTS/TrustedHostMiddleware here, and every request must carry
+        # an API token regardless of Origin.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    app.state.mcp_session_manager = mcp.session_manager
+    # A plain Route (not a Mount) so the connector URL is exactly "/mcp": a
+    # mount would only match "/mcp/" and redirect the POST.
+    app.router.routes.append(
+        Route(MCP_PATH, endpoint=_McpAuthGuard(mcp_app, app, f"http://{self_call_host(settings)}"))
+    )

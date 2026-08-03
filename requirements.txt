@@ -42,3 +42,7 @@ msal>=1.28
 
 # Background sync scheduling
 apscheduler>=3.10
+
+# Built-in MCP connector served at /mcp (owner-sanctioned addition). Imported
+# only when MCP_ENABLED=true; with the flag off the app never touches it.
+mcp>=2.0,<3

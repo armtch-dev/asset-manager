@@ -1,81 +1,35 @@
-"""Tests for the standalone MCP server in ``mcp-server/``.
+"""Tests for the MCP connector the app serves at ``/mcp`` (``app/mcp_server.py``).
 
-The MCP server is a separate installable package (``asset-manager-mcp``) that
-talks to a *deployed* instance over HTTP — it shares no code with ``app/``. So
-these tests never touch the FastAPI app or the database: they point the server's
-httpx client at an ``httpx.MockTransport`` and assert on the request it builds
-and the response it renders.
+The endpoint is off unless ``MCP_ENABLED`` is set, so every test here builds its
+own app with a patched ``Settings`` — the shared ``client`` fixture's app has no
+/mcp at all, which is the first thing asserted.
 
-The package is importable either from an editable install
-(``pip install -e ./mcp-server``) or straight from the source tree via the
-``sys.path`` entry below.
+The transport is streamable HTTP in stateless mode with JSON responses, so a
+request is a plain ``POST /mcp`` carrying one JSON-RPC message and the answer
+comes straight back as JSON: no session id, no SSE parsing, and TestClient is
+enough to drive the real protocol end to end. Tools are exercised against the
+real database through the real API (they self-call the app in-process), so these
+assertions cover auth forwarding, role enforcement and response shaping at once.
 """
 
-import asyncio
 import json
-import sys
-from pathlib import Path
 
-import httpx
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
-MCP_SRC = Path(__file__).resolve().parent.parent / "mcp-server" / "src"
-if str(MCP_SRC) not in sys.path:
-    sys.path.insert(0, str(MCP_SRC))
+from app import main
+from app.config import Settings
+from app.db import get_db
+from app.services.auth import create_api_token
+from tests.helpers import create_asset, create_person
 
-pytest.importorskip("mcp", reason="the MCP SDK is a dev-only dependency of mcp-server/")
+pytest.importorskip("mcp", reason="the MCP SDK ships in requirements.txt")
 
-from asset_manager_mcp import server as mcp_server  # noqa: E402
+MCP_URL = "/mcp"
 
-BASE_URL = "https://assets.example.test"
-TOKEN = "test-token-value"
-
-
-@pytest.fixture(autouse=True)
-def env(monkeypatch):
-    monkeypatch.setenv("ASSET_MANAGER_URL", BASE_URL)
-    monkeypatch.setenv("ASSET_MANAGER_TOKEN", TOKEN)
-
-
-@pytest.fixture()
-def api(monkeypatch):
-    """Install a MockTransport and hand back the list of captured requests."""
-    captured: list[httpx.Request] = []
-
-    def install(handler):
-        def wrapped(request: httpx.Request) -> httpx.Response:
-            captured.append(request)
-            return handler(request)
-
-        monkeypatch.setattr(mcp_server, "_TRANSPORT", httpx.MockTransport(wrapped))
-        return captured
-
-    return install
-
-
-def problem(status: int, detail: str) -> httpx.Response:
-    """A response shaped like the app's problem+json error handler."""
-    return httpx.Response(
-        status,
-        json={"type": "about:blank", "title": "Forbidden", "status": status, "detail": detail},
-        headers={"content-type": "application/problem+json"},
-    )
-
-
-def call(name: str, arguments: dict | None = None) -> str:
-    """Invoke a tool through the server and return its text content."""
-    result = asyncio.run(mcp_server.mcp.call_tool(name, arguments or {}))
-    assert not result.is_error, result.content
-    return result.content[0].text
-
-
-def tools() -> dict:
-    return {tool.name: tool for tool in asyncio.run(mcp_server.mcp.list_tools())}
-
-
-# --------------------------------------------------------------------------- #
-# Tool surface
-# --------------------------------------------------------------------------- #
+#: Clients must accept both, per the streamable HTTP spec.
+ACCEPT = "application/json, text/event-stream"
 
 EXPECTED_TOOLS = {
     "check_connection",
@@ -104,23 +58,219 @@ WRITE_TOOLS = {
 }
 
 
-def test_server_exposes_the_expected_tools():
-    assert set(tools()) == EXPECTED_TOOLS
+# --------------------------------------------------------------------------- #
+# Fixtures
+# --------------------------------------------------------------------------- #
 
 
-def test_every_tool_is_documented_and_annotated():
-    for name, tool in tools().items():
-        assert tool.description, f"{name} has no description"
-        assert len(tool.description) > 120, f"{name}'s description is too thin to be useful"
-        assert tool.annotations is not None, f"{name} has no annotations"
-        assert tool.annotations.title, f"{name} has no human-readable title"
+@pytest.fixture()
+def mcp_client_factory(monkeypatch, engine, db):
+    """Build a TestClient for an app with /mcp enabled (and optional ALLOWED_HOSTS)."""
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def override_get_db():
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    clients: list[TestClient] = []
+
+    def build(**settings_kwargs) -> TestClient:
+        settings = Settings(mcp_enabled=True, **settings_kwargs)
+        monkeypatch.setattr(main, "get_settings", lambda: settings)
+        app = main.create_app()
+        app.dependency_overrides[get_db] = override_get_db
+        client = TestClient(app)
+        client.__enter__()  # runs the lifespan: starts the MCP session manager
+        clients.append(client)
+        return client
+
+    yield build
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+@pytest.fixture()
+def mcp_client(mcp_client_factory) -> TestClient:
+    return mcp_client_factory()
+
+
+@pytest.fixture()
+def admin_token(db) -> str:
+    _, plaintext = create_api_token(db, "mcp-admin", "admin", None)
+    db.commit()
+    return plaintext
+
+
+@pytest.fixture()
+def viewer_token(db) -> str:
+    _, plaintext = create_api_token(db, "mcp-viewer", "viewer", None)
+    db.commit()
+    return plaintext
+
+
+def rpc(
+    client: TestClient,
+    method: str,
+    params: dict | None = None,
+    *,
+    token: str | None = None,
+    headers: dict | None = None,
+):
+    """Send one JSON-RPC message to /mcp and return the raw HTTP response."""
+    request_headers = {"Accept": ACCEPT, "Content-Type": "application/json"}
+    if token is not None:
+        request_headers["Authorization"] = f"Bearer {token}"
+    request_headers.update(headers or {})
+    return client.post(
+        MCP_URL,
+        headers=request_headers,
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+    )
+
+
+def result(response) -> dict:
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "error" not in body, body
+    return body["result"]
+
+
+def call_tool(client: TestClient, name: str, arguments: dict | None = None, *, token: str):
+    """Invoke a tool and return its parsed JSON text content."""
+    payload = result(
+        rpc(client, "tools/call", {"name": name, "arguments": arguments or {}}, token=token)
+    )
+    assert payload["isError"] is False, payload
+    return json.loads(payload["content"][0]["text"])
+
+
+def call_tool_error(client: TestClient, name: str, arguments: dict, *, token: str) -> str:
+    """Invoke a tool expected to fail and return the message the model sees."""
+    response = rpc(client, "tools/call", {"name": name, "arguments": arguments}, token=token)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    if "error" in body:
+        return json.dumps(body["error"])
+    assert body["result"]["isError"] is True, body
+    return body["result"]["content"][0]["text"]
+
+
+def tools(client: TestClient, token: str) -> dict:
+    return {tool["name"]: tool for tool in result(rpc(client, "tools/list", token=token))["tools"]}
+
+
+# --------------------------------------------------------------------------- #
+# Mounting and the env toggle
+# --------------------------------------------------------------------------- #
+
+
+def test_mcp_is_absent_unless_enabled(client):
+    """The default app (MCP_ENABLED unset) has no /mcp route at all."""
+    assert client.post(MCP_URL, json={}).status_code == 404
+    assert client.get(MCP_URL).status_code == 404
+
+
+def test_initialize_handshake(mcp_client, admin_token):
+    payload = result(
+        rpc(
+            mcp_client,
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "1.0"},
+            },
+            token=admin_token,
+        )
+    )
+    assert payload["serverInfo"]["name"] == "asset_manager_mcp"
+    assert "tools" in payload["capabilities"]
+
+
+def test_endpoint_answers_json_not_sse(mcp_client, admin_token):
+    """Stateless + JSON mode: no session id is issued and the body is plain JSON."""
+    response = rpc(mcp_client, "tools/list", token=admin_token)
+    assert response.headers["content-type"].startswith("application/json")
+    assert "mcp-session-id" not in response.headers
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+def test_non_post_methods_are_answered_not_left_hanging(mcp_client, admin_token, method):
+    """No SSE stream and no session to end, so both get the spec's 405."""
+    response = getattr(mcp_client, method)(
+        MCP_URL, headers={"Accept": ACCEPT, "Authorization": f"Bearer {admin_token}"}
+    )
+    assert response.status_code == 405
+    assert response.headers["Allow"] == "POST"
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+# --------------------------------------------------------------------------- #
+# Authentication
+# --------------------------------------------------------------------------- #
+
+
+def test_missing_bearer_is_rejected(mcp_client):
+    response = rpc(mcp_client, "tools/list")
+    assert response.status_code == 401
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert "Admin -> API tokens" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("header", ["Bearer ", "Basic abc", "nonsense"])
+def test_malformed_authorization_is_rejected(mcp_client, header):
+    response = rpc(mcp_client, "tools/list", headers={"Authorization": header})
+    assert response.status_code == 401
+
+
+def test_invalid_token_is_rejected(mcp_client):
+    response = rpc(mcp_client, "tools/list", token="not-a-real-token")
+    assert response.status_code == 401
+    assert "Invalid or expired API token." in response.json()["detail"]
+
+
+def test_session_cookie_cannot_reach_mcp(mcp_client, db):
+    """A logged-in browser session is not a substitute for an API token."""
+    from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
+
+    login = mcp_client.post(
+        "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    assert rpc(mcp_client, "tools/list").status_code == 401
+
+
+# --------------------------------------------------------------------------- #
+# Tool surface
+# --------------------------------------------------------------------------- #
+
+
+def test_tools_list_exposes_the_expected_tools(mcp_client, admin_token):
+    assert set(tools(mcp_client, admin_token)) == EXPECTED_TOOLS
+
+
+def test_every_tool_is_documented_and_annotated(mcp_client, admin_token):
+    for name, tool in tools(mcp_client, admin_token).items():
+        assert len(tool["description"]) > 120, f"{name}'s description is too thin to be useful"
+        annotations = tool["annotations"]
+        assert annotations["title"], f"{name} has no human-readable title"
         # Read-only vs. write is the distinction clients surface to users.
-        assert tool.annotations.read_only_hint is (name not in WRITE_TOOLS), name
-        assert tool.annotations.destructive_hint is False, name
+        assert annotations["readOnlyHint"] is (name not in WRITE_TOOLS), name
+        assert annotations["destructiveHint"] is False, name
 
 
-def test_search_assets_schema_declares_documented_filters():
-    schema = tools()["search_assets"].input_schema
+def test_tool_schemas_hide_the_injected_context(mcp_client, admin_token):
+    """The per-request caller reaches tools out of band, never as an argument."""
+    for name, tool in tools(mcp_client, admin_token).items():
+        assert "ctx" not in tool["inputSchema"].get("properties", {}), name
+
+
+def test_search_assets_schema_declares_documented_filters(mcp_client, admin_token):
+    schema = tools(mcp_client, admin_token)["search_assets"]["inputSchema"]
     properties = schema["properties"]
     assert {
         "q",
@@ -142,13 +292,20 @@ def test_search_assets_schema_declares_documented_filters():
     assert not schema.get("required")
     assert all(properties[key].get("description") for key in properties), properties
     # Enums come from app/constants.py, not from free text.
-    status_enum = properties["status"]["anyOf"][0]["enum"]
-    assert status_enum == ["in_stock", "assigned", "in_repair", "retired", "disposed", "lost"]
+    assert properties["status"]["anyOf"][0]["enum"] == [
+        "in_stock",
+        "assigned",
+        "in_repair",
+        "retired",
+        "disposed",
+        "lost",
+    ]
     assert properties["per_page"]["maximum"] == 200
 
 
-def test_write_tools_require_their_key_arguments():
-    required = {name: set(tools()[name].input_schema.get("required", [])) for name in WRITE_TOOLS}
+def test_write_tools_require_their_key_arguments(mcp_client, admin_token):
+    listed = tools(mcp_client, admin_token)
+    required = {name: set(listed[name]["inputSchema"].get("required", [])) for name in WRITE_TOOLS}
     assert required["create_asset"] == {"name", "category_id"}
     assert required["assign_asset"] == {"asset_id", "person_id"}
     assert required["reassign_asset"] == {"asset_id", "person_id"}
@@ -157,302 +314,251 @@ def test_write_tools_require_their_key_arguments():
     assert required["dismiss_stolen_report"] == {"asset_id"}
 
 
-def test_update_asset_documents_custom_fields_replacement():
-    description = tools()["update_asset"].input_schema["properties"]["custom_fields"]["description"]
+def test_update_asset_documents_custom_fields_replacement(mcp_client, admin_token):
+    schema = tools(mcp_client, admin_token)["update_asset"]["inputSchema"]
+    description = schema["properties"]["custom_fields"]["description"]
     assert "REPLACES" in description and "not merged" in description
 
 
 # --------------------------------------------------------------------------- #
-# Request building
+# Tools against the real app
 # --------------------------------------------------------------------------- #
 
 
-def test_search_assets_round_trips_filters_and_parses_results(api):
-    def handler(request):
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {
-                        "id": 7,
-                        "asset_tag": "AT-1A2B3C4D",
-                        "name": "MacBook Pro 14",
-                        "category_id": 1,
-                        "category_name": "Laptop",
-                        "status": "assigned",
-                        "condition": None,
-                        "brand": "Apple",
-                        "model": None,
-                        "serial_number": "C02XK1",
-                        "location_name": "Berlin",
-                        "company_name": None,
-                        "assigned_to": 3,
-                        "assignee_name": "Dana Ruiz",
-                        "end_of_life_date": "2029-01-01",
-                        "source": "manual",
-                        "updated_at": "2026-05-01T10:00:00Z",
-                        "cost": 2399.0,
-                        "notes": "verbose field trimmed from list results",
-                    }
-                ],
-                "page": 1,
-                "per_page": 25,
-                "total": 60,
-            },
-        )
+def test_check_connection_reports_the_calling_token(mcp_client, admin_token, viewer_token):
+    admin = call_tool(mcp_client, "check_connection", token=admin_token)
+    assert admin == {"kind": "token", "id": admin["id"], "label": "mcp-admin",
+                     "role": "admin", "can_write": True}
+    viewer = call_tool(mcp_client, "check_connection", token=viewer_token)
+    assert viewer["role"] == "viewer" and viewer["can_write"] is False
+    # The token itself never travels back out.
+    assert admin_token not in json.dumps(admin)
 
-    captured = api(handler)
-    payload = json.loads(
-        call(
-            "search_assets",
-            {"q": "macbook", "status": "assigned", "category_id": 1, "per_page": 25},
-        )
-    )
 
-    request = captured[0]
-    assert request.method == "GET"
-    assert request.url.path == "/api/v1/assets"
-    params = dict(request.url.params)
-    assert params["q"] == "macbook"
-    assert params["status"] == "assigned"
-    assert params["category_id"] == "1"
-    assert params["per_page"] == "25"
-    assert params["sort"] == "-updated_at"
-    # Unset optional filters are dropped rather than sent as empty strings.
-    assert "assigned_to" not in params and "brand" not in params
-    assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+def test_search_assets_returns_real_seeded_assets(mcp_client, admin_token):
+    """End to end: MCP -> in-process API self-call -> database, as the caller's token."""
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    created = create_asset(mcp_client, name="MacBook Pro 14", serial_number="C02XK1", brand="Apple")
+    create_asset(mcp_client, name="Dell Monitor U2723", brand="Dell")
+    mcp_client.headers.pop("Authorization")
 
-    assert payload["total"] == 60
+    payload = call_tool(mcp_client, "search_assets", {"q": "macbook"}, token=admin_token)
+    assert payload["total"] == 1
     assert payload["count"] == 1
-    assert payload["has_more"] is True
-    assert payload["next_page"] == 2
-    asset = payload["assets"][0]
-    assert asset["asset_tag"] == "AT-1A2B3C4D"
-    assert asset["assignee_name"] == "Dana Ruiz"
-    # Nulls stripped, and list results are trimmed to the summary columns.
-    assert "condition" not in asset and "model" not in asset
-    assert "cost" not in asset and "notes" not in asset
-
-
-def test_last_page_reports_no_more_results(api):
-    api(
-        lambda request: httpx.Response(
-            200, json={"items": [], "page": 3, "per_page": 25, "total": 50}
-        )
-    )
-    payload = json.loads(call("search_assets", {"page": 3}))
     assert payload["has_more"] is False
     assert "next_page" not in payload  # nulls are stripped from every response
+    asset = payload["assets"][0]
+    assert asset["id"] == created["id"]
+    assert asset["asset_tag"] == created["asset_tag"]
+    assert asset["serial_number"] == "C02XK1"
+    # List results are trimmed to the summary columns and nulls are dropped.
+    assert "cost" not in asset and "notes" not in asset
+
+    both = call_tool(mcp_client, "search_assets", {}, token=admin_token)
+    assert both["total"] == 2
 
 
-def test_base_url_normalization_tolerates_slash_and_api_prefix(api, monkeypatch):
-    monkeypatch.setenv("ASSET_MANAGER_URL", f"{BASE_URL}/api/v1/")
-    captured = api(lambda request: httpx.Response(200, json={"id": 3, "full_name": "Dana Ruiz"}))
-    call("get_person", {"person_id": 3})
-    assert str(captured[0].url) == f"{BASE_URL}/api/v1/people/3"
+def test_lookups_resolve_ids_for_the_other_tools(mcp_client, admin_token):
+    payload = call_tool(mcp_client, "list_categories_and_lookups", token=admin_token)
+    laptop = next(c for c in payload["categories"] if c["name"] == "Laptop")
+    assert laptop["is_computer"] is True
+    assert "created_at" not in laptop  # timestamps are dropped as noise
+    assert {"locations", "vendors", "companies"} <= set(payload)
 
 
-def test_get_asset_can_merge_history(api):
-    def handler(request):
-        if request.url.path.endswith("/history"):
-            return httpx.Response(
-                200,
-                json={
-                    "assignments": [
-                        {"id": 1, "asset_id": 7, "person_id": 3, "person_name": "Dana Ruiz",
-                         "assigned_at": "2026-01-05T09:00:00Z", "returned_at": None,
-                         "assigned_by": "admin@example.com", "note": None}
-                    ],
-                    "audit": [],
-                },
-            )
-        return httpx.Response(200, json={"id": 7, "asset_tag": "AT-1A2B3C4D", "notes": None})
+def test_assign_and_get_asset_with_history(mcp_client, admin_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    asset = create_asset(mcp_client)
+    person = create_person(mcp_client, full_name="Dana Ruiz", email="dana@example.com")
+    mcp_client.headers.pop("Authorization")
 
-    captured = api(handler)
-    payload = json.loads(call("get_asset", {"asset_id": 7, "include_history": True}))
-    assert [request.url.path for request in captured] == [
-        "/api/v1/assets/7",
-        "/api/v1/assets/7/history",
-    ]
-    assert payload["assignments"][0]["person_name"] == "Dana Ruiz"
-    assert "returned_at" not in payload["assignments"][0]
-    assert "notes" not in payload
+    assigned = call_tool(
+        mcp_client,
+        "assign_asset",
+        {"asset_id": asset["id"], "person_id": person["id"], "note": "onboarding"},
+        token=admin_token,
+    )
+    assert assigned["status"] == "assigned"
+    assert assigned["assignee_name"] == "Dana Ruiz"
 
+    detail = call_tool(
+        mcp_client,
+        "get_asset",
+        {"asset_id": asset["id"], "include_history": True},
+        token=admin_token,
+    )
+    assert detail["assignments"][0]["person_name"] == "Dana Ruiz"
+    assert "returned_at" not in detail["assignments"][0]
+    # The audit trail attributes the change to the caller's own token.
+    assert any(entry["actor"] == "token:mcp-admin" for entry in detail["audit"]), detail["audit"]
 
-def test_create_asset_sends_only_supplied_fields(api):
-    captured = api(lambda request: httpx.Response(201, json={"id": 12, "asset_tag": "AT-9Z"}))
-    call("create_asset", {"name": "MacBook Pro 14", "category_id": 1, "brand": "Apple"})
-    body = json.loads(captured[0].content)
-    assert captured[0].method == "POST"
-    assert captured[0].url.path == "/api/v1/assets"
-    assert body == {
-        "name": "MacBook Pro 14",
-        "category_id": 1,
-        "brand": "Apple",
-        "status": "in_stock",
-        "currency": "USD",
-        "custom_fields": {},
-    }
+    returned = call_tool(mcp_client, "return_asset", {"asset_id": asset["id"]}, token=admin_token)
+    assert returned["status"] == "in_stock"
+    assert "assigned_to" not in returned
 
 
-def test_update_asset_is_a_partial_patch(api):
-    captured = api(lambda request: httpx.Response(200, json={"id": 7, "status": "in_repair"}))
-    call("update_asset", {"asset_id": 7, "status": "in_repair"})
-    assert captured[0].method == "PATCH"
-    assert json.loads(captured[0].content) == {"status": "in_repair"}
+def test_create_and_update_asset_round_trip(mcp_client, admin_token):
+    categories = call_tool(mcp_client, "list_categories_and_lookups", token=admin_token)
+    laptop = next(c for c in categories["categories"] if c["name"] == "Laptop")
+
+    created = call_tool(
+        mcp_client,
+        "create_asset",
+        {"name": "ThinkPad X1", "category_id": laptop["id"], "brand": "Lenovo"},
+        token=admin_token,
+    )
+    assert created["asset_tag"].startswith("AT-")
+    assert created["status"] == "in_stock"
+
+    updated = call_tool(
+        mcp_client,
+        "update_asset",
+        {"asset_id": created["id"], "status": "in_repair"},
+        token=admin_token,
+    )
+    assert updated["status"] == "in_repair"
+    assert updated["name"] == "ThinkPad X1"  # untouched by the partial update
 
 
-def test_update_asset_without_any_field_is_rejected_locally(api):
-    captured = api(lambda request: httpx.Response(200, json={}))
-    with pytest.raises(Exception, match="Nothing to update"):
-        asyncio.run(mcp_server.mcp.call_tool("update_asset", {"asset_id": 7}))
-    assert captured == []
+def test_dashboard_stats_come_from_the_app(mcp_client, admin_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    create_asset(mcp_client)
+    mcp_client.headers.pop("Authorization")
+    payload = call_tool(mcp_client, "get_dashboard_stats", token=admin_token)
+    assert payload["assets"]["total"] == 1
+    assert payload["assets"]["in_stock"] == 1
 
 
-def test_assign_asset_posts_person_and_note(api):
-    captured = api(lambda request: httpx.Response(200, json={"id": 7, "assigned_to": 3}))
-    call("assign_asset", {"asset_id": 7, "person_id": 3, "note": "onboarding"})
-    assert captured[0].url.path == "/api/v1/assets/7/assign"
-    assert json.loads(captured[0].content) == {"person_id": 3, "note": "onboarding"}
+def test_people_search_resolves_names_to_ids(mcp_client, admin_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    person = create_person(mcp_client, full_name="Dana Ruiz", email="dana@example.com")
+    mcp_client.headers.pop("Authorization")
+
+    found = call_tool(mcp_client, "search_people", {"q": "dana"}, token=admin_token)
+    assert found["total"] == 1
+    assert found["people"][0]["id"] == person["id"]
+    assert found["people"][0]["full_name"] == "Dana Ruiz"
+
+    detail = call_tool(mcp_client, "get_person", {"person_id": person["id"]}, token=admin_token)
+    assert detail["email"] == "dana@example.com"
 
 
-def test_return_and_reassign_hit_their_own_endpoints(api):
-    captured = api(lambda request: httpx.Response(200, json={"id": 7}))
-    call("return_asset", {"asset_id": 7})
-    call("reassign_asset", {"asset_id": 7, "person_id": 9})
-    assert [request.url.path for request in captured] == [
-        "/api/v1/assets/7/return",
-        "/api/v1/assets/7/reassign",
-    ]
-    assert json.loads(captured[1].content) == {"person_id": 9}
+def test_stolen_reports_are_listed_and_dismissed(mcp_client, admin_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    asset = create_asset(mcp_client)
+    mcp_client.headers.pop("Authorization")
+    # Filed the way real reports are: anonymously, off the asset's public QR label.
+    reported = mcp_client.post(
+        f"/t/{asset['asset_tag']}/report", data={"reporter_name": "Finder"}
+    )
+    assert reported.status_code == 200, reported.text
 
+    listed = call_tool(mcp_client, "list_stolen_reports", token=admin_token)
+    assert listed["total"] == 1
+    assert listed["reports"][0]["status"] == "open"
 
-def test_lookups_are_fetched_in_one_pass(api):
-    bodies = {
-        "/api/v1/categories": [{"id": 1, "name": "Laptop", "is_computer": True,
-                                "created_at": "2026-01-01T00:00:00Z"}],
-        "/api/v1/locations": [{"id": 2, "name": "Berlin"}],
-        "/api/v1/vendors": [{"id": 3, "name": "Apple", "contact": None, "url": None}],
-        "/api/v1/companies": [{"id": 4, "name": "ACME", "notes": None}],
-    }
-    captured = api(lambda request: httpx.Response(200, json=bodies[request.url.path]))
-    payload = json.loads(call("list_categories_and_lookups"))
-    assert sorted(request.url.path for request in captured) == sorted(bodies)
-    assert payload["categories"] == [{"id": 1, "name": "Laptop", "is_computer": True}]
-    assert payload["vendors"] == [{"id": 3, "name": "Apple"}]
-
-
-def test_dismiss_stolen_report_targets_the_asset_and_handles_204(api):
-    captured = api(lambda request: httpx.Response(204))
-    payload = json.loads(call("dismiss_stolen_report", {"asset_id": 7}))
-    assert captured[0].method == "POST"
-    assert captured[0].url.path == "/api/v1/reports/assets/7/dismiss"
-    assert payload == {"dismissed": True, "asset_id": 7}
-
-
-def test_check_connection_reports_role_without_leaking_the_token(api):
-    api(lambda request: httpx.Response(
-        200, json={"kind": "token", "id": 2, "label": "mcp", "role": "viewer"}
-    ))
-    payload = json.loads(call("check_connection"))
-    assert payload == {
-        "base_url": f"{BASE_URL}/api/v1",
-        "kind": "token",
-        "id": 2,
-        "label": "mcp",
-        "role": "viewer",
-        "can_write": False,
-    }
-    assert TOKEN not in json.dumps(payload)
+    assert call_tool(
+        mcp_client, "dismiss_stolen_report", {"asset_id": asset["id"]}, token=admin_token
+    ) == {"dismissed": True, "asset_id": asset["id"]}
+    after = call_tool(mcp_client, "list_stolen_reports", token=admin_token)
+    assert after["reports"][0]["status"] == "dismissed"
 
 
 # --------------------------------------------------------------------------- #
-# Error mapping
+# Role enforcement and error mapping
 # --------------------------------------------------------------------------- #
 
 
-def test_viewer_token_403_becomes_a_readable_tool_error(api):
-    api(lambda request: problem(403, "Admin role required for this operation."))
-    with pytest.raises(Exception) as excinfo:
-        asyncio.run(mcp_server.mcp.call_tool("create_asset", {"name": "X", "category_id": 1}))
-    message = str(excinfo.value)
+def test_viewer_token_gets_a_read_only_connector(mcp_client, admin_token, viewer_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    create_asset(mcp_client, name="MacBook Pro 14")
+    mcp_client.headers.pop("Authorization")
+
+    # Reads work...
+    assert call_tool(mcp_client, "search_assets", token=viewer_token)["total"] == 1
+
+    # ...writes come back as an actionable permission error, not a crash.
+    message = call_tool_error(
+        mcp_client, "create_asset", {"name": "X", "category_id": 1}, token=viewer_token
+    )
     assert "Admin role required for this operation." in message
     assert "admin-role API token" in message
     assert "viewer-role" in message
-    assert TOKEN not in message
+    assert viewer_token not in message
 
 
-def test_401_points_at_the_token_env_var(api):
-    api(lambda request: problem(401, "Invalid or expired API token."))
-    with pytest.raises(Exception, match="ASSET_MANAGER_TOKEN"):
-        asyncio.run(mcp_server.mcp.call_tool("search_assets", {}))
+def test_unknown_id_tells_the_model_how_to_re_resolve_it(mcp_client, admin_token):
+    message = call_tool_error(mcp_client, "get_asset", {"asset_id": 999}, token=admin_token)
+    assert "Asset 999 not found." in message
+    assert "search_assets" in message
 
 
-def test_409_suggests_the_right_assignment_tool(api):
-    api(lambda request: problem(409, "Asset AT-1A2B3C4D already has an open assignment."))
-    with pytest.raises(Exception) as excinfo:
-        asyncio.run(mcp_server.mcp.call_tool("assign_asset", {"asset_id": 7, "person_id": 3}))
-    assert "already has an open assignment" in str(excinfo.value)
-    assert "reassign" in str(excinfo.value)
+def test_assigning_a_held_asset_suggests_reassign(mcp_client, admin_token):
+    mcp_client.headers.update({"Authorization": f"Bearer {admin_token}"})
+    asset = create_asset(mcp_client)
+    first = create_person(mcp_client, full_name="Dana Ruiz", email="dana@example.com")
+    second = create_person(mcp_client, full_name="Sam Ito", email="sam@example.com")
+    mcp_client.headers.pop("Authorization")
+
+    call_tool(
+        mcp_client,
+        "assign_asset",
+        {"asset_id": asset["id"], "person_id": first["id"]},
+        token=admin_token,
+    )
+    message = call_tool_error(
+        mcp_client,
+        "assign_asset",
+        {"asset_id": asset["id"], "person_id": second["id"]},
+        token=admin_token,
+    )
+    assert "already has an open assignment" in message
+    assert "reassign" in message
 
 
-def test_422_validation_errors_are_surfaced(api):
-    api(lambda request: httpx.Response(
-        422,
-        json={
-            "type": "about:blank", "title": "Unprocessable Entity", "status": 422,
-            "detail": "Request validation failed.",
-            "errors": [{"loc": ["body", "category_id"], "msg": "Input should be a valid integer"}],
-        },
-        headers={"content-type": "application/problem+json"},
-    ))
-    with pytest.raises(Exception) as excinfo:
-        asyncio.run(mcp_server.mcp.call_tool("create_asset", {"name": "X", "category_id": 1}))
-    assert "Request validation failed." in str(excinfo.value)
-    assert "category_id" in str(excinfo.value)
+def test_invalid_payload_surfaces_the_api_validation_message(mcp_client, admin_token):
+    message = call_tool_error(
+        mcp_client, "create_asset", {"name": "X", "category_id": 9999}, token=admin_token
+    )
+    assert "rejected the request as invalid" in message
+    assert "Category 9999 does not exist." in message
 
 
-def test_404_tells_the_model_how_to_re_resolve_the_id(api):
-    api(lambda request: problem(404, "Asset 999 not found."))
-    with pytest.raises(Exception, match="search_assets"):
-        asyncio.run(mcp_server.mcp.call_tool("get_asset", {"asset_id": 999}))
+def test_update_without_any_field_is_rejected_before_the_api(mcp_client, admin_token):
+    message = call_tool_error(mcp_client, "update_asset", {"asset_id": 1}, token=admin_token)
+    assert "Nothing to update" in message
 
 
-def test_unreachable_host_names_the_url_env_var(api):
-    def handler(request):
-        raise httpx.ConnectError("connection refused", request=request)
-
-    api(handler)
-    with pytest.raises(Exception, match="ASSET_MANAGER_URL"):
-        asyncio.run(mcp_server.mcp.call_tool("get_dashboard_stats", {}))
+# --------------------------------------------------------------------------- #
+# ALLOWED_HOSTS
+# --------------------------------------------------------------------------- #
 
 
-def test_timeout_is_reported_as_such(api):
-    def handler(request):
-        raise httpx.ReadTimeout("too slow", request=request)
+@pytest.mark.parametrize(
+    ("allowed_hosts", "host"),
+    [
+        ("assets.example.com", "assets.example.com"),
+        ("assets.example.com, other.example.com", "assets.example.com:8443"),
+        ("*.example.com", "mcp.example.com"),
+    ],
+)
+def test_works_with_allowed_hosts_configured(mcp_client_factory, admin_token, allowed_hosts, host):
+    """The in-process self-calls re-enter through TrustedHostMiddleware, so the
+    Host they use has to be one the operator allowed."""
+    client = mcp_client_factory(allowed_hosts=allowed_hosts)
+    response = rpc(
+        client,
+        "tools/call",
+        {"name": "search_assets", "arguments": {}},
+        token=admin_token,
+        headers={"Host": host},
+    )
+    payload = result(response)
+    assert payload["isError"] is False, payload
+    assert json.loads(payload["content"][0]["text"])["total"] == 0
 
-    api(handler)
-    with pytest.raises(Exception, match="did not respond within 30s"):
-        asyncio.run(mcp_server.mcp.call_tool("get_dashboard_stats", {}))
 
-
-def test_missing_configuration_explains_the_setup(monkeypatch):
-    monkeypatch.delenv("ASSET_MANAGER_TOKEN")
-    with pytest.raises(Exception, match="Admin -> API tokens"):
-        asyncio.run(mcp_server.mcp.call_tool("get_dashboard_stats", {}))
-
-    monkeypatch.delenv("ASSET_MANAGER_URL")
-    with pytest.raises(Exception, match="ASSET_MANAGER_URL is not set"):
-        asyncio.run(mcp_server.mcp.call_tool("get_dashboard_stats", {}))
-
-
-def test_non_json_body_hints_at_a_misconfigured_url(api):
-    api(lambda request: httpx.Response(200, text="<html>login</html>"))
-    with pytest.raises(Exception, match="non-JSON body"):
-        asyncio.run(mcp_server.mcp.call_tool("get_dashboard_stats", {}))
-
-
-def test_console_script_entry_point_is_importable():
-    from asset_manager_mcp.server import main
-
-    assert callable(main)
+def test_disallowed_host_is_still_rejected(mcp_client_factory, admin_token):
+    client = mcp_client_factory(allowed_hosts="assets.example.com")
+    response = rpc(client, "tools/list", token=admin_token, headers={"Host": "evil.example.net"})
+    assert response.status_code == 400

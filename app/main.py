@@ -1,6 +1,6 @@
 import logging
 import sys
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -41,17 +41,25 @@ async def lifespan(app: FastAPI):
             settings.s3_endpoint_url or "(aws default)",
             settings.s3_prefix or "(none)",
         )
-    if settings.environment == "test":
-        # Test fixtures manage their own engine, schema, and seed data.
+    async with AsyncExitStack() as stack:
+        # Set by mount_mcp() when MCP_ENABLED; the streamable-HTTP session
+        # manager needs a task group alive for as long as the endpoint serves.
+        # Read off app.state so a disabled deployment never imports the MCP SDK.
+        session_manager = getattr(app.state, "mcp_session_manager", None)
+        if session_manager is not None:
+            await stack.enter_async_context(session_manager.run())
+
+        if settings.environment == "test":
+            # Test fixtures manage their own engine, schema, and seed data.
+            yield
+            return
+        if not settings.is_production:
+            _dev_bootstrap()
+        with get_session_factory()() as db:
+            seed_defaults(db)
+        start_scheduler()
         yield
-        return
-    if not settings.is_production:
-        _dev_bootstrap()
-    with get_session_factory()() as db:
-        seed_defaults(db)
-    start_scheduler()
-    yield
-    stop_scheduler()
+        stop_scheduler()
 
 
 HEALTHZ_PATH = "/api/v1/healthz"
@@ -101,7 +109,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    allowed_hosts = get_settings().parsed_allowed_hosts()
+    settings = get_settings()
+    allowed_hosts = settings.parsed_allowed_hosts()
     if allowed_hosts:
         # Starlette's TrustedHostMiddleware strips the port from the incoming
         # Host header before matching (host.split(":")[0]), so the configured
@@ -121,6 +130,13 @@ def create_app() -> FastAPI:
     @app.get(HEALTHZ_PATH, include_in_schema=False)
     def healthz() -> dict:
         return {"status": "ok"}
+
+    if settings.mcp_enabled:
+        # Imported here, not at module scope: with MCP_ENABLED off the MCP SDK
+        # is never imported and /mcp simply does not exist (404).
+        from app.mcp_server import mount_mcp
+
+        mount_mcp(app, settings)
 
     return app
 
