@@ -271,7 +271,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.2.0
+docker pull ghcr.io/armtch-dev/asset-manager:1.2.1
 ```
 
 ## Backups (SQLite)
