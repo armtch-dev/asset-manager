@@ -409,9 +409,9 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
 
 
 #: Label sizes -> picker label. "standard" is the original 40mm-wide card;
-#: "compact" targets small rolls (28x15mm, e.g. NIIMBOT M2 28x15/28x14) with
+#: "compact" targets small rolls (30x20mm, e.g. NIIMBOT M2 30x20) with
 #: the QR beside the tag and no org line or centre logo.
-LABEL_SIZES = (("standard", "Standard · 40mm"), ("compact", "Compact · 28×15mm"))
+LABEL_SIZES = (("standard", "Standard · 40mm"), ("compact", "Compact · 30×20mm"))
 DEFAULT_LABEL_SIZE = LABEL_SIZES[0][0]
 
 

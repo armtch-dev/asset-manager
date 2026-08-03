@@ -67,11 +67,11 @@
       color: #333;
     }
     .label.inverted .org { color: #ccc; }
-    /* Compact variant for small rolls (28x15mm): QR beside the tag, no org
-       line and no centre logo — at 13mm the code needs every module it has. */
+    /* Compact variant for small rolls (30x20mm): QR beside the tag, no org
+       line and no centre logo — at 17mm the code needs every module it has. */
     .label.compact {
-      width: 28mm;
-      height: 15mm;
+      width: 30mm;
+      height: 20mm;
       padding: 1mm;
       display: flex;
       align-items: center;
@@ -79,7 +79,7 @@
       text-align: left;
       overflow: hidden;
     }
-    .label.compact .qr-wrap { width: 13mm; flex-shrink: 0; }
+    .label.compact .qr-wrap { width: 17mm; flex-shrink: 0; }
     .label.compact .qr-logo { display: none; }
     .label.compact .tag { margin-top: 0; min-width: 0; font-size: 2.4mm; line-height: 1.25; }
     .label.compact .org { display: none; }
