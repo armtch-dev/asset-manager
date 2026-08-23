@@ -5,7 +5,7 @@ import io
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -97,6 +97,44 @@ def get_spec(entity: str) -> ImportSpec:
     return spec
 
 
+def _build_lookup_maps(db: Session, spec: ImportSpec) -> dict[str, dict[str, int]]:
+    """One ``SELECT id, name`` per lookup table: column -> lowercased name -> id.
+
+    Replaces the old per-cell ``_resolve_lookup`` SELECTs — a max-size asset
+    file with four lookup columns used to cost up to 20,000 queries; this is 4.
+    """
+    maps: dict[str, dict[str, int]] = {}
+    for column, (model, _fk_field) in spec.lookups.items():
+        maps[column] = {
+            name.lower(): item_id for item_id, name in db.execute(select(model.id, model.name))
+        }
+    return maps
+
+
+def _build_duplicate_sets(db: Session, entity: str) -> dict[str, set]:
+    """Existing asset_tag/serial_number/email values as sets (one query each).
+
+    Replaces the per-row duplicate SELECTs — up to 10,000 more queries on a
+    max-size file. Lowercased where the column is matched case-insensitively.
+    """
+    sets: dict[str, set] = {}
+    if entity in ("assets", "people"):
+        sets["asset_tag"] = {
+            tag for (tag,) in db.execute(select(Asset.asset_tag).where(Asset.asset_tag.is_not(None)))
+        }
+        sets["serial_number"] = {
+            serial
+            for (serial,) in db.execute(
+                select(Asset.serial_number).where(Asset.serial_number.is_not(None))
+            )
+        }
+    if entity == "people":
+        sets["email"] = {
+            (email or "").lower() for (email,) in db.execute(select(Person.email))
+        }
+    return sets
+
+
 def template_csv(entity: str) -> str:
     """Header row plus one realistic, importable example row."""
     spec = get_spec(entity)
@@ -105,10 +143,6 @@ def template_csv(entity: str) -> str:
     writer.writerow(spec.columns)
     writer.writerow(spec.example)
     return buffer.getvalue()
-
-
-def _resolve_lookup(db: Session, model, name: str) -> int | None:
-    return db.scalar(select(model.id).where(func.lower(model.name) == name.lower()))
 
 
 def _read_rows(file_bytes: bytes) -> tuple[list[str], list[list[str]]]:
@@ -133,10 +167,12 @@ def _row_error(row: int, field_name: str, message: str) -> dict:
     return {"row": row, "field": field_name, "message": message}
 
 
-def _check_asset_duplicates(db: Session, payload: AssetCreate, row: int, seen: dict) -> list[dict]:
+def _check_asset_duplicates(
+    existing: dict[str, set], payload: AssetCreate, row: int, seen: dict
+) -> list[dict]:
     errors = []
     if payload.asset_tag:
-        if db.scalar(select(Asset.id).where(Asset.asset_tag == payload.asset_tag)) is not None:
+        if payload.asset_tag in existing["asset_tag"]:
             errors.append(
                 _row_error(row, "asset_tag", f"Asset tag {payload.asset_tag!r} is already in use.")
             )
@@ -149,8 +185,7 @@ def _check_asset_duplicates(db: Session, payload: AssetCreate, row: int, seen: d
             )
         seen["asset_tag"].add(payload.asset_tag)
     if payload.serial_number:
-        stmt = select(Asset.id).where(Asset.serial_number == payload.serial_number)
-        if db.scalar(stmt) is not None:
+        if payload.serial_number in existing["serial_number"]:
             errors.append(
                 _row_error(
                     row, "serial_number",
@@ -169,11 +204,11 @@ def _check_asset_duplicates(db: Session, payload: AssetCreate, row: int, seen: d
 
 
 def _check_person_duplicates(
-    db: Session, payload: PersonCreate, row: int, seen: dict
+    existing: dict[str, set], payload: PersonCreate, row: int, seen: dict
 ) -> list[dict]:
     errors = []
     email = payload.email.lower()
-    if db.scalar(select(Person.id).where(func.lower(Person.email) == email)) is not None:
+    if email in existing["email"]:
         errors.append(
             _row_error(row, "email", f"A person with email {payload.email!r} already exists.")
         )
@@ -198,6 +233,10 @@ def parse_and_validate(
     header, raw_rows = _read_rows(file_bytes)
     known = set(spec.columns)
 
+    # Preload everything the per-row pass used to query for (see the builders).
+    lookup_maps = _build_lookup_maps(db, spec)
+    existing = _build_duplicate_sets(db, entity)
+
     payloads: list[BaseModel] = []
     errors: list[dict] = []
     seen: dict[str, set] = {"asset_tag": set(), "serial_number": set(), "email": set()}
@@ -217,8 +256,8 @@ def parse_and_validate(
             if value == "":
                 continue  # empty optional cells -> schema default / NULL
             if column in spec.lookups:
-                model, fk_field = spec.lookups[column]
-                item_id = _resolve_lookup(db, model, value)
+                _model, fk_field = spec.lookups[column]
+                item_id = lookup_maps[column].get(value.lower())
                 if item_id is None:
                     row_errors.append(
                         _row_error(row_number, column, f"Unknown {column} {value!r}.")
@@ -243,9 +282,9 @@ def parse_and_validate(
 
         if payload is not None:
             if entity == "assets":
-                row_errors.extend(_check_asset_duplicates(db, payload, row_number, seen))
+                row_errors.extend(_check_asset_duplicates(existing, payload, row_number, seen))
             elif entity == "people":
-                row_errors.extend(_check_person_duplicates(db, payload, row_number, seen))
+                row_errors.extend(_check_person_duplicates(existing, payload, row_number, seen))
 
         if row_errors:
             errors.extend(row_errors)

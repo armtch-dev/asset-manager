@@ -53,31 +53,31 @@ class FakeS3Client:
         self.objects: dict[str, dict] = {}
         self.calls: list[str] = []
 
-    def put_object(self, Bucket, Key, Body, **extra):  # noqa: N803 - boto3 kwarg names
+    def put_object(self, Bucket, Key, Body, **extra):
         self.calls.append("put_object")
         assert Bucket == BUCKET
         data = Body.read() if hasattr(Body, "read") else Body
         self.objects[Key] = {"body": data, "content_type": extra.get("ContentType")}
         return {}
 
-    def head_bucket(self, Bucket):  # noqa: N803
+    def head_bucket(self, Bucket):
         self.calls.append("head_bucket")
         return {}
 
-    def head_object(self, Bucket, Key):  # noqa: N803
+    def head_object(self, Bucket, Key):
         self.calls.append("head_object")
         if Key not in self.objects:
             raise FakeClientError("404")
         return {"ContentLength": len(self.objects[Key]["body"])}
 
-    def get_object(self, Bucket, Key):  # noqa: N803
+    def get_object(self, Bucket, Key):
         self.calls.append("get_object")
         if Key not in self.objects:
             raise FakeClientError("NoSuchKey")
         stored = self.objects[Key]
         return {"Body": io.BytesIO(stored["body"]), "ContentLength": len(stored["body"])}
 
-    def delete_object(self, Bucket, Key):  # noqa: N803
+    def delete_object(self, Bucket, Key):
         self.calls.append("delete_object")
         self.objects.pop(Key, None)
         return {}
@@ -232,10 +232,9 @@ def test_stage_writes_and_reads_back(backend):
 
 
 def test_stage_discards_partial_write_on_error(backend):
-    with pytest.raises(ValueError):
-        with backend.stage("asset/1/file.pdf") as staged:
-            staged.write(b"partial")
-            raise ValueError("boom")
+    with pytest.raises(ValueError), backend.stage("asset/1/file.pdf") as staged:
+        staged.write(b"partial")
+        raise ValueError("boom")
     assert not backend.exists("asset/1/file.pdf")
 
 
@@ -311,7 +310,7 @@ def test_s3_health_probe_head_buckets_once_and_reports_healthy(s3_storage, inlin
 
 
 def test_s3_health_probe_reports_unreachable(s3_storage, inline_health_probe, monkeypatch):
-    def boom(Bucket):  # noqa: N803
+    def boom(Bucket):
         raise FakeClientError("AccessDenied", status=403)
 
     monkeypatch.setattr(s3_storage.client, "head_bucket", boom)
@@ -337,9 +336,8 @@ def test_failed_upload_marks_storage_unhealthy_immediately(s3_storage):
         raise FakeClientError("SignatureDoesNotMatch", status=403)
 
     s3_storage.client.put_object = boom
-    with pytest.raises(FakeClientError):
-        with s3_storage.stage("asset/1/file.pdf") as staged:
-            staged.write(b"data")
+    with pytest.raises(FakeClientError), s3_storage.stage("asset/1/file.pdf") as staged:
+        staged.write(b"data")
 
     status = get_storage_health()
     assert status["healthy"] is False

@@ -3,6 +3,7 @@ import secrets
 
 from argon2 import PasswordHasher
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -43,4 +44,12 @@ def seed_defaults(db: Session) -> None:
             password,
         )
 
-    db.commit()
+    # With WEB_WORKERS>1 on a fresh volume several workers run this lifespan
+    # step at once; the check-then-insert above is not atomic, so the losers
+    # hit the unique constraints on Category.name / User.email. That is the
+    # race resolving correctly — roll back and let the winner's data stand.
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        logger.info("Seeding already completed by another worker; keeping its data.")

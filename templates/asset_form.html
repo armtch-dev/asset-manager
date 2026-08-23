@@ -14,6 +14,14 @@
 {% block content %}
 <form method="post" action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="mx-auto max-w-3xl space-y-6">
   {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+  {% if warnings %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+    <p class="text-xs font-medium">Review these suggestions before saving:</p>
+    <ul class="mt-1 list-disc pl-5 text-xs">
+      {% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 
   <div class="card p-5">
     <h2 class="mb-4 text-sm font-semibold">Identity</h2>

@@ -26,13 +26,13 @@ import base64
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import OAuthClient, OAuthCode, OAuthToken, User, utcnow
+from app.models import OAuthClient, OAuthCode, OAuthToken, User, as_utc, utcnow
 from app.services.auth import LAST_USED_REFRESH, Actor
 
 #: Everything this authorization server understands. "write" implies "read".
@@ -81,13 +81,6 @@ def _hash(plaintext: str) -> str:
 
 def _secret() -> str:
     return secrets.token_urlsafe(32)
-
-
-def _aware(value: datetime | None) -> datetime | None:
-    """SQLite round-trips timestamps as naive UTC; compare them safely."""
-    if value is None:
-        return None
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 # --------------------------------------------------------------------------- #
@@ -274,7 +267,7 @@ def exchange_code(
         raise OAuthError("invalid_grant", "The authorization code is not valid.")
     if row.used:
         raise OAuthError("invalid_grant", "This authorization code has already been used.")
-    if _aware(row.expires_at) <= utcnow():
+    if as_utc(row.expires_at) <= utcnow():
         raise OAuthError("invalid_grant", "The authorization code has expired; start again.")
     if row.redirect_uri != (redirect_uri or ""):
         raise OAuthError("invalid_grant", "redirect_uri does not match the authorization request.")
@@ -311,7 +304,7 @@ def refresh(db: Session, *, refresh_token: str, client_id: str | None = None) ->
             "This refresh token was already used. The whole authorization has been "
             "revoked; sign in again to reconnect.",
         )
-    if _aware(row.refresh_expires_at) <= utcnow():
+    if as_utc(row.refresh_expires_at) <= utcnow():
         raise OAuthError("invalid_grant", "The refresh token has expired; sign in again.")
 
     row.revoked_at = utcnow()
@@ -339,13 +332,13 @@ def resolve_access_token(db: Session, plaintext: str) -> tuple[OAuthToken, User]
     )
     if row is None or row.revoked_at is not None:
         return None
-    if _aware(row.access_expires_at) <= utcnow():
+    if as_utc(row.access_expires_at) <= utcnow():
         return None
     user = db.get(User, row.user_id)
     if user is None or not user.is_active:
         return None
 
-    last_used = _aware(row.last_used_at)
+    last_used = as_utc(row.last_used_at)
     now = utcnow()
     if last_used is None or now - last_used > LAST_USED_REFRESH:
         row.last_used_at = now
@@ -462,7 +455,7 @@ def list_grants(db: Session) -> list[Grant]:
     now = utcnow()
     for token, client, user in rows:
         key = (client.id, user.id)
-        live = token.revoked_at is None and _aware(token.refresh_expires_at) > now
+        live = token.revoked_at is None and as_utc(token.refresh_expires_at) > now
         grant = grants.get(key)
         if grant is None:
             grants[key] = Grant(

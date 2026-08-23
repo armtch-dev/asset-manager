@@ -1,10 +1,10 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from tests.helpers import create_asset, create_license, create_person
 
 
 def test_stats_shape_and_counts(admin_client):
-    today = date.today()
+    today = datetime.now(UTC).date()
     create_asset(admin_client, name="Stocked")
     create_asset(admin_client, name="Broken", status="in_repair")
     create_asset(admin_client, name="Aging", warranty_expires=str(today + timedelta(days=30)))
@@ -51,7 +51,7 @@ def test_retired_counted_but_not_disposed(admin_client):
 
 
 def test_end_of_life_by_year_buckets_and_overdue(admin_client):
-    this_year = date.today().year
+    this_year = datetime.now(UTC).date().year
     create_asset(admin_client, name="ThisYear", end_of_life_date=str(date(this_year, 6, 15)))
     create_asset(
         admin_client, name="PlusFour", end_of_life_date=str(date(this_year + 4, 3, 1))
@@ -80,9 +80,9 @@ def test_end_of_life_by_year_buckets_and_overdue(admin_client):
 
 
 def test_lifecycle_ended_assets_excluded_from_eol_and_expiry_stats(admin_client):
-    this_year = date.today().year
+    this_year = datetime.now(UTC).date().year
     past = str(date(this_year - 1, 6, 1))
-    soon = str(date.today())
+    soon = str(datetime.now(UTC).date())
     # Retired/disposed assets never contribute to attention numbers.
     retired = create_asset(
         admin_client, name="RetiredPastEol", end_of_life_date=past, warranty_expires=soon

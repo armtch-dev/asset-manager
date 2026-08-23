@@ -92,7 +92,7 @@ class Storage:
 
     def check_health(self) -> None:
         """Cheap reachability probe. Raises when the backend is unusable."""
-        return None
+        return
 
 
 class LocalStorage(Storage):
@@ -145,11 +145,18 @@ class LocalStorage(Storage):
         filename: str | None = None,
         disposition: str = "inline",
     ) -> Response:
+        path = self.path_for(key)
+        # Stat before FileResponse so a missing file surfaces as the same
+        # FileNotFoundError the S3 backend raises for a missing key — one
+        # exception shape for the app-wide 404 handler. (Starlette's own
+        # missing-file RuntimeError is not convertible.)
+        if not path.is_file():
+            raise FileNotFoundError(path)
         kwargs: dict[str, Any] = {"media_type": media_type}
         if filename is not None:
             kwargs["filename"] = filename
             kwargs["content_disposition_type"] = disposition
-        return FileResponse(self.path_for(key), **kwargs)
+        return FileResponse(path, **kwargs)
 
 
 def _is_missing(exc: Exception) -> bool:

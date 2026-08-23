@@ -11,11 +11,13 @@ import base64
 import hashlib
 import json
 import re
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
+import httpx
 from cryptography.fernet import Fernet
 
 from app.config import get_settings
@@ -125,7 +127,7 @@ def parse_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
     if parsed.tzinfo is None:
@@ -142,6 +144,42 @@ def bytes_to_gb(value: object) -> float | None:
     if number <= 0:
         return None
     return round(number / 1024**3, 1)
+
+
+# --- Shared HTTP retry/backoff --------------------------------------------------
+
+#: Statuses worth a bounded retry: rate limits and transient server errors.
+RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
+RETRY_ATTEMPTS = 3  # total attempts including the first
+RETRY_BACKOFF_SECONDS = 1.0
+MAX_RETRY_DELAY_SECONDS = 10.0
+
+
+def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    """Sleep time before retry `attempt` (1-based): Retry-After wins, else exp backoff."""
+    retry_after = response.headers.get("Retry-After")
+    try:
+        return min(float(retry_after), MAX_RETRY_DELAY_SECONDS)
+    except (TypeError, ValueError):
+        return min(RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
+
+
+def get_with_retry(client: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+    """``client.get`` with bounded exponential-backoff retries on 429/5xx.
+
+    Providers are bursty under sync sweeps, and a single transient 5xx used to
+    fail a whole run while a 429 masqueraded as "endpoint disabled". Retrying
+    transparently keeps connector code unchanged; non-retryable statuses (200,
+    401/403/404, ...) return immediately so the existing degrade paths behave
+    exactly as before. ``Retry-After`` seconds (capped) are honored when sent.
+    """
+    response = client.get(url, **kwargs)  # type: ignore[arg-type]
+    for attempt in range(1, RETRY_ATTEMPTS):
+        if response.status_code not in RETRYABLE_STATUSES:
+            break
+        time.sleep(_retry_delay(response, attempt))
+        response = client.get(url, **kwargs)  # type: ignore[arg-type]
+    return response
 
 
 # --- Settings encryption (Fernet keyed off the app SECRET_KEY) ---------------

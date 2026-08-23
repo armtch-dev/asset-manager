@@ -3,13 +3,13 @@ import io
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
 from app.models import Asset, Assignment, License, Person
 from app.services.assets import _assets_query
-from app.services.people import _people_query
+from app.services.people import _people_query, assigned_counts
 
 ASSET_COLUMNS = (
     "asset_tag", "name", "category", "status", "condition", "brand", "model",
@@ -199,22 +199,12 @@ def assets_csv(
         yield _csv_line([_ASSET_FIELDS[field](asset) for field in fields])
 
 
-def _assigned_counts(db: Session) -> dict[int, int]:
-    """Open (unreturned) assignment count per person, in one grouped query."""
-    rows = db.execute(
-        select(Assignment.person_id, func.count(Assignment.id))
-        .where(Assignment.returned_at.is_(None))
-        .group_by(Assignment.person_id)
-    ).all()
-    return dict(rows)
-
-
 def people_csv(
     db: Session, filters: dict | None = None, columns: Sequence[Column] | None = None
 ) -> Iterator[str]:
     fields = _fields_for(columns, PERSON_COLUMNS)
     yield _csv_line(fields)
-    counts = _assigned_counts(db) if "assets_assigned" in fields else {}
+    counts = assigned_counts(db) if "assets_assigned" in fields else {}
     stmt = (
         _people_query(db, filters or {})
         .options(selectinload(Person.location))

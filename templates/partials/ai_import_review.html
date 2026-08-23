@@ -1,0 +1,110 @@
+{% from "partials/_macros.html" import icon, error_banner, field_error %}
+{# AI-proposed asset record, editable inside the modal. Posts to
+   /assets/ai-import/save which runs the normal create validation; success
+   redirects to the new asset's detail page via HX-Redirect. #}
+{% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
+{% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
+     x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
+     @click.self="document.getElementById('modal').innerHTML = ''">
+  <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+    <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Review AI draft</h2>
+      <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+    <form hx-post="/assets/ai-import/save" hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
+      {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+      {% if warnings %}
+      <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+        <p class="font-medium">Some suggestions were adjusted:</p>
+        <ul class="mt-1 list-disc pl-4">
+          {% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label for="ai-name" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Name <span class="text-red-500">*</span></label>
+          <input id="ai-name" name="name" required value="{{ val('name') }}" class="input" placeholder="MacBook Pro 14&quot;">
+          {{ field_error(errors, 'name') }}
+        </div>
+        <div>
+          <label for="ai-category_id" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Category <span class="text-red-500">*</span></label>
+          <select id="ai-category_id" name="category_id" required class="input">
+            <option value="">Choose a category…</option>
+            {% for cat in categories %}
+            <option value="{{ cat.id }}" {{ sel('category_id', cat.id) }}>{{ cat.name }}</option>
+            {% endfor %}
+          </select>
+          {{ field_error(errors, 'category_id') }}
+        </div>
+        <div>
+          <label for="ai-asset_tag" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Asset tag</label>
+          <input id="ai-asset_tag" name="asset_tag" value="{{ val('asset_tag') }}" class="input font-mono" placeholder="Auto-generated if left empty">
+          {{ field_error(errors, 'asset_tag') }}
+        </div>
+        <div>
+          <label for="ai-serial_number" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Serial number</label>
+          <input id="ai-serial_number" name="serial_number" value="{{ val('serial_number') }}" class="input font-mono">
+          {{ field_error(errors, 'serial_number') }}
+        </div>
+        <div>
+          <label for="ai-brand" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Brand</label>
+          <input id="ai-brand" name="brand" value="{{ val('brand') }}" class="input">
+        </div>
+        <div>
+          <label for="ai-model" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Model</label>
+          <input id="ai-model" name="model" value="{{ val('model') }}" class="input">
+        </div>
+        <div>
+          <label for="ai-condition" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Condition</label>
+          <select id="ai-condition" name="condition" class="input">
+            <option value="">No condition</option>
+            {% for c in ASSET_CONDITIONS %}
+            <option value="{{ c }}" {{ sel('condition', c) }}>{{ c | humanize }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="ai-purchase_date" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Purchase date</label>
+          <input id="ai-purchase_date" name="purchase_date" type="date" value="{{ val('purchase_date') }}" class="input">
+          {{ field_error(errors, 'purchase_date') }}
+        </div>
+        <div>
+          <label for="ai-cost" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Cost</label>
+          <input id="ai-cost" name="cost" type="number" step="0.01" min="0" value="{{ val('cost') }}" class="input">
+          {{ field_error(errors, 'cost') }}
+        </div>
+        <div>
+          <label for="ai-currency" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Currency</label>
+          <input id="ai-currency" name="currency" value="{{ val('currency') }}" maxlength="3" class="input uppercase" placeholder="USD">
+          {{ field_error(errors, 'currency') }}
+        </div>
+        <div>
+          <label for="ai-vendor_id" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Vendor</label>
+          <select id="ai-vendor_id" name="vendor_id" class="input">
+            <option value="">No vendor</option>
+            {% for v in vendors %}
+            <option value="{{ v.id }}" {{ sel('vendor_id', v.id) }}>{{ v.name }}</option>
+            {% endfor %}
+          </select>
+          {{ field_error(errors, 'vendor_id') }}
+        </div>
+      </div>
+      <div>
+        <label for="ai-notes" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Notes</label>
+        <textarea id="ai-notes" name="notes" rows="2" class="input">{{ val('notes') }}</textarea>
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-1">
+        <button type="button" class="btn-secondary" hx-get="/assets/ai-import" hx-target="#modal" hx-swap="innerHTML">&larr; Back</button>
+        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
+        <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Create asset</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -26,18 +26,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from pathlib import Path
 
 import httpx
 
 from app.config import get_settings
+from app.version import app_version
 
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 12 * 60 * 60  # 12h
 FETCH_TIMEOUT = 5.0
-
-_BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 _lock = threading.Lock()
 _cache: dict = {"latest": None, "state": "unknown", "checked_at": 0.0, "refreshing": False}
@@ -45,8 +43,7 @@ _warned = False
 
 
 def _current_version() -> str:
-    version_file = _BASE_DIR / "VERSION"
-    return version_file.read_text().strip() if version_file.exists() else "0.0.0"
+    return app_version()
 
 
 def _parse_version(tag: str | None) -> tuple[int, ...] | None:
@@ -121,7 +118,7 @@ def _refresh() -> None:
                 if _cache["latest"] is not None
                 else "unknown"
             )
-    except Exception:  # noqa: BLE001 - a background refresh must never crash the app
+    except Exception:
         logger.exception("Update check refresh failed")
     finally:
         with _lock:

@@ -11,17 +11,21 @@ from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
 from qrcode.image.styles.moduledrawers import svg as svg_drawers
 from qrcode.image.styles.moduledrawers.base import QRModuleDrawer
+from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.config import get_settings
 from app.constants import SOURCES
 from app.errors import problem
 from app.models import Category, Company, Location, Person, Vendor
 from app.schemas.assets import AssetCreate, AssetUpdate
+from app.schemas.warranty import WarrantyApply
+from app.services import ai as ai_service
 from app.services import assets as service
 from app.services import attachments as attachments_service
 from app.services import branding, lookups, reports
+from app.services import warranty as warranty_service
 from app.services.export import ASSET_TABLE_COLUMNS, default_visibility
-from app.services.people import list_people
 from app.services.sync import provider_label
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
@@ -40,8 +44,9 @@ class _InvertedSvgPathImage(qrcode.image.svg.SvgPathImage):
     ``QR_PATH_STYLE`` changes — subclassing keeps that a one-key override
     instead of a string rewrite of the factory's output.
     """
-
-    QR_PATH_STYLE = {**qrcode.image.svg.SvgPathImage.QR_PATH_STYLE, "fill": "#ffffff"}
+    # A deliberate class-level override of the parent's dict, not a mutable
+    # default for instances of this class.
+    QR_PATH_STYLE = {**qrcode.image.svg.SvgPathImage.QR_PATH_STYLE, "fill": "#ffffff"}  # noqa: RUF012
 
 
 #: Label dot styles -> a factory for the qrcode module drawer that renders them
@@ -323,6 +328,7 @@ def _form_page(
     asset=None,
     values: dict | None = None,
     errors: dict | None = None,
+    warnings: list[str] | None = None,
     status_code: int = 200,
 ) -> Response:
     if values is None:
@@ -338,10 +344,95 @@ def _form_page(
             "asset": asset,
             "values": values,
             "errors": errors or {},
+            "warnings": warnings or [],
             **_select_options(db),
         },
         status_code=status_code,
     )
+
+
+# --- AI import helper -------------------------------------------------------------
+
+
+def _ai_modal(
+    request: Request, user, *, error: str | None = None, status_code: int = 200
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "partials/ai_import_modal.html",
+        {"user": user, "error": error, "ai_configured": ai_service.is_configured()},
+        status_code=status_code,
+    )
+
+
+def _ai_review(
+    request: Request,
+    db: DbSession,
+    user,
+    values: dict,
+    warnings: list[str],
+    *,
+    errors: dict | None = None,
+    status_code: int = 200,
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "partials/ai_import_review.html",
+        {
+            "user": user,
+            "values": values,
+            "warnings": warnings,
+            "errors": errors or {},
+            **_select_options(db),
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/ai-import")
+def ai_import_modal(request: Request, user: WebAdmin) -> Response:
+    return _ai_modal(request, user)
+
+
+@router.post("/ai-import")
+async def ai_import_submit(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    """Generate an asset proposal from pasted text and open the editable review
+    form inside the modal. Nothing is saved until the review form is submitted
+    through its own save endpoint (normal create validation, audit, webhooks)."""
+    form = await request.form()
+    text = str(form.get("text", "")).strip()
+    if not text:
+        return _ai_modal(request, user, error="Paste some text first.", status_code=422)
+    try:
+        proposal, warnings = ai_service.asset_import_proposal(db, text, actor_for(user))
+    except HTTPException as exc:
+        return _ai_modal(request, user, error=str(exc.detail), status_code=exc.status_code)
+    if not proposal:
+        return _ai_modal(
+            request,
+            user,
+            error="No asset fields could be extracted from that text. "
+                  "Try pasting more context (brand, model, serial, dates).",
+            status_code=422,
+        )
+    return _ai_review(request, db, user, proposal, warnings)
+
+
+@router.post("/ai-import/save")
+async def ai_import_save(request: Request, db: DbSession, user: WebAdmin) -> Response:
+    form = await request.form()
+    data = form_to_dict(form, drop_empty=True)
+    payload, errors = validate(AssetCreate, data)
+    if payload is None:
+        return _ai_review(request, db, user, data, [], errors=errors, status_code=422)
+    try:
+        asset = service.create_asset(db, payload, actor_for(user))
+    except HTTPException as exc:
+        return _ai_review(
+            request, db, user, data, [],
+            errors={"__all__": str(exc.detail)}, status_code=exc.status_code,
+        )
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset.id}"})
 
 
 @router.get("/new")
@@ -403,7 +494,7 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
             # Only meaningful for connector-synced assets; the template hides the
             # assignment-sync control entirely when the source is "manual".
             "provider_label": provider_label(asset.source),
-            **_history_context(db, asset_id),
+            **_history_context(db, asset_id, asset=asset),
         },
     )
 
@@ -479,6 +570,86 @@ def asset_dismiss_report(
     return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
 
 
+# --- Warranty lookup ---------------------------------------------------------------
+
+
+@router.post("/{asset_id}/warranty/lookup")
+def warranty_lookup(request: Request, db: DbSession, user: WebUser, asset_id: int) -> Response:
+    """Proposal only — never writes. Renders into the system tab's #warranty-panel."""
+    try:
+        proposal = warranty_service.lookup_asset_warranty(db, asset_id)
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return templates.TemplateResponse(
+        request,
+        "partials/warranty_proposal.html",
+        {"user": user, "asset_id": asset_id, "proposal": proposal},
+    )
+
+
+@router.get("/{asset_id}/warranty/paste")
+def warranty_paste_modal(
+    request: Request, db: DbSession, user: WebUser, asset_id: int
+) -> Response:
+    service.get_asset(db, asset_id)  # 404s for unknown/deleted assets
+    return templates.TemplateResponse(
+        request,
+        "partials/warranty_paste_modal.html",
+        {"user": user, "asset_id": asset_id, "error": None},
+    )
+
+
+@router.post("/{asset_id}/warranty/paste")
+async def warranty_paste_submit(
+    request: Request, db: DbSession, user: WebUser, asset_id: int
+) -> Response:
+    """LLM date extraction from pasted vendor text; renders the same proposal card."""
+    form = await request.form()
+    text = str(form.get("text", "")).strip()
+    if not text:
+        return templates.TemplateResponse(
+            request,
+            "partials/warranty_paste_modal.html",
+            {"user": user, "asset_id": asset_id, "error": "Paste some text first."},
+            status_code=422,
+        )
+    try:
+        proposal = ai_service.warranty_extract(text)
+    except HTTPException as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/warranty_paste_modal.html",
+            {"user": user, "asset_id": asset_id, "error": str(exc.detail)},
+            status_code=exc.status_code,
+        )
+    return templates.TemplateResponse(
+        request,
+        "partials/warranty_proposal.html",
+        {"user": user, "asset_id": asset_id, "proposal": proposal},
+    )
+
+
+@router.post("/{asset_id}/warranty/apply")
+async def warranty_apply_submit(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int
+) -> Response:
+    """The explicit confirm: writes only the fields present in the form."""
+    form = await request.form()
+    data = form_to_dict(form, drop_empty=True)
+    payload, errors = validate(WarrantyApply, data)
+    if payload is None:
+        return _action_error(
+            request, HTTPException(422, "; ".join(
+                f"{field}: {'; '.join(messages)}" for field, messages in errors.items()
+            ))
+        )
+    try:
+        warranty_service.apply_warranty(db, asset_id, payload, actor_for(user))
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
 @router.get("/{asset_id}/edit")
 def asset_edit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
     asset = service.get_asset(db, asset_id)
@@ -506,8 +677,8 @@ async def asset_update(request: Request, db: DbSession, user: WebAdmin, asset_id
 # --- Detail tabs -----------------------------------------------------------------
 
 
-def _history_context(db: DbSession, asset_id: int) -> dict:
-    assignments, audit = service.asset_history(db, asset_id)
+def _history_context(db: DbSession, asset_id: int, *, asset=None) -> dict:
+    assignments, audit = service.asset_history(db, asset_id, asset=asset)
     return {"tab": "history", "assignments": assignments, "audit": audit}
 
 
@@ -530,7 +701,7 @@ def asset_tab(
         tab = "history"
     context: dict = {"user": user, "asset": asset, "tab": tab}
     if tab == "history":
-        context.update(_history_context(db, asset_id))
+        context.update(_history_context(db, asset_id, asset=asset))
     elif tab == "attachments":
         context.update(_attachments_context(db, asset_id))
     return templates.TemplateResponse(request, f"partials/asset_tab_{tab}.html", context)
@@ -540,8 +711,22 @@ def asset_tab(
 
 
 def _active_people(db: DbSession) -> list[Person]:
-    people, _ = list_people(db, per_page=1000, is_active=True)
-    return people
+    """Lean active-person list for the assign/bulk-assign selects.
+
+    Only the three columns the select renders are loaded (no location eager
+    load, no COUNT subquery) and the ordering matches list_people. The 1000-row
+    cap bounds the DOM size of the assign modal; it matches the previous
+    per_page=1000 truncation.
+    """
+    return list(
+        db.scalars(
+            select(Person)
+            .options(load_only(Person.id, Person.full_name, Person.email))
+            .where(Person.is_active.is_(True))
+            .order_by(Person.full_name.asc())
+            .limit(1000)
+        ).all()
+    )
 
 
 @router.get("/{asset_id}/assign")

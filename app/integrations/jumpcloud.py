@@ -53,6 +53,7 @@ from app.integrations.base import (
     ExternalDevice,
     ExternalUser,
     bytes_to_gb,
+    get_with_retry,
     guess_category,
     looks_like_mac,
     parse_datetime,
@@ -326,7 +327,8 @@ class JumpCloudConnector:
         with self._http() as client:
             skip = 0
             while True:
-                response = client.get(
+                response = get_with_retry(
+                    client,
                     path,
                     params={"limit": PAGE_SIZE, "skip": skip},
                     headers=self._headers(settings),
@@ -350,19 +352,32 @@ class JumpCloudConnector:
         """Page through a v2 list endpoint that returns a bare JSON array.
 
         There is no ``totalCount``; a page shorter than ``PAGE_SIZE`` ends the
-        sweep. 401/402/403/404 (endpoint disabled, unlicensed or forbidden)
-        degrades to an empty list and queues ``denied_warning`` for the sync run
-        log (deduplicated).
+        sweep. 429/5xx get bounded retries (``get_with_retry``); a 429 that
+        survives them degrades to the partial rows collected so far with a
+        rate-limit warning (NOT the "endpoint disabled" warning — the two mean
+        very different things). 401/402/403/404 (endpoint disabled, unlicensed
+        or forbidden) degrades to an empty list and queues ``denied_warning``
+        for the sync run log (deduplicated).
         """
         rows: list[dict] = []
         skip = 0
         while True:
-            response = client.get(
+            response = get_with_retry(
+                client,
                 path,
                 params={**(params or {}), "limit": PAGE_SIZE, "skip": skip},
                 headers=self._headers(settings),
             )
-            # Enrichment endpoints must never fail the whole sync: any 4xx
+            if response.status_code == 429:
+                warning = (
+                    f"{path} rate limited (HTTP 429) — enrichment truncated; "
+                    "the next scheduled run will pick up the rest."
+                )
+                if warning not in self.last_warnings:
+                    logger.warning("JumpCloud %s", warning)
+                    self.last_warnings.append(warning)
+                return rows
+            # Enrichment endpoints must never fail the whole sync: any other 4xx
             # (denied, unlicensed, 406 content negotiation, ...) degrades to
             # base-payload data with a warning in the run log.
             if 400 <= response.status_code < 500:
@@ -526,9 +541,12 @@ class JumpCloudConnector:
                 user_ids: list[str] = []
                 for row in rows:
                     target = row.get("to") or {}
-                    if target.get("type") == "user" and target.get("id"):
-                        if target["id"] not in user_ids:
-                            user_ids.append(target["id"])
+                    if (
+                        target.get("type") == "user"
+                        and target.get("id")
+                        and target["id"] not in user_ids
+                    ):
+                        user_ids.append(target["id"])
                 if len(user_ids) == 1:
                     bindings[item["_id"]] = user_ids[0]
                 elif user_ids:

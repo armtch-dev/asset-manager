@@ -20,7 +20,9 @@ from app.schemas.assets import (
     Source,
 )
 from app.schemas.common import AuditEntryRead, Page
+from app.schemas.warranty import WarrantyApply, WarrantyProposal
 from app.services import assets as service
+from app.services import warranty as warranty_service
 
 router = APIRouter()
 
@@ -155,6 +157,22 @@ def set_assignment_sync(
     connector binding; mirrors the Detach/Re-attach control on the detail page."""
     return AssetRead.from_model(
         service.set_assignment_sync_ignored(db, asset_id, payload.ignored, actor)
+    )
+
+
+@router.post("/{asset_id}/warranty/lookup", response_model=WarrantyProposal)
+def warranty_lookup(asset_id: int, db: DbSession, actor: CurrentActor) -> WarrantyProposal:
+    """Vendor/serial warranty proposal for one asset. Reads only — apply it
+    with the companion endpoint after the user confirms."""
+    return WarrantyProposal.model_validate(warranty_service.lookup_asset_warranty(db, asset_id))
+
+
+@router.post("/{asset_id}/warranty/apply", response_model=AssetRead)
+def warranty_apply(
+    asset_id: int, payload: WarrantyApply, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    return AssetRead.from_model(
+        warranty_service.apply_warranty(db, asset_id, payload, actor)
     )
 
 

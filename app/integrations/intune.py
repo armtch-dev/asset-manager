@@ -18,6 +18,7 @@ from app.integrations.base import (
     ExternalDevice,
     ExternalUser,
     bytes_to_gb,
+    get_with_retry,
     guess_category,
     parse_datetime,
 )
@@ -28,14 +29,29 @@ SCOPES = ["https://graph.microsoft.com/.default"]
 USERS_SELECT = "id,displayName,mail,department,accountEnabled"
 TIMEOUT = 30.0
 
+#: MSAL application instances keyed by (tenant_id, client_id, client_secret).
+#: ``ConfidentialClientApplication`` holds the in-memory token cache, so
+#: building a fresh app per call discarded it and forced a full OAuth token
+#: round trip on every paginated endpoint (2+ per sync). Reusing one app per
+#: settings tuple lets MSAL silently refresh an unexpired token.
+_msal_apps: dict[tuple[str, str, str], msal.ConfidentialClientApplication] = {}
+
 
 def acquire_token(settings: dict) -> str:
-    """Get an app-only Graph token via MSAL client-credentials."""
-    app = msal.ConfidentialClientApplication(
+    """Get an app-only Graph token via MSAL client-credentials (cached app)."""
+    key = (
         settings.get("client_id", ""),
-        authority=AUTHORITY.format(tenant_id=settings.get("tenant_id", "")),
-        client_credential=settings.get("client_secret", ""),
+        settings.get("tenant_id", ""),
+        settings.get("client_secret", ""),
     )
+    app = _msal_apps.get(key)
+    if app is None:
+        app = msal.ConfidentialClientApplication(
+            settings.get("client_id", ""),
+            authority=AUTHORITY.format(tenant_id=settings.get("tenant_id", "")),
+            client_credential=settings.get("client_secret", ""),
+        )
+        _msal_apps[key] = app
     result = app.acquire_token_for_client(scopes=SCOPES)
     if "access_token" not in result:
         raise RuntimeError(
@@ -112,7 +128,7 @@ class IntuneConnector:
         with self._http() as client:
             next_url: str | None = url
             while next_url:
-                response = client.get(next_url, headers=headers)
+                response = get_with_retry(client, next_url, headers=headers)
                 response.raise_for_status()
                 payload = response.json()
                 yield from payload.get("value") or []

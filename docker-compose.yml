@@ -63,6 +63,25 @@ services:
       # S3_REGION: us-west-004
       # S3_PREFIX: asset-manager
       #
+      # AI features (AI import helper, warranty-text extraction) talk to any
+      # OpenAI-compatible chat API — OpenRouter, OpenAI, Ollama, vLLM, ...
+      # Off by default; when enabled, BASE_URL and MODEL are required, the key
+      # may stay empty for providers without auth (e.g. a local Ollama).
+      # Text you submit is sent to this provider — see the README for the
+      # privacy note.
+      # AI_ENABLED: "true"
+      # AI_BASE_URL: https://openrouter.ai/api/v1
+      # AI_API_KEY: sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxx
+      # AI_MODEL: openrouter/anthropic/claude-sonnet-4
+      # AI_TIMEOUT_SECONDS: "60"
+      # AI_MAX_INPUT_CHARS: "20000"
+      # AI_MAX_TOKENS: "1024"
+      #
+      # Dell warranty lookup (TechDirect). Optional; both must be set together
+      # or Dell lookups report "not configured" instead of failing.
+      # DELL_API_CLIENT_ID: xxxxxxxxxxxxxxxxxxxxxxxx
+      # DELL_API_CLIENT_SECRET: xxxxxxxxxxxxxxxxxxxxxxxx
+      #
       # To use Postgres instead of the default SQLite, uncomment the postgres
       # service below and this line:
       # DATABASE_URL: postgresql+psycopg://assets:assets@db:5432/assets

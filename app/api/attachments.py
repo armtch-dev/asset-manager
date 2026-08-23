@@ -57,11 +57,12 @@ def list_license_attachments(
 
 # Both routes serve through the app (local file or proxied object stream) so
 # access stays behind the same auth check and the bucket can remain private.
+# A missing object raises FileNotFoundError from either backend (LocalStorage
+# FileResponse stats the path; S3Storage.get_object raises it for a 404), which
+# the app-wide handler turns into a 404 problem — no extra round trip here.
 def _serve_stored_file(attachment_id: int, db: DbSession, *, disposition: str) -> Response:
     attachment = service.get_attachment(db, attachment_id)
     storage = get_storage()
-    if not storage.exists(attachment.stored_path):
-        problem(404, f"Stored file for attachment {attachment_id} is missing.")
     return storage.response(
         attachment.stored_path,
         media_type=attachment.content_type,
@@ -90,10 +91,7 @@ def attachment_thumbnail(attachment_id: int, db: DbSession, actor: CurrentActor)
     attachment = service.get_attachment(db, attachment_id)
     if attachment.thumbnail_path is None:
         problem(404, f"Attachment {attachment_id} has no thumbnail.")
-    storage = get_storage()
-    if not storage.exists(attachment.thumbnail_path):
-        problem(404, f"Thumbnail for attachment {attachment_id} is missing.")
-    return storage.response(attachment.thumbnail_path, media_type="image/webp")
+    return get_storage().response(attachment.thumbnail_path, media_type="image/webp")
 
 
 @router.delete("/attachments/{attachment_id}", status_code=204)

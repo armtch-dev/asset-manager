@@ -14,13 +14,13 @@ os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="asset-manager-test-")
 # flips it on per-test to exercise the enabled code paths.
 os.environ.setdefault("UPDATE_CHECK", "false")
 
-from sqlalchemy import func, select  # noqa: E402
+from sqlalchemy import func, select
 
-from app.db import build_engine, get_db  # noqa: E402
-from app.main import app  # noqa: E402
-from app.models import ApiToken, Base, User  # noqa: E402
-from app.seed import seed_defaults  # noqa: E402
-from app.services.auth import hash_password  # noqa: E402
+from app.db import build_engine, get_db
+from app.main import app
+from app.models import ApiToken, Base, User
+from app.seed import seed_defaults
+from app.services.auth import hash_password
 
 ADMIN_EMAIL = "admin@test.local"
 ADMIN_PASSWORD = "admin-test-password"
@@ -58,6 +58,12 @@ def db(engine):
         for table in reversed(Base.metadata.sorted_tables):
             conn.execute(table.delete())
         conn.commit()
+    # The lookup-list cache (app/services/lookups) is process-global with a
+    # 60s TTL; without a reset, a previous test's cached list would leak into
+    # the next test's expectations after the wipe above.
+    from app.services.lookups import invalidate_cache
+
+    invalidate_cache()
 
 
 @pytest.fixture()

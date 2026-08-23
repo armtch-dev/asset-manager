@@ -268,8 +268,8 @@ def test_jumpcloud_insights_denied_degrades_to_base_fields_with_warning():
 
     warnings = connector.pop_warnings()
     assert warnings == [
-        "System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
-        "Enable System Insights in JumpCloud."
+        ("System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
+        "Enable System Insights in JumpCloud.")
     ]
     assert connector.pop_warnings() == []  # drained by the first read
 
@@ -344,8 +344,8 @@ def test_jumpcloud_bindings_denied_degrades_with_warning_and_stops_sweep():
     assert devices["jc-sys-001"].assigned_user_external_id == "jc-user-001"
     assert devices["jc-sys-002"].assigned_user_external_id is None
     assert connector.pop_warnings() == [
-        "Device-user bindings unavailable (HTTP 403) — assignments not synced. "
-        "Grant the API key read access to system-user associations in JumpCloud."
+        ("Device-user bindings unavailable (HTTP 403) — assignments not synced. "
+        "Grant the API key read access to system-user associations in JumpCloud.")
     ]
     # The sweep stops on the first denial instead of collecting one 403 per system.
     assert len(binding_calls) == 1
@@ -500,8 +500,8 @@ def test_jumpcloud_apple_mdm_enrichment(monkeypatch):
     # The only warning is the MDM-only info line, exactly once, counting the
     # agentless Mac but NOT the iPhones/iPads (which can never run the agent).
     assert connector.pop_warnings() == [
-        "1 device(s) are MDM-only (no JumpCloud agent) — "
-        "CPU/memory unavailable; install the agent for full hardware data"
+        ("1 device(s) are MDM-only (no JumpCloud agent) — "
+        "CPU/memory unavailable; install the agent for full hardware data")
     ]
 
     # Live-evidence case: an MDM-enrolled MacBook Air (M4, 2025) without the
@@ -578,11 +578,11 @@ def test_jumpcloud_apple_mdm_denied_degrades_with_warning(status):
     assert mac.cpu is None
 
     assert connector.pop_warnings() == [
-        f"Apple MDM device details unavailable (HTTP {status}) — "
+        (f"Apple MDM device details unavailable (HTTP {status}) — "
         "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
-        "Grant the API key MDM read access in JumpCloud.",
-        "1 device(s) are MDM-only (no JumpCloud agent) — "
-        "CPU/memory unavailable; install the agent for full hardware data",
+        "Grant the API key MDM read access in JumpCloud."),
+        ("1 device(s) are MDM-only (no JumpCloud agent) — "
+        "CPU/memory unavailable; install the agent for full hardware data"),
     ]
 
 
@@ -710,36 +710,36 @@ def integration(db, fake_connector):
 
 
 def make_device(**overrides) -> ExternalDevice:
-    data = dict(
-        external_id="dev-1",
-        serial_number="SN-001",
-        name="test-laptop",
-        hostname="test-laptop.local",
-        os="macOS",
-        os_version="14.5",
-        cpu="Apple M3",
-        memory_gb=16.0,
-        storage_gb=512.0,
-        mac_addresses=["aa:bb:cc:dd:ee:ff"],
-        agent_version="1.0.0",
-        last_contact_at=datetime(2026, 7, 1, 12, 0, tzinfo=UTC),
-        model="MacBook Air",
-        brand="Apple",
-        category_hint="Laptop",
-        raw={"id": "dev-1"},
-    )
+    data = {
+        "external_id": "dev-1",
+        "serial_number": "SN-001",
+        "name": "test-laptop",
+        "hostname": "test-laptop.local",
+        "os": "macOS",
+        "os_version": "14.5",
+        "cpu": "Apple M3",
+        "memory_gb": 16.0,
+        "storage_gb": 512.0,
+        "mac_addresses": ["aa:bb:cc:dd:ee:ff"],
+        "agent_version": "1.0.0",
+        "last_contact_at": datetime(2026, 7, 1, 12, 0, tzinfo=UTC),
+        "model": "MacBook Air",
+        "brand": "Apple",
+        "category_hint": "Laptop",
+        "raw": {"id": "dev-1"},
+    }
     data.update(overrides)
     return ExternalDevice(**data)
 
 
 def make_user(**overrides) -> ExternalUser:
-    data = dict(
-        external_id="u-1",
-        full_name="Ada Lovelace",
-        email="ada@example.com",
-        department="Engineering",
-        is_active=True,
-    )
+    data = {
+        "external_id": "u-1",
+        "full_name": "Ada Lovelace",
+        "email": "ada@example.com",
+        "department": "Engineering",
+        "is_active": True,
+    }
     data.update(overrides)
     return ExternalUser(**data)
 
@@ -939,8 +939,8 @@ def test_missing_upstream_flag_set_and_cleared(db, fake_connector, integration):
 def test_connector_warnings_reach_the_sync_run_log(db, fake_connector, integration):
     fake_connector.devices = [make_device()]
     fake_connector.warnings = [
-        "System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
-        "Enable System Insights in JumpCloud."
+        ("System Insights unavailable (HTTP 403) — CPU/memory/storage/MACs not synced. "
+        "Enable System Insights in JumpCloud.")
     ]
 
     run = run_sync(db, integration)
@@ -1352,6 +1352,14 @@ def test_scheduler_runs_due_integrations(db, engine, fake_connector, integration
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(scheduler_module, "get_session_factory", lambda: factory)
     monkeypatch.setattr(sync_module, "get_session_factory", lambda: factory)
+
+    # Due runs execute on the module executor (bounded pool); run them inline so
+    # the test sees the finished state synchronously.
+    class InlineExecutor:
+        def submit(self, fn, *args):
+            fn(*args)
+
+    monkeypatch.setattr(scheduler_module, "_sync_executor", InlineExecutor())
     fake_connector.devices = [make_device()]
 
     scheduler_module.check_due_integrations()  # never synced -> due

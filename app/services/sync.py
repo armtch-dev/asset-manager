@@ -40,12 +40,14 @@ debris once at startup — see the scheduler.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_session_factory
+from app.errors import problem
 from app.integrations import CONNECTORS, ExternalDevice, ExternalUser, decrypt_settings
 from app.models import (
     Asset,
@@ -54,11 +56,13 @@ from app.models import (
     Integration,
     Person,
     SyncRun,
+    as_utc,
     utcnow,
 )
 from app.services.assets import UNASSIGNABLE_STATUSES, apply_assignment, next_asset_tag
 from app.services.audit import write_audit
 from app.services.auth import Actor
+from app.services.lookups import invalidate_cache
 from app.services.webhooks import emit
 
 logger = logging.getLogger(__name__)
@@ -81,8 +85,10 @@ COMPUTER_HINTS = ("Laptop", "Desktop", "Server")
 _SYSTEM_ACTOR = Actor(kind="system", id=0, label="sync", role="admin")
 
 #: Human-facing provider names for assignment notes ("Synced from JumpCloud
-#: device binding"); unknown providers fall back to the raw provider key.
-_PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Intune"}
+#: device binding"); unknown providers fall back to the raw provider key. This
+#: is the single source of truth — the web integrations page builds its labels
+#: from provider_label() too.
+_PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Microsoft Intune"}
 
 
 def provider_label(provider: str) -> str:
@@ -100,10 +106,22 @@ INTERRUPTED_LOG_LINE = (
 
 
 def create_run(db: Session, integration: Integration) -> SyncRun:
-    """Create (and commit) a SyncRun row in ``running`` state."""
+    """Create (and commit) a SyncRun row in ``running`` state.
+
+    A partial unique index (one ``running`` row per integration) makes the
+    overlap check race-proof: the loser of a concurrent create — a scheduler
+    tick racing an API-triggered run in another worker — hits the index and
+    surfaces as a 409 problem instead of starting a duplicate sync.
+    """
     run = SyncRun(integration_id=integration.id, status="running")
     db.add(run)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        problem(
+            409, f"Integration {integration.name!r} already has a sync in progress."
+        )
     return run
 
 
@@ -158,8 +176,8 @@ def finalize_stale_runs(db: Session) -> int:
         integration = db.get(Integration, run.integration_id)
         if integration is None:
             continue
-        last_sync_at = _as_utc(integration.last_sync_at)
-        started_at = _as_utc(run.started_at)
+        last_sync_at = as_utc(integration.last_sync_at)
+        started_at = as_utc(run.started_at)
         if last_sync_at is None or started_at is None or last_sync_at <= started_at:
             integration.last_sync_status = "error"
     db.commit()
@@ -207,11 +225,11 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
                 _sync_assignment(db, provider, device, lines, people, assets)
         # Optional connector extension (see app.integrations.base.Connector):
         # surface non-fatal fetch warnings in the run log.
-        for warning in getattr(connector, "pop_warnings", lambda: [])():
+        for warning in getattr(connector, "pop_warnings", list)():
             lines.append(f"warning: {warning}")
         _reconcile_missing(db, integration.provider, seen, run, lines)
         run.status = "success"
-    except Exception as exc:  # noqa: BLE001 - a failed sync must never crash the app
+    except Exception as exc:
         db.rollback()  # discard any partially-flushed state from this run
         run.status = "error"
         run.error_count += 1
@@ -542,6 +560,9 @@ def _get_or_create_category(db: Session, name: str, lines: list[str]) -> Categor
         db.add(category)
         db.flush()
         lines.append(f"category {name!r} created")
+        # The web layer caches lookup lists (app.services.lookups); the sync
+        # engine creates categories directly, so invalidate on its behalf.
+        invalidate_cache()
     return category
 
 
@@ -587,14 +608,7 @@ def _apply(obj: object, attr: str, value: object) -> bool:
     return True
 
 
-def _as_utc(value: datetime | None) -> datetime | None:
-    """SQLite round-trips ``DateTime(timezone=True)`` as naive UTC; re-tag it."""
-    if value is not None and value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value
-
-
 def _same_datetime(old: datetime | None, new: datetime | None) -> bool:
     if old is None or new is None:
         return old == new
-    return _as_utc(old) == _as_utc(new)
+    return as_utc(old) == as_utc(new)

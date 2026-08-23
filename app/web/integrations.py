@@ -18,7 +18,9 @@ PROVIDER_FIELDS: dict[str, tuple[str, ...]] = {
     "jumpcloud": ("api_key",),
     "intune": ("tenant_id", "client_id", "client_secret"),
 }
-PROVIDER_LABELS = {"jumpcloud": "JumpCloud", "intune": "Microsoft Intune"}
+#: Provider display names come from the sync engine's single label source
+#: (app.services.sync.provider_label), not a second table.
+PROVIDER_LABELS = {provider: sync_service.provider_label(provider) for provider in service.PROVIDERS}
 RECENT_RUNS = 20
 
 

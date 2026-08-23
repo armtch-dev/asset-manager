@@ -418,7 +418,7 @@ def _column_page(response) -> str:
 
 def _column_cells(body: str, key: str) -> list[str]:
     """Every <th>/<td> tag in ``body`` that renders catalog column ``key``."""
-    return re.findall(rf'<t[hd] [^>]*data-col="{key}"[^>]*>', body, re.S)
+    return re.findall(rf'<t[hd] [^>]*data-col="{key}"[^>]*>', body, re.DOTALL)
 
 
 def _assert_catalog_renders(body: str, shown: tuple[str, ...], hidden: tuple[str, ...]) -> None:

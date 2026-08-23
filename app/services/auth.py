@@ -3,7 +3,7 @@ import hashlib
 import io
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 import pyotp
@@ -18,7 +18,7 @@ from starlette.responses import Response
 from app.config import get_settings
 from app.errors import problem
 from app.integrations.base import decrypt_settings, encrypt_settings
-from app.models import ApiToken, User, utcnow
+from app.models import ApiToken, User, as_utc, utcnow
 
 SESSION_COOKIE = "session"
 
@@ -327,16 +327,11 @@ def resolve_api_token(db: Session, plaintext: str) -> ApiToken | None:
     if token is None:
         return None
     expires_at = token.expires_at
-    if expires_at is not None:
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=UTC)
-        if expires_at <= utcnow():
-            return None
+    if expires_at is not None and as_utc(expires_at) <= utcnow():
+        return None
     # Refresh last_used_at only when stale: it is informational, and writing it
     # on every bearer request made API automation the busiest writer in the app.
-    last_used = token.last_used_at
-    if last_used is not None and last_used.tzinfo is None:
-        last_used = last_used.replace(tzinfo=UTC)  # SQLite round-trips as naive UTC
+    last_used = as_utc(token.last_used_at)  # SQLite round-trips as naive UTC
     now = utcnow()
     if last_used is None or now - last_used > LAST_USED_REFRESH:
         token.last_used_at = now

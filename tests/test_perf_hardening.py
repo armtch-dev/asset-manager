@@ -137,15 +137,15 @@ def count_statements(engine):
 
 
 def make_device(**overrides) -> ExternalDevice:
-    data = dict(
-        external_id="dev-1",
-        serial_number="SN-001",
-        name="perf-laptop",
-        hostname="perf-laptop.local",
-        os="macOS",
-        category_hint="Laptop",
-        raw={"id": "dev-1"},
-    )
+    data = {
+        "external_id": "dev-1",
+        "serial_number": "SN-001",
+        "name": "perf-laptop",
+        "hostname": "perf-laptop.local",
+        "os": "macOS",
+        "category_hint": "Laptop",
+        "raw": {"id": "dev-1"},
+    }
     data.update(overrides)
     return ExternalDevice(**data)
 

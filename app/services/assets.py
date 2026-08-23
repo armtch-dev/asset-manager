@@ -52,6 +52,10 @@ _LOAD_OPTIONS = (
     selectinload(Asset.assignments).selectinload(Assignment.person),
 )
 
+#: Single-asset loads (detail/edit/label/assign) additionally pull the 1:1
+#: computer_detail row so the detail page's System info tab never lazy-loads it.
+_DETAIL_LOAD_OPTIONS = (*_LOAD_OPTIONS, selectinload(Asset.computer_detail))
+
 
 def _assets_query(db: Session, filters: dict):
     """Build the filtered (unordered, unpaginated) Asset select shared by list_assets
@@ -141,7 +145,7 @@ def list_assets(
 
 
 def get_asset(db: Session, asset_id: int, *, include_deleted: bool = True) -> Asset:
-    asset = db.get(Asset, asset_id, options=_LOAD_OPTIONS)
+    asset = db.get(Asset, asset_id, options=_DETAIL_LOAD_OPTIONS)
     if asset is None or (not include_deleted and asset.deleted_at is not None):
         problem(404, f"Asset {asset_id} not found.")
     return asset
@@ -627,8 +631,16 @@ def bulk_assign(db: Session, ids: list[int], person_id: int, actor: Actor) -> di
     return {"assigned": len(assets)}
 
 
-def asset_history(db: Session, asset_id: int) -> tuple[list[Assignment], list[AuditLog]]:
-    asset = get_asset(db, asset_id)
+def asset_history(
+    db: Session, asset_id: int, *, asset: Asset | None = None
+) -> tuple[list[Assignment], list[AuditLog]]:
+    """Assignments (already eager-loaded on the asset) + the asset's audit entries.
+
+    Pass the preloaded asset from the web detail route to avoid a second
+    get_asset round trip; the API route calls without one and pays the load.
+    """
+    if asset is None:
+        asset = get_asset(db, asset_id)
     audit = list(
         db.scalars(
             select(AuditLog)

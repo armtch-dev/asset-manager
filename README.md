@@ -56,6 +56,14 @@ by the same process on a single port (8080); there is no separate frontend servi
 - **Webhook notifications** — JSON events for n8n or any endpoint (assets, people,
   renewals due, syncs, imports), optionally HMAC-signed, with retries and delivery
   history.
+- **Warranty & release-date lookup** — for computer-type assets: serial-based
+  vendor lookups (Apple coverage API + offline serial decode, Dell TechDirect,
+  Lenovo), warranty fields already synced from MDM connectors, and an AI
+  extractor for pasted vendor documents. Confirm-then-write: lookups never
+  modify an asset until you apply them.
+- **AI import helper** — paste an invoice or purchase confirmation and get a
+  reviewed, editable asset draft. Powered by any OpenAI-compatible LLM API
+  (OpenRouter, OpenAI, Ollama, vLLM, ...), off by default.
 - **Security** — TOTP two-factor authentication, admin/viewer roles, self-service account
   page, admin portal (users, API tokens, webhooks, lost/stolen reports with notes, lookups,
   audit log), full audit trail on every mutation.
@@ -130,6 +138,15 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `S3_ENDPOINT_URL` | — (AWS S3) | S3 API endpoint. Optional for AWS S3; **required** for any other provider, e.g. `https://s3.us-west-004.backblazeb2.com` for Backblaze B2. A bare host is assumed to be `https://`. |
 | `S3_REGION` | — | Region name, e.g. `us-west-004`. Optional for most S3-compatible providers. |
 | `S3_PREFIX` | — (bucket root) | Key prefix for all objects, e.g. `assets` stores `assets/asset/12/<uuid>.png`. Useful for sharing one bucket across apps. |
+| `AI_ENABLED` | `false` | Enable AI features (AI import helper, warranty-text extraction). Off by default; when on, `AI_BASE_URL` and `AI_MODEL` are required. |
+| `AI_BASE_URL` | — | OpenAI-compatible chat API base URL: `https://openrouter.ai/api/v1`, `https://api.openai.com/v1`, `http://localhost:11434/v1` (Ollama). Scheme-less values get `https://`. |
+| `AI_API_KEY` | — | Provider API key. Optional — leave empty for providers without auth (e.g. a local Ollama). Never logged. |
+| `AI_MODEL` | — | Model name, e.g. `openrouter/anthropic/claude-sonnet-4`, `gpt-4o-mini`, `llama3.1`. |
+| `AI_TIMEOUT_SECONDS` | `60` | Per-request provider timeout. |
+| `AI_MAX_INPUT_CHARS` | `20000` | Hard cap on submitted text per AI request. |
+| `AI_MAX_TOKENS` | `1024` | Response length cap. |
+| `DELL_API_CLIENT_ID` | — | Dell TechDirect OAuth client id for the Dell warranty lookup. Set both together or neither. |
+| `DELL_API_CLIENT_SECRET` | — | Dell TechDirect OAuth client secret (see above). |
 
 > **Warning:** Rotating `SECRET_KEY` breaks decryption of everything encrypted with the old
 > one, since the Fernet key used for integration settings, webhook secrets, and users' TOTP
@@ -165,6 +182,62 @@ silently.
 > into the bucket (preserving the relative paths, plus `S3_PREFIX` if set) before enabling
 > S3 — e.g. `rclone copy /data/files remote:my-asset-attachments/asset-manager` — otherwise
 > attachments uploaded under the old backend return 404. The same applies in reverse.
+
+### AI features
+
+Two AI features are built in, both powered by any **OpenAI-compatible** chat API — no
+vendor SDK, just HTTP:
+
+- **AI import** (Assets → *AI import*): paste an invoice, purchase confirmation or email
+  and get an editable asset draft. Lookup fields (category, vendor) are resolved against
+  your existing lists — unknown names become warnings, never new records.
+- **Warranty-text extraction** (asset detail → System info → *Paste details*): extract
+  purchase/warranty dates from a vendor's warranty page or coverage email.
+
+Configuration examples:
+
+```yaml
+# OpenRouter
+AI_ENABLED: "true"
+AI_BASE_URL: https://openrouter.ai/api/v1
+AI_API_KEY: sk-or-v1-...
+AI_MODEL: openrouter/anthropic/claude-sonnet-4
+
+# OpenAI
+AI_BASE_URL: https://api.openai.com/v1
+AI_MODEL: gpt-4o-mini
+
+# Self-hosted Ollama (no key, data stays on your network)
+AI_BASE_URL: http://localhost:11434/v1
+AI_MODEL: llama3.1
+```
+
+Admin endpoint: `POST /api/v1/ai/test` verifies the provider/model/key pairing.
+
+> **Privacy:** everything you submit to an AI feature (pasted text, lookup names) is sent
+> to the configured provider. AI is **off by default** and no call is ever made while it
+> is disabled. For sensitive inventories, point `AI_BASE_URL` at a self-hosted model
+> (Ollama, vLLM) — nothing in the app requires a hosted provider.
+
+### Warranty & release-date lookup
+
+On the **System info** tab of any computer-type asset, *Look up* builds a proposal from
+every source available — nothing is written until you click *Apply*:
+
+- **Apple** — the public coverage endpoint (purchase date, coverage end, status) plus an
+  offline serial decode for the manufacture year (pre-2021 serials only; randomized
+  serials are reported as unknown rather than guessed).
+- **Dell** — TechDirect (set `DELL_API_CLIENT_ID`/`DELL_API_CLIENT_SECRET`).
+- **Lenovo** — the public pcsupport.lenovo.com lookup.
+- **Already-synced data** — warranty/purchase dates carried in `computer_detail.raw` by
+  your MDM connector surface with zero extra network calls.
+- **Paste details** — the AI extractor above, for any other vendor's documents (HP has
+  no public API).
+
+Applied changes write `purchase_date`, `warranty_expires` and `custom_fields.release_year`,
+produce an audit entry, and emit an `asset.warranty_updated` webhook event. Lookups send
+the asset's serial number to the vendor endpoint (and pasted text to the AI provider, if
+used).
 
 ### Behind a reverse proxy
 
@@ -270,7 +343,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.2.6
+docker pull ghcr.io/armtch-dev/asset-manager:1.2.7
 ```
 
 ## Backups (SQLite)

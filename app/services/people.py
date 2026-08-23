@@ -72,6 +72,22 @@ def _check_unique_email(db: Session, email: str, exclude_id: int | None = None) 
         problem(409, f"A person with email {email!r} already exists.")
 
 
+def assigned_counts(db: Session, person_ids: list[int] | None = None) -> dict[int, int]:
+    """Open (unreturned) assignment count per person, in one grouped query.
+
+    ``person_ids`` scopes the grouping to one page's rows (people list page);
+    ``None`` counts everyone (CSV export). Shared by both call sites.
+    """
+    stmt = select(Assignment.person_id, func.count(Assignment.id)).where(
+        Assignment.returned_at.is_(None)
+    )
+    if person_ids is not None:
+        if not person_ids:
+            return {}
+        stmt = stmt.where(Assignment.person_id.in_(person_ids))
+    return dict(db.execute(stmt.group_by(Assignment.person_id)).all())
+
+
 def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
     data = payload.model_dump()
     # Emails are stored lowercased everywhere (here, imports, sync) so lookups

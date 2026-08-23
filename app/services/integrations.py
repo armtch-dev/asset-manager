@@ -11,6 +11,7 @@ from app.schemas.integrations import IntegrationCreate, IntegrationRead, Integra
 from app.services import sync
 from app.services.audit import build_diff, mask_value, write_audit
 from app.services.auth import Actor
+from app.services.lookups import check_unique_name
 
 PROVIDERS = ("jumpcloud", "intune")
 
@@ -21,11 +22,7 @@ def _validate_provider(provider: str) -> None:
 
 
 def _check_unique_name(db: Session, name: str, exclude_id: int | None = None) -> None:
-    stmt = select(Integration.id).where(Integration.name == name)
-    if exclude_id:
-        stmt = stmt.where(Integration.id != exclude_id)
-    if db.scalar(stmt) is not None:
-        problem(409, f"An integration named {name!r} already exists.")
+    check_unique_name(db, Integration, name, "integration", exclude_id=exclude_id)
 
 
 def masked_settings(integration: Integration) -> dict:

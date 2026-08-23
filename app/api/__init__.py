@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api import (
+    ai,
     assets,
     attachments,
     auth,
@@ -28,3 +29,4 @@ api_router.include_router(attachments.router, tags=["attachments"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
+api_router.include_router(ai.router, prefix="/ai", tags=["ai"])

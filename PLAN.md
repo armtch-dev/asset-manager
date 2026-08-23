@@ -469,3 +469,100 @@ Palette (owner-approved, replaces the earlier blue-cyan set):
   retired=zinc, disposed/lost=red), contract badges, error/success banners keep their
   hues so meaning isn't lost.
 - Rebuild static/css/app.css; verify both themes on every page.
+
+---
+
+## 14. v1.2.7 plan (approved 2026-08-22)
+
+Two workstreams: **(A)** correctness + efficiency hardening, **(B)** AI integration
+(OpenAI-compatible outbound provider) including the serial-based warranty/release-date
+lookup. Rules from §1–§12 still bind; every phase ends green (ruff + pytest on SQLite
+and Postgres). No new runtime deps: the AI client uses httpx + pydantic already present.
+
+### 14A. Hardening
+
+**A1 — Correctness**
+1. Seed race on multi-worker first boot (`app/seed.py`): catch the unique-constraint
+   `IntegrityError` (two workers racing the first-admin/category insert) and roll back.
+2. Sync overlap guard (`app/scheduler.py:check_due_integrations`): skip integrations that
+   already have a `running` sync run so an API-triggered sync can't overlap a scheduled one.
+3. Connector HTTP hygiene: JumpCloud must not misclassify 429 as "endpoint disabled"
+   (`_paged_array`); both connectors get bounded retry/backoff on 429/5xx.
+4. Attachment/branding uploads transactional with the DB: delete staged files when the
+   commit fails (no orphaned objects in storage).
+
+**A2 — Efficiency**
+1. Dashboard stats: collapse the per-status COUNTs and the 5-year EOL loop into GROUP BY
+   queries (~16 → ~6 queries per render, `app/services/stats.py`).
+2. Assets page: cache the 4 lookup lists + active-people list across HTMX swaps
+   (in-process, TTL + invalidated on CRUD) so a filter keystroke stops re-querying them.
+3. CSV import: preload lookup name-maps and duplicate-key sets with single `IN` queries
+   instead of per-cell SELECTs (~30k queries → <10 on a max-size file).
+4. One Alembic revision adding the missing filter indexes: asset.vendor_id/condition/
+   end_of_life_date/warranty_expires; license.status/renewal_date/company_id/deleted_at;
+   person.is_active/contract_type/location_id; webhook_delivery.event.
+5. Admin webhooks tab: batch delivery history into one `WHERE webhook_id IN (...)` query.
+6. Asset detail: stop loading the asset twice (route + history helper) and add
+   `computer_detail` to the eager-load options.
+7. Attachment download: drop the S3 `exists()` pre-check (one round trip saved).
+
+**A3 — Robustness / cleanup**
+1. License-renewal webhook deliveries move off the scheduler thread (submit to the
+   webhook executor instead of blocking the daily job).
+2. Due sync runs execute via a small bounded executor instead of sequentially in the
+   scheduler thread.
+3. Intune: reuse one MSAL application instance so the token cache survives between calls.
+4. Dedup: one shared naive-UTC fixup helper, cached VERSION read, one `_check_unique_name`,
+   one `_assigned_counts`, one provider-label source.
+
+### 14B. AI integration (outbound, OpenAI-compatible, env-configured, non-streaming)
+
+**B1 — Provider layer**
+- Settings (`app/config.py`, S3-trio fail-fast pattern): `AI_ENABLED` (default false),
+  `AI_BASE_URL` (scheme-less → https), `AI_API_KEY` (optional; local providers need none),
+  `AI_MODEL` (required when enabled), `AI_TIMEOUT_SECONDS` (60), `AI_MAX_INPUT_CHARS`
+  (20000), `AI_MAX_TOKENS` (1024).
+- `app/services/ai.py`: httpx client, `POST {base}/chat/completions`, structured output via
+  `response_format={"type":"json_object"}` + explicit JSON schema in the prompt, then
+  pydantic-validated. Bounded retry on 429/5xx; errors mapped to problem+json. Secrets
+  never logged. `is_configured()` for templates.
+- `POST /api/v1/ai/test` (admin): trivial prompt → model, latency, ok. README documents the
+  data-egress trade-off (pasted text + lookup names go to the provider).
+
+**B2 — AI import helper**
+- `POST /api/v1/ai/import-assistant` `{text}` → `{proposal}` with suggested asset fields
+  (name/brand/model/serial/category/vendor/cost/currency/purchase_date/condition/notes)
+  + `warnings`. Lookup names resolved against existing lookups; unmatched → suggestions,
+  never auto-created.
+- UI: "AI import" beside "Import CSV" on Assets → modal → editable review form → submits
+  through the existing create path (validation/audit/webhooks/roles unchanged). Stateless.
+- Audit: `ai_request` entry per generation. Tests with httpx MockTransport; no live calls.
+
+**B5 — Warranty & release-date lookup (computers only)**
+- B5.0: inspect `computer_detail.raw` payloads for warranty fields already synced
+  (Intune hardware info); surface them without new network calls.
+- B5.1: `app/integrations/warranty_base.py` — `WarrantyLookup` protocol + registry +
+  `WarrantyResult`; brand detection (brand + serial heuristics); `apple_serial.py` offline
+  decode (factory/year-week/model identifier → release year via apple_models tables);
+  `apple_warranty.py` coverage endpoint (checkcoverage.apple.com, no key).
+- B5.2: `dell_warranty.py` (TechDirect OAuth, `DELL_API_CLIENT_ID/SECRET` env pair),
+  `lenovo_warranty.py`, `hp_warranty.py` (public endpoints). Mock-transport tests.
+- B5.3: `app/services/warranty.py` — `lookup_asset_warranty` (proposal only, computer
+  category + serial required) and `apply_warranty` (writes purchase_date/warranty_expires +
+  `custom_fields.release_year`, audit `warranty_update`, webhook `asset.warranty_updated`).
+  API: `POST /api/v1/assets/{id}/warranty/lookup` (any role) + `/warranty/apply` (admin).
+  UI: System info tab button → proposal card → Apply (confirm-then-write, never
+  auto-overwrites manual dates).
+- B5.4: `POST /api/v1/ai/warranty-extract` `{text}` — LLM extracts the same structured
+  proposal from pasted documents / unparseable vendor payloads. The LLM never performs the
+  serial lookup itself.
+- Guardrails: serial charset/length validation before any external call; date sanity
+  checks; failures degrade to friendly messages; README notes serial egress to vendor
+  endpoints and (for B5.4) the AI provider.
+
+**B4 — Release**
+`VERSION` → 1.2.7; README (AI config table, privacy note, OpenRouter/OpenAI/Ollama
+examples, warranty lookup); docker-compose env comments.
+
+Suggested-but-unselected extras (chat assistant, NL search, digests, lost-report matching)
+remain parked for a later cycle.

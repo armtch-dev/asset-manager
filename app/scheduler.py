@@ -16,15 +16,17 @@ from __future__ import annotations
 
 import fcntl
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, timedelta
 from typing import IO
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.db import get_session_factory
-from app.models import Integration, utcnow
+from app.models import Integration, SyncRun, as_utc, utcnow
 from app.services.sync import create_run, execute_run, finalize_stale_runs
 from app.services.updates import refresh_update_status
 from app.services.webhooks import check_license_renewals
@@ -33,6 +35,20 @@ logger = logging.getLogger(__name__)
 
 _scheduler: BackgroundScheduler | None = None
 _lock_file: IO | None = None
+
+#: Due runs execute here instead of sequentially in the scheduler thread, so one
+#: slow connector no longer delays every other integration in the same tick.
+#: Small on purpose: syncs hold the SQLite write lock during their upsert phase,
+#: so more than two concurrent writers would mostly contend with each other.
+#: Lazy (and patchable in tests): threads only spawn on the first submit.
+_sync_executor: ThreadPoolExecutor | None = None
+
+
+def _get_sync_executor() -> ThreadPoolExecutor:
+    global _sync_executor
+    if _sync_executor is None:
+        _sync_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sync")
+    return _sync_executor
 
 
 def _acquire_scheduler_lock() -> bool:
@@ -74,20 +90,41 @@ def check_due_integrations() -> None:
     run_ids: list[int] = []
     with get_session_factory()() as db:
         for integration in db.scalars(select(Integration).where(Integration.enabled.is_(True))):
-            last = integration.last_sync_at
-            if last is not None and last.tzinfo is None:
-                last = last.replace(tzinfo=UTC)  # SQLite round-trips as naive UTC
+            last = as_utc(integration.last_sync_at)  # SQLite round-trips as naive UTC
             if last is not None and last + timedelta(
                 minutes=integration.sync_interval_minutes
             ) > now:
                 continue
-            run = create_run(db, integration)
+            # An API-triggered run may still be in flight (BackgroundTasks in
+            # this or another worker): never start a second run for the same
+            # integration. The partial unique index in create_run closes the
+            # remaining race.
+            if db.scalar(
+                select(SyncRun.id)
+                .where(
+                    SyncRun.integration_id == integration.id,
+                    SyncRun.status == "running",
+                )
+                .limit(1)
+            ) is not None:
+                logger.info(
+                    "Integration %s has a running sync; skipping this tick", integration.id
+                )
+                continue
+            try:
+                run = create_run(db, integration)
+            except HTTPException:
+                # Lost a race with another worker's API-triggered run.
+                logger.info(
+                    "Integration %s already has a sync in progress; skipping", integration.id
+                )
+                continue
             run_ids.append(run.id)
             logger.info(
                 "Scheduling sync for integration %s (%s)", integration.id, integration.name
             )
     for run_id in run_ids:
-        execute_run(run_id)  # never raises
+        _get_sync_executor().submit(execute_run, run_id)  # execute_run never raises
 
 
 def _sweep_stale_runs() -> None:
@@ -156,9 +193,12 @@ def start_scheduler() -> BackgroundScheduler | None:
 
 
 def stop_scheduler() -> None:
-    global _scheduler
+    global _scheduler, _sync_executor
     if _scheduler is not None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
         logger.info("Integration sync scheduler stopped")
+    if _sync_executor is not None:
+        _sync_executor.shutdown(wait=False, cancel_futures=True)
+        _sync_executor = None
     _release_scheduler_lock()

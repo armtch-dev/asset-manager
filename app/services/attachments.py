@@ -64,7 +64,14 @@ def create_attachment(
             "sha256": attachment.sha256,
         }),
     )
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        # The bytes are already staged in storage; a failed commit must not
+        # leave orphaned objects behind the DB row that never happened.
+        db.rollback()
+        files.delete_files(attachment)
+        raise
     return attachment
 
 

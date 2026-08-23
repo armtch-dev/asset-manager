@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 
 from tests.helpers import create_license
 
@@ -59,7 +59,7 @@ def test_invalid_billing_cycle_422(admin_client):
 
 
 def test_renewing_before_filter(admin_client):
-    today = date.today()
+    today = datetime.now(UTC).date()
     create_license(
         admin_client, software_name="Soon", renewal_date=str(today + timedelta(days=10))
     )

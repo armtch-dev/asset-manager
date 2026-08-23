@@ -54,16 +54,16 @@ MAX_LOGO_BYTES = MAX_LOGO_KB * 1024
 
 #: Elements/attributes that must never appear in a stored logo.
 _FORBIDDEN: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"<\s*script", re.I), "a <script> element"),
-    (re.compile(r"<\s*foreignObject", re.I), "a <foreignObject> element"),
-    (re.compile(r"<\s*(?:iframe|embed|object)\b", re.I), "an embedded-content element"),
-    (re.compile(r"<\s*!\s*ENTITY", re.I), "a DTD entity declaration"),
-    (re.compile(r"javascript\s*:", re.I), "a javascript: URL"),
-    (re.compile(r"[\s/\"']on[a-z]+\s*=", re.I), "an on*= event handler attribute"),
+    (re.compile(r"<\s*script", re.IGNORECASE), "a <script> element"),
+    (re.compile(r"<\s*foreignObject", re.IGNORECASE), "a <foreignObject> element"),
+    (re.compile(r"<\s*(?:iframe|embed|object)\b", re.IGNORECASE), "an embedded-content element"),
+    (re.compile(r"<\s*!\s*ENTITY", re.IGNORECASE), "a DTD entity declaration"),
+    (re.compile(r"javascript\s*:", re.IGNORECASE), "a javascript: URL"),
+    (re.compile(r"[\s/\"']on[a-z]+\s*=", re.IGNORECASE), "an on*= event handler attribute"),
 )
 
 #: ``href`` / ``xlink:href`` attribute values, quoted (XML always quotes them).
-_HREF = re.compile(r"(?:xlink\s*:\s*)?href\s*=\s*([\"'])(.*?)\1", re.I | re.S)
+_HREF = re.compile(r"(?:xlink\s*:\s*)?href\s*=\s*([\"'])(.*?)\1", re.IGNORECASE | re.DOTALL)
 
 
 def branding_dir() -> Path:
@@ -150,10 +150,11 @@ def save_logo(db: Session, upload: UploadFile, actor: Actor) -> int:
     path = logo_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     replacing = path.is_file()
-    # Write-then-rename so a concurrent label render never sees a half-written file.
+    # Write-then-rename so a concurrent label render never sees a half-written
+    # file. The rename happens AFTER the commit: if the DB write fails, the
+    # previous logo stays in place and only the temp file is discarded.
     temp = path.with_name(f".{LOGO_FILENAME}.tmp")
     temp.write_text(text, encoding="utf-8")
-    os.replace(temp, path)
 
     write_audit(
         db, actor, "update" if replacing else "create", "branding", None,
@@ -163,7 +164,12 @@ def save_logo(db: Session, upload: UploadFile, actor: Actor) -> int:
             "size_bytes": len(raw),
         }),
     )
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
+    os.replace(temp, path)
     return len(raw)
 
 

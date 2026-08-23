@@ -1,40 +1,69 @@
 {% from "partials/_macros.html" import icon %}
 {% set detail = asset.computer_detail %}
-{% if detail %}
-<div>
-  <dl class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
-    {% set rows = [
-      ('Hostname', detail.hostname or '—', true),
-      ('Operating system', ((detail.os or '') ~ ' ' ~ (detail.os_version or '')).strip() or '—', false),
-      ('CPU', detail.cpu or '—', false),
-      ('Memory', (detail.memory_gb | round(1) ~ ' GB') if detail.memory_gb else '—', false),
-      ('Storage', (detail.storage_gb | round(1) ~ ' GB') if detail.storage_gb else '—', false),
-      ('Last contact', detail.last_contact_at | timeago, false),
-    ] %}
-    {% for label, value, mono in rows %}
-    <div class="flex items-center justify-between gap-4 py-2.5">
-      <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
-      <dd class="truncate text-right text-sm {{ 'font-mono text-xs' if mono }} text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
+<div class="space-y-4">
+  {% if detail %}
+  <div>
+    <dl class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+      {% set rows = [
+        ('Hostname', detail.hostname or '—', true),
+        ('Operating system', ((detail.os or '') ~ ' ' ~ (detail.os_version or '')).strip() or '—', false),
+        ('CPU', detail.cpu or '—', false),
+        ('Memory', (detail.memory_gb | round(1) ~ ' GB') if detail.memory_gb else '—', false),
+        ('Storage', (detail.storage_gb | round(1) ~ ' GB') if detail.storage_gb else '—', false),
+        ('Last contact', detail.last_contact_at | timeago, false),
+      ] %}
+      {% for label, value, mono in rows %}
+      <div class="flex items-center justify-between gap-4 py-2.5">
+        <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
+        <dd class="truncate text-right text-sm {{ 'font-mono text-xs' if mono }} text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
+      </div>
+      {% endfor %}
+      <div class="flex items-start justify-between gap-4 py-2.5">
+        <dt class="shrink-0 text-xs text-zinc-500">MAC addresses</dt>
+        <dd class="text-right">
+          {% for mac in detail.mac_addresses %}
+          <span class="mb-1 ml-1 inline-block rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">{{ mac }}</span>
+          {% else %}<span class="text-sm text-zinc-400 dark:text-zinc-600">—</span>{% endfor %}
+        </dd>
+      </div>
+    </dl>
+    <p class="mt-4 flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
+      {{ icon('refresh', 'h-3 w-3') }}
+      {% if asset.source == 'manual' %}
+      Manually entered &middot; {{ detail.updated_at | timeago }}
+      {% else %}
+      Synced from {{ asset.source | humanize }} &middot; {{ detail.updated_at | timeago }}
+      {% endif %}
+    </p>
+  </div>
+  {% else %}
+  <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">No system information available.</p>
+  {% endif %}
+
+  {# Warranty & release-date lookup (computers only — this tab is only rendered
+     for computer categories). Lookup is read-only and any role may run it;
+     Apply is admin-only and writes only what the user confirms. #}
+  <div id="warranty-panel">
+    <div class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Warranty &amp; release dates</p>
+          <p class="mt-0.5 text-xs text-zinc-500">
+            {% if asset.serial_number %}
+            Look up purchase/warranty dates from the serial number, or paste vendor documents.
+            {% else %}
+            This asset has no serial number to look up — add one under Edit.
+            {% endif %}
+          </p>
+        </div>
+        {% if asset.serial_number %}
+        <button type="button" class="btn-secondary shrink-0"
+                hx-post="/assets/{{ asset.id }}/warranty/lookup" hx-target="#warranty-panel" hx-swap="innerHTML"
+                hx-indicator="#warranty-panel">
+          <span class="spinner htmx-indicator"></span>{{ icon('wrench', 'h-4 w-4') }} Look up
+        </button>
+        {% endif %}
+      </div>
     </div>
-    {% endfor %}
-    <div class="flex items-start justify-between gap-4 py-2.5">
-      <dt class="shrink-0 text-xs text-zinc-500">MAC addresses</dt>
-      <dd class="text-right">
-        {% for mac in detail.mac_addresses %}
-        <span class="mb-1 ml-1 inline-block rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">{{ mac }}</span>
-        {% else %}<span class="text-sm text-zinc-400 dark:text-zinc-600">—</span>{% endfor %}
-      </dd>
-    </div>
-  </dl>
-  <p class="mt-4 flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
-    {{ icon('refresh', 'h-3 w-3') }}
-    {% if asset.source == 'manual' %}
-    Manually entered &middot; {{ detail.updated_at | timeago }}
-    {% else %}
-    Synced from {{ asset.source | humanize }} &middot; {{ detail.updated_at | timeago }}
-    {% endif %}
-  </p>
+  </div>
 </div>
-{% else %}
-<p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">No system information available.</p>
-{% endif %}

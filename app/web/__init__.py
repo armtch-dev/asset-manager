@@ -19,6 +19,7 @@ from app.constants import (
     LICENSE_STATUSES,
     ROLES,
 )
+from app.models import as_utc
 from app.services.updates import get_update_status
 from app.storage import get_storage_health
 from app.version import app_version
@@ -28,15 +29,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 RENEWAL_WARN_DAYS = 90
 
 
-def _as_aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
 def timeago(value: datetime | None) -> str:
     """Compact relative time: 'just now', '5m ago', '3h ago', '12d ago', then a date."""
     if value is None:
         return "—"
-    value = _as_aware(value)
+    value = as_utc(value)
     seconds = (datetime.now(UTC) - value).total_seconds()
     if seconds < 60:
         return "just now"

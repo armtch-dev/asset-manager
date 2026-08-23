@@ -1,3 +1,6 @@
+import threading
+import time
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,9 +25,32 @@ _REFERENCES: dict[type, tuple] = {
     Company: ((Asset, Asset.company_id), (License, License.company_id)),
 }
 
+#: In-process cache for the (tiny) lookup tables. Every assets-page HTMX swap
+#: re-fetches all four, so a short TTL removes four queries per keystroke; any
+#: write through this module (or the sync engine's category auto-create)
+#: invalidates immediately, and the TTL bounds multi-worker staleness.
+LOOKUP_CACHE_TTL_SECONDS = 60.0
+
+_lookup_lock = threading.Lock()
+_lookup_cache: dict[type, tuple[float, list]] = {}
+
 
 def list_items(db: Session, model: LookupModel) -> list:
-    return list(db.scalars(select(model).order_by(model.name.asc())).all())
+    now = time.monotonic()
+    with _lookup_lock:
+        cached = _lookup_cache.get(model)
+        if cached is not None and now - cached[0] < LOOKUP_CACHE_TTL_SECONDS:
+            return cached[1]
+    items = list(db.scalars(select(model).order_by(model.name.asc())).all())
+    with _lookup_lock:
+        _lookup_cache[model] = (time.monotonic(), items)
+    return items
+
+
+def invalidate_cache() -> None:
+    """Drop every cached lookup list (called after any lookup-table mutation)."""
+    with _lookup_lock:
+        _lookup_cache.clear()
 
 
 def get_item(db: Session, model: LookupModel, item_id: int):
@@ -34,12 +60,23 @@ def get_item(db: Session, model: LookupModel, item_id: int):
     return item
 
 
-def _check_unique_name(db: Session, model: LookupModel, name: str, exclude_id: int | None = None):
+def check_unique_name(
+    db: Session, model, name: str, entity_label: str, exclude_id: int | None = None
+) -> None:
+    """Shared uniqueness guard: raise a 409 when ``name`` is already taken.
+
+    Used for the lookup tables here, plus integrations ("integration") and
+    webhooks ("webhook") — one implementation instead of three copies.
+    """
     stmt = select(model.id).where(model.name == name)
     if exclude_id:
         stmt = stmt.where(model.id != exclude_id)
     if db.scalar(stmt) is not None:
-        problem(409, f"A {ENTITY_TYPES[model]} named {name!r} already exists.")
+        problem(409, f"A {entity_label} named {name!r} already exists.")
+
+
+def _check_unique_name(db: Session, model: LookupModel, name: str, exclude_id: int | None = None):
+    check_unique_name(db, model, name, ENTITY_TYPES[model], exclude_id=exclude_id)
 
 
 def create_item(db: Session, model: LookupModel, data: dict, actor: Actor):
@@ -49,6 +86,7 @@ def create_item(db: Session, model: LookupModel, data: dict, actor: Actor):
     db.flush()
     write_audit(db, actor, "create", ENTITY_TYPES[model], item.id, build_diff({}, data))
     db.commit()
+    invalidate_cache()
     return item
 
 
@@ -63,6 +101,7 @@ def update_item(db: Session, model: LookupModel, item_id: int, data: dict, actor
     if diff["after"]:
         write_audit(db, actor, "update", ENTITY_TYPES[model], item.id, diff)
     db.commit()
+    invalidate_cache()
     return item
 
 
@@ -80,3 +119,4 @@ def delete_item(db: Session, model: LookupModel, item_id: int, actor: Actor) -> 
     )
     db.delete(item)
     db.commit()
+    invalidate_cache()

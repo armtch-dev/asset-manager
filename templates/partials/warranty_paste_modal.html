@@ -1,0 +1,39 @@
+{% from "partials/_macros.html" import icon, error_banner %}
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
+     x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
+     @click.self="document.getElementById('modal').innerHTML = ''">
+  <div class="w-full max-w-lg rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+    <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+      <h2 class="text-sm font-semibold">Extract warranty details</h2>
+      <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+    {% if error %}
+    <div class="space-y-4 p-5">
+      {{ error_banner(error) }}
+      <div class="flex justify-end">
+        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Close</button>
+      </div>
+    </div>
+    {% else %}
+    <form hx-post="/assets/{{ asset_id }}/warranty/paste" hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        Paste the vendor's warranty page, coverage email or invoice text. The AI
+        extracts purchase and warranty dates for you to review. Your text is sent
+        to the configured AI provider.
+      </p>
+      <div>
+        <label for="warranty-text" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Warranty text <span class="text-red-500">*</span></label>
+        <textarea id="warranty-text" name="text" rows="8" required class="input"
+                  placeholder="e.g. Coverage start date: January 15, 2026. Coverage end date: January 14, 2027. Purchase date: January 15, 2026."></textarea>
+      </div>
+      <div class="flex items-center justify-end gap-3 pt-1">
+        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
+        <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('sparkles', 'h-4 w-4') }} Extract</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</div>

@@ -90,12 +90,10 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
         context.update(
             webhooks=webhooks,
             events=webhook_service.EVENTS,
-            deliveries={
-                webhook.id: webhook_service.list_deliveries(
-                    db, webhook.id, limit=WEBHOOK_HISTORY_LIMIT
-                )
-                for webhook in webhooks
-            },
+            # One batched query for all delivery histories (was W+1 per render).
+            deliveries=webhook_service.deliveries_by_webhook(
+                db, [webhook.id for webhook in webhooks], limit=WEBHOOK_HISTORY_LIMIT
+            ),
         )
     elif tab == "branding":
         context.update(logo=branding_service.logo_info(),

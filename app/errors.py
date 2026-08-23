@@ -71,3 +71,10 @@ def register_error_handlers(app: FastAPI) -> None:
             "Request validation failed.",
             extra={"errors": jsonable_encoder(exc.errors())},
         )
+
+    @app.exception_handler(FileNotFoundError)
+    async def missing_file_handler(request: Request, exc: FileNotFoundError) -> Response:
+        """Attachment objects whose stored file is gone (either backend) are 404s."""
+        if _wants_html(request):
+            return _html_error_response(request, 404, "The requested file is missing.")
+        return _problem_response(404, "The requested file is missing.")

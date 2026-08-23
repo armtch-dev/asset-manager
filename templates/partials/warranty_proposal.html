@@ -1,0 +1,51 @@
+{% from "partials/_macros.html" import icon %}
+{# Warranty proposal card rendered into the System info tab's #warranty-panel.
+   Lookup is read-only; Apply (admin) posts the confirmed fields. #}
+<div class="rounded-lg border border-zinc-200 dark:border-zinc-800">
+  <div class="flex items-center justify-between border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
+    <p class="text-xs font-medium text-zinc-500">Warranty proposal</p>
+    <span class="text-xs text-zinc-400">{{ proposal.sources | join(' + ') }}</span>
+  </div>
+  <dl class="divide-y divide-zinc-100 px-4 dark:divide-zinc-800/60">
+    {% set rows = [
+      ('Purchase date', proposal.purchase_date),
+      ('Warranty expires', proposal.warranty_expires),
+      ('Coverage status', proposal.coverage_status),
+      ('Release year', proposal.release_year),
+    ] %}
+    {% for label, value in rows %}
+    <div class="flex items-center justify-between gap-4 py-2">
+      <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
+      <dd class="text-right text-sm {{ 'text-zinc-400 dark:text-zinc-600' if value is none else 'font-medium text-zinc-800 dark:text-zinc-200' }}">
+        {{ value if value is not none else '—' }}
+      </dd>
+    </div>
+    {% endfor %}
+  </dl>
+  {% if proposal.warnings %}
+  <ul class="space-y-1 border-t border-zinc-100 px-4 py-2.5 dark:border-zinc-800/60">
+    {% for warning in proposal.warnings %}
+    <li class="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+      {{ icon('alert', 'h-3.5 w-3.5 mt-0.5 shrink-0') }} {{ warning }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <div class="flex items-center justify-between gap-3 border-t border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
+    <button type="button" class="btn-secondary"
+            hx-get="/assets/{{ asset_id }}/warranty/paste" hx-target="#modal" hx-swap="innerHTML">
+      {{ icon('file-text', 'h-4 w-4') }} Paste details
+    </button>
+    {% if user.role == 'admin' %}
+    <form method="post" hx-post="/assets/{{ asset_id }}/warranty/apply" hx-target="#page-alert" hx-swap="innerHTML"
+          class="flex items-center gap-2">
+      <input type="hidden" name="purchase_date" value="{{ proposal.purchase_date or '' }}">
+      <input type="hidden" name="warranty_expires" value="{{ proposal.warranty_expires or '' }}">
+      <input type="hidden" name="release_year" value="{{ proposal.release_year or '' }}">
+      <button type="submit" class="btn-primary">
+        <span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Apply
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>

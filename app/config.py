@@ -64,6 +64,24 @@ class Settings(BaseSettings):
     s3_region: str = ""
     s3_prefix: str = ""
 
+    # Optional OpenAI-compatible LLM provider (OpenRouter, OpenAI, Ollama,
+    # vLLM, ...). Off by default; when enabled, AI_BASE_URL and AI_MODEL are
+    # required. AI_API_KEY may stay empty for providers without auth (e.g. a
+    # local Ollama). Anything submitted to the provider (pasted text, lookup
+    # names) leaves the network — documented in the README.
+    ai_enabled: bool = False
+    ai_base_url: str = ""  # e.g. https://openrouter.ai/api/v1 — scheme-less gets https://
+    ai_api_key: str = ""
+    ai_model: str = ""  # e.g. openrouter/anthropic/claude-sonnet-4, gpt-4o-mini
+    ai_timeout_seconds: float = 60.0
+    ai_max_input_chars: int = 20000
+    ai_max_tokens: int = 1024
+
+    # Optional Dell TechDirect API credentials for the warranty lookup. Both
+    # must be set together or the Dell warranty connector stays inert.
+    dell_api_client_id: str = ""
+    dell_api_client_secret: str = ""
+
     @property
     def files_dir(self) -> Path:
         return self.data_dir / "files"
@@ -164,10 +182,53 @@ def validate_storage_settings(settings: Settings) -> None:
     settings.s3_endpoint_url = normalize_s3_endpoint(settings.s3_endpoint_url)
 
 
+def validate_ai_settings(settings: Settings) -> None:
+    """Fail fast on a half-configured AI provider; normalize the base URL."""
+    if not settings.ai_enabled:
+        return
+    if not settings.ai_base_url.strip():
+        raise RuntimeError(
+            "AI is enabled (AI_ENABLED=true) but AI_BASE_URL is not set. "
+            "Set the OpenAI-compatible API base URL, e.g. "
+            "https://openrouter.ai/api/v1, or disable AI with AI_ENABLED=false."
+        )
+    if not settings.ai_model.strip():
+        raise RuntimeError(
+            "AI is enabled (AI_ENABLED=true) but AI_MODEL is not set. "
+            "Set the model name, e.g. openrouter/anthropic/claude-sonnet-4, "
+            "or disable AI with AI_ENABLED=false."
+        )
+    settings.ai_base_url = normalize_ai_base_url(settings.ai_base_url)
+
+
+def normalize_ai_base_url(raw: str) -> str:
+    """Return the base URL with a scheme; raise RuntimeError if unusable.
+
+    A scheme-less value gets https:// (the same normalization as the S3
+    endpoint); http:// is left alone for local providers (Ollama, vLLM).
+    """
+    value = raw.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https"):
+        raise RuntimeError(
+            f"Invalid AI_BASE_URL {raw!r}: unsupported scheme "
+            f"{parts.scheme or '(none)'!r}. Use http:// or https://."
+        )
+    host = parts.hostname or ""
+    if not _HOST_RE.match(host):
+        raise RuntimeError(f"Invalid AI_BASE_URL {raw!r}: not a parseable host.")
+    return value.rstrip("/")
+
+
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
     validate_storage_settings(settings)
+    validate_ai_settings(settings)
     if not settings.secret_key:
         if settings.is_production:
             raise RuntimeError("SECRET_KEY must be set when ENVIRONMENT=production")

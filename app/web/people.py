@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.models import Assignment, Location
@@ -44,7 +44,7 @@ def people_list(
     items, total = service.list_people(
         db, q=q or None, contract_type=contract_type or None, page=page, per_page=PER_PAGE
     )
-    counts = _assigned_counts(db, [person.id for person in items])
+    counts = service.assigned_counts(db, [person.id for person in items])
     context = {
         "user": user,
         "active_nav": "people",
@@ -63,17 +63,6 @@ def people_list(
         "partials/people_table.html" if request.headers.get("HX-Request") else "people_list.html"
     )
     return templates.TemplateResponse(request, template, context)
-
-
-def _assigned_counts(db: DbSession, person_ids: list[int]) -> dict[int, int]:
-    if not person_ids:
-        return {}
-    rows = db.execute(
-        select(Assignment.person_id, func.count(Assignment.id))
-        .where(Assignment.person_id.in_(person_ids), Assignment.returned_at.is_(None))
-        .group_by(Assignment.person_id)
-    ).all()
-    return dict(rows)
 
 
 def _form_page(

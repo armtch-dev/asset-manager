@@ -58,7 +58,7 @@ def _make_thumbnail(source: Path, key: str) -> str | None:
                 image.thumbnail((_THUMBNAIL_WIDTH, _THUMBNAIL_WIDTH * 100))
                 image.save(staged.file, "WEBP", quality=80)
             staged.flush()
-    except Exception:  # stage() already discarded the partial object
+    except Exception:  # noqa: BLE001 - thumbnails are best-effort; stage() already discarded partials
         return None
     return key
 

@@ -1,6 +1,16 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, utcnow
@@ -27,6 +37,18 @@ class Integration(TimestampMixin, Base):
 
 class SyncRun(Base):
     __tablename__ = "sync_run"
+    __table_args__ = (
+        # One in-flight run per integration: a scheduler tick can never start a
+        # second sync while an API-triggered run of the same integration is
+        # still executing (enforced at the DB level, race-proof).
+        Index(
+            "uq_sync_run_running_integration",
+            "integration_id",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     integration_id: Mapped[int] = mapped_column(ForeignKey("integration.id"), index=True)

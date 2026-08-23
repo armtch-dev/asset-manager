@@ -31,6 +31,9 @@ class WebhookDelivery(Base):
     __tablename__ = "webhook_delivery"
     __table_args__ = (
         Index("ix_webhook_delivery_webhook_id_created_at", "webhook_id", "created_at"),
+        # The daily renewal-reminder dedupe scans deliveries by event; without
+        # this it is a full-table scan per check.
+        Index("ix_webhook_delivery_event", "event"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

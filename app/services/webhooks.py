@@ -9,8 +9,8 @@ and mirrored onto ``webhook.last_delivery_*``.
 
 Testing escape hatches
     - ``emit(..., wait=True)`` runs deliveries synchronously in the caller's
-      thread (also used by the renewal scheduler job so its dedupe rows exist
-      immediately).
+      thread (used by tests; the renewal job uses the default async path so a
+      dead subscriber can't stall the scheduler thread).
     - The executor is the module-global ``_executor``; tests may monkeypatch it
       with an inline stub (anything exposing ``submit(fn, *args)``).
     - ``BACKOFF_SECONDS`` is a module constant; patch it to ``(0, 0)`` to make
@@ -49,6 +49,7 @@ from app.models import License, Webhook, WebhookDelivery, utcnow
 from app.schemas.webhooks import WebhookCreate, WebhookRead, WebhookUpdate
 from app.services.audit import build_diff, mask_value, write_audit
 from app.services.auth import Actor
+from app.services.lookups import check_unique_name
 from app.version import app_version
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ EVENTS = (
     "asset.assigned",
     "asset.returned",
     "asset.report_stolen",
+    "asset.warranty_updated",
     "person.created",
     "license.renewal_due",
     "sync.completed",
@@ -162,11 +164,7 @@ def to_read(webhook: Webhook) -> WebhookRead:
 
 
 def _check_unique_name(db: Session, name: str, exclude_id: int | None = None) -> None:
-    stmt = select(Webhook.id).where(Webhook.name == name)
-    if exclude_id:
-        stmt = stmt.where(Webhook.id != exclude_id)
-    if db.scalar(stmt) is not None:
-        problem(409, f"A webhook named {name!r} already exists.")
+    check_unique_name(db, Webhook, name, "webhook", exclude_id=exclude_id)
 
 
 def list_webhooks(db: Session) -> list[Webhook]:
@@ -262,6 +260,30 @@ def list_deliveries(db: Session, webhook_id: int, *, limit: int = 20) -> list[We
     return list(db.scalars(stmt).all())
 
 
+def deliveries_by_webhook(
+    db: Session, webhook_ids: list[int], *, limit: int = 20
+) -> dict[int, list[WebhookDelivery]]:
+    """Delivery history for many webhooks in ONE query, grouped by webhook.
+
+    The admin webhooks tab used to call ``list_deliveries`` once per webhook
+    (2 queries each); this collapses that to a single scan, and rows arrive
+    newest-first so each bucket simply keeps the first ``limit``.
+    """
+    if not webhook_ids:
+        return {}
+    rows = db.scalars(
+        select(WebhookDelivery)
+        .where(WebhookDelivery.webhook_id.in_(webhook_ids))
+        .order_by(WebhookDelivery.id.desc())
+    ).all()
+    grouped: dict[int, list[WebhookDelivery]] = {webhook_id: [] for webhook_id in webhook_ids}
+    for row in rows:
+        bucket = grouped.get(row.webhook_id)
+        if bucket is not None and len(bucket) < limit:
+            bucket.append(row)
+    return grouped
+
+
 # --- Delivery ---------------------------------------------------------------------
 
 
@@ -340,7 +362,7 @@ def _deliver(webhook_id: int, url: str, secret: str | None, event: str,
             if attempt < MAX_ATTEMPTS - 1:
                 time.sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
         _record_delivery(webhook_id, event, payload, attempts, status, response_code)
-    except Exception:  # noqa: BLE001 - a delivery must never crash its worker
+    except Exception:
         logger.exception("Webhook %s: recording %s delivery failed", webhook_id, event)
 
 
@@ -371,7 +393,7 @@ def emit(event: str, data: dict, *, wait: bool = False) -> None:
                 _deliver(webhook_id, url, secret, event, payload, body)
             else:
                 _get_executor().submit(_deliver, webhook_id, url, secret, event, payload, body)
-    except Exception:  # noqa: BLE001 - emission must never affect the caller
+    except Exception:
         logger.exception("Webhook emit for %s failed", event)
 
 
@@ -413,9 +435,12 @@ def check_license_renewals() -> int:
     """Daily job: emit ``license.renewal_due`` once per license per threshold.
 
     Fires for active, non-deleted licenses whose ``renewal_date`` is within
-    60/30/7 days; dedupe is documented in the module docstring. Deliveries use
-    ``wait=True`` so the dedupe rows exist before the job returns. Returns the
-    number of events emitted; never raises.
+    60/30/7 days; dedupe is documented in the module docstring. Deliveries run
+    on the module executor (NOT in the scheduler thread): a dead subscriber
+    would otherwise stall APScheduler for up to ~3×(10s timeout + 25s backoff)
+    per webhook. The next daily run is 24 hours away, so the dedupe rows are
+    always committed by then. Returns the number of events emitted; never
+    raises.
     """
     emitted = 0
     try:
@@ -445,10 +470,9 @@ def check_license_renewals() -> int:
                         "days_left": days_left,
                         "threshold_days": threshold,
                     },
-                    wait=True,
                 )
                 fired.add((license_.id, threshold))
                 emitted += 1
-    except Exception:  # noqa: BLE001 - a scheduler job must never crash the app
+    except Exception:
         logger.exception("License renewal webhook check failed")
     return emitted
