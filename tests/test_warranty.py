@@ -127,6 +127,67 @@ def test_apple_connector_http_error_degrades(monkeypatch):
     assert any("HTTP 500" in warning for warning in result.warnings)
 
 
+# --- Lenovo connector -------------------------------------------------------------------
+
+
+LENOVO_PRODUCT_ID = "LAPTOPS-AND-NETBOOKS/THINKPAD-E14-LAPTOPS/E14-TYPE-20T7/PF2W2GLT"
+LENOVO_HTML = f"""<html><body>
+<script>var warrantyData = {{"ProductId":"PF2W2GLT","FullProductId":"{LENOVO_PRODUCT_ID}",
+"ProductName":"ThinkPad E14 Gen 2","BaseWarranties":[
+{{"Start":"2021-07-05","End":"2022-07-04","StatusV2":"Expired","Name":"1Y Depot"}}],
+"UpmaWarranties":[{{"Start":"2021-07-05","End":"2024-07-04","StatusV2":"Expired",
+"Name":"3Y On-site, 9X5"}}],"ContractWarranties":[]}};</script>
+</body></html>"""
+
+
+def _lenovo_mock_client(monkeypatch, *, resolver_status=200, resolver_payload=None,
+                        page_status=200, page_html=LENOVO_HTML):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "mse/getproducts" in str(request.url):
+            return httpx.Response(
+                resolver_status,
+                json=resolver_payload if resolver_payload is not None else [
+                    {"Id": LENOVO_PRODUCT_ID, "Serial": "PF2W2GLT", "Type": "Product.Serial"},
+                ],
+            )
+        return httpx.Response(page_status, text=page_html)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(WARRANTY_LOOKUPS["lenovo"], "client", client)
+    return client
+
+
+def test_lenovo_connector_parses_entitlements(monkeypatch):
+    _lenovo_mock_client(monkeypatch)
+    result = WARRANTY_LOOKUPS["lenovo"].lookup("PF2W2GLT", {})
+    assert result.warranty_expires == date(2024, 7, 4)  # latest End across entitlements
+    assert result.purchase_date == date(2021, 7, 5)
+    assert result.coverage_status == "Expired"
+    assert result.model_hint == "ThinkPad E14 Gen 2"
+    assert result.warnings == []
+
+
+def test_lenovo_unknown_serial_degrades(monkeypatch):
+    _lenovo_mock_client(monkeypatch, resolver_payload=[])
+    result = WARRANTY_LOOKUPS["lenovo"].lookup("ZZZZZZ99", {})
+    assert result.warranty_expires is None
+    assert any("did not recognize" in warning for warning in result.warnings)
+
+
+def test_lenovo_http_error_degrades(monkeypatch):
+    _lenovo_mock_client(monkeypatch, resolver_status=403)
+    result = WARRANTY_LOOKUPS["lenovo"].lookup("PF2W2GLT", {})
+    assert result.warranty_expires is None
+    assert any("HTTP 403" in warning for warning in result.warnings)
+
+
+def test_lenovo_page_without_blob_degrades(monkeypatch):
+    _lenovo_mock_client(monkeypatch, page_html="<html><body>maintenance</body></html>")
+    result = WARRANTY_LOOKUPS["lenovo"].lookup("PF2W2GLT", {})
+    assert result.warranty_expires is None
+    assert any("no entitlement data" in warning for warning in result.warnings)
+
+
 # --- Service --------------------------------------------------------------------------
 
 
