@@ -393,18 +393,22 @@ def _write_logo(data_dir) -> None:
 
 def test_label_omits_center_logo_when_none_uploaded(admin_client, label_data_dir):
     asset_id = create_asset(admin_client)["id"]
-    page = admin_client.get(f"/assets/{asset_id}/label")
+    page = admin_client.get(f"/assets/{asset_id}/label?size=large")
     assert page.status_code == 200
     assert "/assets/label-logo.svg" not in page.text
     assert "Admin &rarr; Branding" in page.text
+    # The 40×20 card has no room for a logo, so it never nags about one.
+    assert "Admin &rarr; Branding" not in admin_client.get(f"/assets/{asset_id}/label").text
 
 
 def test_label_renders_center_logo_when_uploaded(admin_client, label_data_dir):
     _write_logo(label_data_dir)
     asset_id = create_asset(admin_client)["id"]
-    page = admin_client.get(f"/assets/{asset_id}/label")
+    page = admin_client.get(f"/assets/{asset_id}/label?size=large")
     assert page.status_code == 200
     assert 'class="qr-logo" src="/assets/label-logo.svg"' in page.text
+    # Only the large card carries the logo; the 18mm code needs every module.
+    assert 'class="qr-logo"' not in admin_client.get(f"/assets/{asset_id}/label").text
 
 
 def test_label_error_correction_stays_high_without_a_logo(admin_client, label_data_dir):
@@ -471,12 +475,14 @@ def test_label_style_controls_link_to_the_same_page(admin_client, label_data_dir
     assert f'href="/assets/{asset_id}/label?dots=circle&amp;invert=1"' in page
 
 
-def test_label_compact_size_drops_org_and_logo(admin_client, label_data_dir):
+def test_label_large_size_and_picker(admin_client, label_data_dir):
     asset_id = create_asset(admin_client)["id"]
-    compact = admin_client.get(f"/assets/{asset_id}/label?size=compact").text
-    assert 'class="label rounded-md border border-zinc-200 compact"' in compact
+    large = admin_client.get(f"/assets/{asset_id}/label?size=large").text
+    assert 'class="label rounded-md border border-zinc-200 large"' in large
+    # Size picker states the full W×H so the print dialog can be matched.
+    assert "Standard · 40×20mm" in large and "Large · 50×30mm" in large
     # Style links carry the size along so the picker never loses the choice.
-    assert f'href="/assets/{asset_id}/label?dots=square&amp;size=compact"' in compact
+    assert f'href="/assets/{asset_id}/label?dots=square&amp;size=large"' in large
     # Unknown sizes fall back to the standard card.
     bogus = admin_client.get(f"/assets/{asset_id}/label?size=poster").text
     assert bogus == admin_client.get(f"/assets/{asset_id}/label").text

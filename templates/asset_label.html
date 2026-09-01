@@ -11,29 +11,60 @@
   <style>
     :root { color-scheme: light dark; }
     body { margin: 0; }
-    /* The label itself: a fixed ~40mm-wide block, always light so it prints on
-       any label stock regardless of the viewer's theme. The inverted variant
-       (?invert=1) flips the whole card to black with white modules/text; the
-       QR path is emitted white server-side (app/web/assets.py). */
+    /* The label: a 40×20mm NIIMBOT M2/M3 thermal-transfer card, always light
+       so it prints on any stock regardless of the viewer's theme. An 18mm QR
+       fills the left edge; the tag + org sit as horizontal lines in the
+       ~18.5mm beside it. A default AT-XXXXXXXX tag fits that on one line; a
+       longer custom prefix wraps at its hyphen (overflow-wrap) rather than
+       mid-hex. The inverted variant (?invert=1) flips the whole card to black
+       with white modules/text; the QR path is emitted white server-side
+       (app/web/assets.py). */
     .label {
       width: 40mm;
+      height: 20mm;
       background: #fff;
       color: #000;
-      padding: 2mm;
-      text-align: center;
+      padding: 1mm;
       box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: 1.5mm;
+      overflow: hidden;
     }
     .label.inverted { background: #000; color: #fff; }
+    .qr-wrap { position: relative; width: 18mm; flex-shrink: 0; }
     .label svg { display: block; width: 100%; height: auto; }
-    /* Center-logo tile over the QR, rendered only when an admin has uploaded a
-       label logo (app/services/branding.py). The code is generated with error
-       correction H (app/web/assets.py _qr_svg) precisely so this overlay can
-       cover its middle: the tile spans ~20% of the code's width (~4% of its
-       area — far inside ECC H's ~30% recovery budget), and the halo keeps it
-       from visually fusing with adjacent modules. Because the label only ever
-       exists as this rendered page, the print output is identical to a
-       burned-in logo. */
-    .qr-wrap { position: relative; }
+    .meta { min-width: 0; }
+    .label .tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700;
+      font-size: 2.6mm;
+      line-height: 1.2;
+      letter-spacing: 0.02em;
+      overflow-wrap: anywhere;
+    }
+    .label .org {
+      margin-top: 0.6mm;
+      font-size: 1.8mm;
+      line-height: 1.2;
+      color: #333;
+    }
+    .label.inverted .org { color: #ccc; }
+    /* Large variant for 50×30mm rolls: a 24mm QR (room for the centre logo)
+       beside a 21mm text column, so the tag steps up to 3mm. */
+    .label.large { width: 50mm; height: 30mm; padding: 1.5mm; gap: 2mm; }
+    .label.large .qr-wrap { width: 24mm; }
+    .label.large .tag { font-size: 3mm; }
+    .label.large .org { margin-top: 0.8mm; font-size: 2.2mm; }
+    /* Center-logo tile over the QR, rendered only on the large card and only
+       when an admin has uploaded a label logo (app/services/branding.py) — at
+       18mm the small code needs every module it has. The code is generated
+       with error correction H (app/web/assets.py _qr_svg) precisely so this
+       overlay can cover its middle: the tile spans ~20% of the code's width
+       (~4% of its area — far inside ECC H's ~30% recovery budget), and the
+       halo keeps it from visually fusing with adjacent modules. Because the
+       label only ever exists as this rendered page, the print output is
+       identical to a burned-in logo. */
     .qr-wrap .qr-logo {
       position: absolute;
       left: 50%;
@@ -53,62 +84,6 @@
       box-shadow: 0 0 0 1px #000;
       background: #000;
     }
-    .label .tag {
-      margin-top: 1.5mm;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-weight: 700;
-      font-size: 3.4mm;
-      letter-spacing: 0.02em;
-      word-break: break-all;
-    }
-    .label .org {
-      margin-top: 0.8mm;
-      font-size: 2.4mm;
-      color: #333;
-    }
-    .label.inverted .org { color: #ccc; }
-    /* Compact variant for small rolls (30x20mm): QR left, tag + org run as
-       rotated "spine" lines beside it — the 20mm height gives 18mm of running
-       length, so the full tag fits on one unbroken line where a horizontal
-       column would force an arbitrary wrap. No centre logo — at 17mm the code
-       needs every module it has. */
-    .label.compact {
-      width: 30mm;
-      height: 20mm;
-      padding: 1mm;
-      display: flex;
-      align-items: center;
-      gap: 1mm;
-      text-align: left;
-      overflow: hidden;
-    }
-    .label.compact .qr-wrap { width: 17mm; flex-shrink: 0; }
-    .label.compact .qr-logo { display: none; }
-    /* .meta only exists as a layout box in compact; the standard card keeps
-       its stacked flow as if the wrapper were not there. */
-    .meta { display: contents; }
-    .label.compact .meta {
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      justify-content: center;
-      align-self: stretch;
-      min-width: 0;
-      gap: 0.6mm;
-      overflow: hidden;
-    }
-    .label.compact .tag,
-    .label.compact .org {
-      display: block;
-      margin: 0;
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      white-space: nowrap;
-      max-height: 18mm;
-      overflow: hidden;
-    }
-    .label.compact .tag { font-size: 2.4mm; letter-spacing: 0.04em; }
-    .label.compact .org { font-size: 1.7mm; }
     @media print {
       @page { margin: 0; }
       .screen-only { display: none !important; }
@@ -123,10 +98,10 @@
 </head>
 <body class="min-h-full bg-brand-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
   <div class="stage flex min-h-full flex-col items-center justify-center gap-6 p-8">
-    <div class="label rounded-md border border-zinc-200{% if invert %} inverted{% endif %}{% if size == 'compact' %} compact{% endif %}">
+    <div class="label rounded-md border border-zinc-200{% if invert %} inverted{% endif %}{% if size == 'large' %} large{% endif %}">
       <div class="qr-wrap">
         {{ qr_svg | safe }}
-        {% if has_logo %}<img class="qr-logo" src="/assets/label-logo.svg" alt="">{% endif %}
+        {% if has_logo and size == 'large' %}<img class="qr-logo" src="/assets/label-logo.svg" alt="">{% endif %}
       </div>
       <div class="meta">
         <div class="tag">{{ asset.asset_tag }}</div>
@@ -173,7 +148,7 @@
         disable margins/headers). The QR opens
         <span class="font-mono">{{ target_url }}</span>.
       </p>
-      {% if not has_logo and size != 'compact' %}
+      {% if not has_logo and size == 'large' %}
       <p class="max-w-xs text-center text-xs text-zinc-500">
         No centre logo: upload one under
         <a href="/admin?tab=branding" class="text-brand-600 hover:underline dark:text-brand-300">Admin &rarr; Branding</a>.

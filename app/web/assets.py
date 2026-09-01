@@ -499,10 +499,11 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
     )
 
 
-#: Label sizes -> picker label. "standard" is the original 40mm-wide card;
-#: "compact" targets small rolls (30x20mm, e.g. NIIMBOT M2 30x20) with
-#: the QR beside the tag and no org line or centre logo.
-LABEL_SIZES = (("standard", "Standard · 40mm"), ("compact", "Compact · 30×20mm"))
+#: Label sizes -> picker label (full W×H so the print dialog can be matched).
+#: Both target NIIMBOT M2/M3 thermal-transfer rolls: "standard" is the 40×20mm
+#: card (18mm QR beside the tag + org, no centre logo); "large" is 50×30mm
+#: with a 24mm QR that has room for the centre logo.
+LABEL_SIZES = (("standard", "Standard · 40×20mm"), ("large", "Large · 50×30mm"))
 DEFAULT_LABEL_SIZE = LABEL_SIZES[0][0]
 
 
