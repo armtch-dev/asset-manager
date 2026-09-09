@@ -5,7 +5,7 @@
 {% block page_title %}Software{% endblock %}
 
 {% block page_actions %}
-  <a href="/api/v1/export/licenses.csv" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
+  <a id="licenses-export-link" href="/api/v1/export/licenses.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary" hx-get="/import/licenses" hx-target="#modal" hx-swap="innerHTML">
     <span class="spinner htmx-indicator"></span>{{ icon('upload', 'h-4 w-4') }} Import CSV
@@ -32,6 +32,13 @@
     {% for bc in BILLING_CYCLES %}
     <option value="{{ bc }}" {% if billing_cycle == bc %}selected{% endif %}>{{ bc | humanize }}</option>
     {% endfor %}
+  </select>
+  <select name="renewals_due" class="input w-48" aria-label="Renewal window"
+          hx-get="/licenses" hx-trigger="change" hx-include="closest form"
+          hx-target="#licenses-table" hx-swap="outerHTML"
+          hx-sync="#license-filters:replace" hx-indicator="#licenses-table, #licenses-spinner">
+    <option value="false">All renewal dates</option>
+    <option value="true" {% if renewals_due %}selected{% endif %}>Active renewals ≤ 90d</option>
   </select>
   <span id="licenses-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
 </form>

@@ -12,7 +12,7 @@ from app.services import licenses as service
 from app.services import lookups
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
-from app.web.forms import form_to_dict, validate
+from app.web.forms import ParsedForm, form_to_dict, validate
 
 router = APIRouter(prefix="/licenses")
 
@@ -31,10 +31,12 @@ def licenses_list(
     user: WebUser,
     q: str = "",
     billing_cycle: str = "",
+    renewals_due: bool = False,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
     items, total = service.list_licenses(
-        db, q=q or None, billing_cycle=billing_cycle or None, page=page, per_page=PER_PAGE
+        db, q=q or None, billing_cycle=billing_cycle or None, renewals_due=renewals_due,
+        page=page, per_page=PER_PAGE
     )
     context = {
         "user": user,
@@ -45,8 +47,10 @@ def licenses_list(
         "per_page": PER_PAGE,
         "q": q,
         "billing_cycle": billing_cycle,
+        "renewals_due": renewals_due,
         "base_qs": urlencode(
-            {k: v for k, v in {"q": q, "billing_cycle": billing_cycle}.items() if v}
+            {k: v for k, v in {"q": q, "billing_cycle": billing_cycle,
+                               "renewals_due": "true" if renewals_due else ""}.items() if v}
         ),
     }
     template = (
@@ -54,7 +58,11 @@ def licenses_list(
         if request.headers.get("HX-Request")
         else "licenses_list.html"
     )
-    return templates.TemplateResponse(request, template, context)
+    return templates.TemplateResponse(
+        request, template, context,
+        headers={"HX-Push-Url": f"/licenses?{context['base_qs']}&page={page}"}
+        if request.headers.get("HX-Request") else {},
+    )
 
 
 def _select_options(db: DbSession) -> dict:
@@ -101,8 +109,7 @@ def license_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
 
 
 @router.post("/new")
-async def license_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def license_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(LicenseCreate, data)
     if payload is None:
@@ -144,11 +151,10 @@ def license_edit(request: Request, db: DbSession, user: WebAdmin, license_id: in
 
 
 @router.post("/{license_id}/edit")
-async def license_update(
-    request: Request, db: DbSession, user: WebAdmin, license_id: int
+def license_update(
+    request: Request, db: DbSession, user: WebAdmin, license_id: int, form: ParsedForm
 ) -> Response:
     license = service.get_license(db, license_id)
-    form = await request.form()
     data = form_to_dict(form, drop_empty=False)
     payload, errors = validate(LicenseUpdate, data)
     if payload is None:

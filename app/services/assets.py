@@ -2,7 +2,8 @@ import logging
 import re
 import secrets
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
@@ -17,11 +18,14 @@ from app.models import (
     ComputerDetail,
     Location,
     Person,
+    Vendor,
     utcnow,
 )
 from app.schemas.assets import AssetCreate, AssetRead, AssetUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.lookups import validate_references
+from app.services.stats import asset_attention_filter
 from app.services.webhooks import emit
 
 # Mirror of app.services.sync.SYNCED_HINT_FIELD; duplicated here (as a plain string)
@@ -44,13 +48,15 @@ SORTABLE_COLUMNS = {
     "status": Asset.status,
 }
 
-_LOAD_OPTIONS = (
+_LIST_LOAD_OPTIONS = (
     selectinload(Asset.category),
     selectinload(Asset.vendor),
     selectinload(Asset.location),
     selectinload(Asset.company),
-    selectinload(Asset.assignments).selectinload(Assignment.person),
+    selectinload(Asset._current_assignment).selectinload(Assignment.person),
 )
+_LOAD_OPTIONS = (*_LIST_LOAD_OPTIONS[:-1],
+                 selectinload(Asset.assignments).selectinload(Assignment.person))
 
 #: Single-asset loads (detail/edit/label/assign) additionally pull the 1:1
 #: computer_detail row so the detail page's System info tab never lazy-loads it.
@@ -63,6 +69,8 @@ def _assets_query(db: Session, filters: dict):
     stmt = select(Asset)
     if not filters.get("include_deleted"):
         stmt = stmt.where(Asset.deleted_at.is_(None))
+    if filters.get("attention"):
+        stmt = stmt.where(asset_attention_filter(filters["attention"]))
     q = filters.get("q")
     if q:
         like = f"%{q}%"
@@ -111,6 +119,7 @@ def list_assets(
     condition: str | None = None,
     source: str | None = None,
     brand: str | None = None,
+    attention: str | None = None,
     include_deleted: bool = False,
     page: int = 1,
     per_page: int = 50,
@@ -129,6 +138,7 @@ def list_assets(
             "condition": condition,
             "source": source,
             "brand": brand,
+            "attention": attention,
             "include_deleted": include_deleted,
         },
     )
@@ -139,8 +149,9 @@ def list_assets(
     column = SORTABLE_COLUMNS.get(sort.lstrip("-"))
     if column is None:
         problem(422, f"Unsupported sort field {sort!r}.")
-    stmt = stmt.order_by(column.desc() if descending else column.asc())
-    stmt = stmt.options(*_LOAD_OPTIONS).offset((page - 1) * per_page).limit(per_page)
+    stmt = stmt.order_by(column.desc() if descending else column.asc(),
+                         Asset.id.desc() if descending else Asset.id.asc())
+    stmt = stmt.options(*_LIST_LOAD_OPTIONS).offset((page - 1) * per_page).limit(per_page)
     return list(db.scalars(stmt).all()), total
 
 
@@ -149,11 +160,6 @@ def get_asset(db: Session, asset_id: int, *, include_deleted: bool = True) -> As
     if asset is None or (not include_deleted and asset.deleted_at is not None):
         problem(404, f"Asset {asset_id} not found.")
     return asset
-
-
-def _validate_category(db: Session, category_id: int) -> None:
-    if db.get(Category, category_id) is None:
-        problem(422, f"Category {category_id} does not exist.")
 
 
 def _check_unique(
@@ -226,7 +232,10 @@ _next_asset_tag = next_asset_tag
 
 def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
     data = payload.model_dump()
-    _validate_category(db, data["category_id"])
+    if data["status"] == "assigned":
+        problem(409, "Use the assign flow to assign an asset.")
+    validate_references(db, data, category_id=Category, vendor_id=Vendor,
+                        location_id=Location, company_id=Company)
     if not data.get("asset_tag"):
         data["asset_tag"] = _next_asset_tag(db)
     _check_unique(db, asset_tag=data["asset_tag"], serial_number=data.get("serial_number"))
@@ -240,11 +249,31 @@ def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
     return asset
 
 
-def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor) -> Asset:
+def _lock_assets(db: Session, ids: list[int]) -> None:
+    # A no-op write serializes lifecycle changes on both SQLite and Postgres.
+    # Lock batches in ID order so overlapping bulk actions cannot deadlock.
+    for asset_id in sorted(set(ids)):
+        db.execute(update(Asset).where(Asset.id == asset_id).values(
+            updated_at=Asset.updated_at
+        ).execution_options(synchronize_session=False))
+
+
+def _asset_for_update(db: Session, asset_id: int, *, include_deleted: bool = False) -> Asset:
+    _lock_assets(db, [asset_id])
     asset = get_asset(db, asset_id)
+    db.refresh(asset)
+    if not include_deleted and asset.deleted_at is not None:
+        problem(404, f"Asset {asset_id} not found.")
+    return asset
+
+
+def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor) -> Asset:
+    asset = _asset_for_update(db, asset_id)
     data = payload.model_dump(exclude_unset=True)
-    if "category_id" in data:
-        _validate_category(db, data["category_id"])
+    if "status" in data:
+        _validate_status_change(db, asset, data["status"])
+    validate_references(db, data, category_id=Category, vendor_id=Vendor,
+                        location_id=Location, company_id=Company)
     _check_unique(
         db,
         asset_tag=data.get("asset_tag"),
@@ -262,9 +291,10 @@ def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor)
 
 
 def soft_delete_asset(db: Session, asset_id: int, actor: Actor) -> None:
-    asset = get_asset(db, asset_id)
+    asset = _asset_for_update(db, asset_id, include_deleted=True)
     if asset.deleted_at is not None:
         return
+    _require_return(db, asset)
     asset.deleted_at = utcnow()
     write_audit(
         db, actor, "delete", "asset", asset.id,
@@ -284,6 +314,18 @@ def _open_assignment(db: Session, asset_id: int) -> Assignment | None:
 UNASSIGNABLE_STATUSES = ("retired", "disposed")
 
 
+def _require_return(db: Session, asset: Asset) -> None:
+    if _open_assignment(db, asset.id) is not None:
+        problem(409, f"Asset {asset.asset_tag} already has an open assignment. Return it first.")
+
+
+def _validate_status_change(db: Session, asset: Asset, status: str) -> None:
+    if status == "assigned" and _open_assignment(db, asset.id) is None:
+        problem(409, "Use the assign flow to assign an asset.")
+    if status in _ASSIGNMENT_BLOCKING_STATUSES:
+        _require_return(db, asset)
+
+
 def apply_assignment(
     db: Session, asset: Asset, person: Person, note: str | None, actor: Actor
 ) -> Assignment:
@@ -291,15 +333,27 @@ def apply_assignment(
     ``assigned`` and write the audit entry. Shared by :func:`assign_asset` and
     the sync engine's device-binding step so the rules live in one place.
 
-    Does not commit and does not emit webhooks; callers must first ensure the
-    asset has no open assignment and is not in an ``UNASSIGNABLE_STATUSES``
-    state.
+    Does not commit or emit webhooks. All callers share the same guards.
     """
+    asset = _asset_for_update(db, asset.id)
+    db.refresh(person, attribute_names=["is_active"])
+    if asset.status in UNASSIGNABLE_STATUSES:
+        problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be assigned.")
+    if not person.is_active:
+        problem(409, f"Person {person.full_name!r} is inactive and cannot receive assignments.")
+    _require_return(db, asset)
     before_status = asset.status
     assignment = Assignment(person_id=person.id, assigned_by=actor.label, note=note)
     assignment.asset = asset
     db.add(assignment)
     asset.status = "assigned"
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if "uq_assignment_open_asset" in str(exc.orig) or "assignment.asset_id" in str(exc.orig):
+            problem(409, "Asset already has an open assignment. Refresh and try again.")
+        raise
     write_audit(
         db, actor, "assign", "asset", asset.id,
         build_diff(
@@ -313,11 +367,7 @@ def apply_assignment(
 def assign_asset(
     db: Session, asset_id: int, person_id: int, note: str | None, actor: Actor
 ) -> Asset:
-    asset = get_asset(db, asset_id)
-    if asset.status in UNASSIGNABLE_STATUSES:
-        problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be assigned.")
-    if _open_assignment(db, asset.id) is not None:
-        problem(409, f"Asset {asset.asset_tag} already has an open assignment.")
+    asset = get_asset(db, asset_id, include_deleted=False)
     person = db.get(Person, person_id)
     if person is None:
         problem(404, f"Person {person_id} not found.")
@@ -329,7 +379,7 @@ def assign_asset(
 
 
 def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
-    asset = get_asset(db, asset_id)
+    asset = _asset_for_update(db, asset_id)
     assignment = _open_assignment(db, asset.id)
     if assignment is None:
         problem(409, f"Asset {asset.asset_tag} has no open assignment to return.")
@@ -373,7 +423,7 @@ def reassign_asset(
     the new holder) — the pair is one event, and the previous holder is on the
     assignment history.
     """
-    asset = get_asset(db, asset_id)
+    asset = _asset_for_update(db, asset_id)
     assignment = _open_assignment(db, asset.id)
     if assignment is None:
         problem(
@@ -460,7 +510,9 @@ def _load_bulk_targets(db: Session, ids: list[int], *, include_deleted: bool) ->
     """Load every requested asset (dedup, order-preserving); 404 listing any that are
     missing (and, unless ``include_deleted``, soft-deleted)."""
     unique_ids = list(dict.fromkeys(ids))
-    stmt = select(Asset).where(Asset.id.in_(unique_ids)).options(*_LOAD_OPTIONS)
+    _lock_assets(db, unique_ids)
+    stmt = (select(Asset).where(Asset.id.in_(unique_ids)).options(*_LOAD_OPTIONS)
+            .execution_options(populate_existing=True))
     if not include_deleted:
         stmt = stmt.where(Asset.deleted_at.is_(None))
     by_id = {asset.id: asset for asset in db.scalars(stmt).all()}
@@ -568,13 +620,11 @@ def bulk_update(
 
 
 def bulk_soft_delete(db: Session, ids: list[int], actor: Actor) -> dict[str, int]:
-    """Soft-delete many assets, mirroring single soft_delete_asset exactly.
-
-    The single delete does not block on (nor auto-return) open assignments; it simply
-    stamps ``deleted_at``. Bulk does the same: already-deleted ids are skipped
-    (idempotent, no audit spam), genuinely missing ids 404.
-    """
+    """Delete unassigned assets atomically; already-deleted IDs are skipped."""
     assets = _load_bulk_targets(db, ids, include_deleted=True)
+    for asset in assets:
+        if asset.deleted_at is None:
+            _require_return(db, asset)
     deleted = 0
     for asset in assets:
         if asset.deleted_at is not None:

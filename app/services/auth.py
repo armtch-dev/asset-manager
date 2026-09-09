@@ -11,7 +11,7 @@ import qrcode
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from starlette.responses import Response
 
@@ -191,6 +191,9 @@ def begin_totp_enrollment(db: Session, user: User) -> tuple[str, str, str]:
     user.totp_secret_encrypted = encrypt_settings({"secret": secret})
     user.totp_enabled = False
     user.totp_confirmed_at = None
+    user.totp_challenge = None
+    user.totp_challenge_expires_at = None
+    user.totp_attempts = 0
     db.commit()
     return secret, otpauth_uri, qr_png_base64
 
@@ -241,6 +244,9 @@ def disable_totp(db: Session, user: User, current_password: str, code: str) -> N
     user.totp_secret_encrypted = None
     user.totp_enabled = False
     user.totp_confirmed_at = None
+    user.totp_challenge = None
+    user.totp_challenge_expires_at = None
+    user.totp_attempts = 0
     write_audit(db, user_actor(user), "update", "user", user.id,
                 build_diff({"totp_enabled": True}, {"totp_enabled": False}))
     db.commit()
@@ -254,6 +260,9 @@ def reset_totp(db: Session, target_user: User, actor: Actor) -> None:
     target_user.totp_secret_encrypted = None
     target_user.totp_enabled = False
     target_user.totp_confirmed_at = None
+    target_user.totp_challenge = None
+    target_user.totp_challenge_expires_at = None
+    target_user.totp_attempts = 0
     write_audit(db, actor, "update", "user", target_user.id,
                 build_diff({"totp_enabled": was_enabled, "totp_reset": False},
                            {"totp_enabled": False, "totp_reset": True}))
@@ -269,32 +278,73 @@ def _preauth_serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_settings().secret_key, salt=f"preauth-{_boot_id()}")
 
 
-def sign_preauth(user: User, attempts: int = 0) -> str:
-    """Signed preauth value: user id + purpose + failed-attempt counter.
+def begin_preauth(db: Session, user: User) -> None:
+    """Share one fixed attempt window across web/API and password retries."""
+    now = utcnow()
+    db.execute(
+        update(User).where(
+            User.id == user.id,
+            or_(User.totp_challenge_expires_at.is_(None), User.totp_challenge_expires_at <= now),
+        ).values(
+            totp_challenge=secrets.token_urlsafe(32),
+            totp_challenge_expires_at=now + timedelta(seconds=PREAUTH_MAX_AGE),
+            totp_attempts=0,
+        ).execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(user)
 
-    The counter lives in the (re-issued) cookie itself, so no server-side state.
-    """
-    return _preauth_serializer().dumps({"uid": user.id, "purpose": "totp", "attempts": attempts})
+
+def sign_preauth(user: User) -> str:
+    return _preauth_serializer().dumps(
+        {"uid": user.id, "purpose": "totp", "challenge": user.totp_challenge}
+    )
 
 
 def resolve_preauth(db: Session, cookie_value: str) -> tuple[User, int] | None:
-    """(user, attempts) for a valid, unexpired preauth cookie; None otherwise."""
+    """Read the authoritative attempt count; a consumed/expired nonce is unusable."""
     try:
         data = _preauth_serializer().loads(cookie_value, max_age=PREAUTH_MAX_AGE)
     except (BadSignature, SignatureExpired):
         return None
-    if data.get("purpose") != "totp":
+    if not isinstance(data, dict) or data.get("purpose") != "totp" or not data.get("challenge"):
         return None
     user = db.get(User, data.get("uid"))
-    if user is None or not user.is_active or not user.totp_enabled:
+    if (user is None or not user.is_active or not user.totp_enabled
+            or user.totp_challenge != data["challenge"]
+            or user.totp_challenge_expires_at is None
+            or as_utc(user.totp_challenge_expires_at) <= utcnow()
+            or user.totp_attempts >= PREAUTH_MAX_ATTEMPTS):
         return None
-    return user, int(data.get("attempts", 0))
+    return user, user.totp_attempts
 
 
-def set_preauth_cookie(response: Response, user: User, attempts: int = 0) -> None:
+def verify_login_totp(db: Session, user: User, code: str) -> bool:
+    """Atomically consume one attempt (or the challenge on success)."""
+    challenge = user.totp_challenge
+    valid = verify_totp(user, code)
+    values = {"totp_attempts": User.totp_attempts + 1}
+    if valid:
+        values.update(totp_challenge=None, totp_challenge_expires_at=None)
+    result = db.execute(
+        update(User).where(
+            User.id == user.id, User.is_active.is_(True), User.totp_enabled.is_(True),
+            User.totp_challenge == challenge, User.totp_challenge.is_not(None),
+            User.totp_challenge_expires_at > utcnow(),
+            User.totp_attempts < PREAUTH_MAX_ATTEMPTS,
+            User.totp_secret_encrypted == user.totp_secret_encrypted,
+        ).values(**values).execution_options(synchronize_session=False)
+    )
+    accepted = result.rowcount == 1
+    db.commit()
+    db.refresh(user)
+    return accepted and valid
+
+
+def set_preauth_cookie(response: Response, user: User) -> None:
     response.set_cookie(
         PREAUTH_COOKIE,
-        sign_preauth(user, attempts),
+        sign_preauth(user),
         max_age=PREAUTH_MAX_AGE,
         httponly=True,
         samesite="lax",

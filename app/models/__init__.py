@@ -8,7 +8,7 @@ from app.models.oauth import OAuthClient, OAuthCode, OAuthToken
 from app.models.ops import AuditLog, Integration, SyncRun
 from app.models.people import Person
 from app.models.reports import StolenReport
-from app.models.webhooks import Webhook, WebhookDelivery
+from app.models.webhooks import LicenseRenewalReminder, Webhook, WebhookDelivery
 
 __all__ = [
     "ApiToken",
@@ -22,6 +22,7 @@ __all__ = [
     "ComputerDetail",
     "Integration",
     "License",
+    "LicenseRenewalReminder",
     "Location",
     "OAuthClient",
     "OAuthCode",

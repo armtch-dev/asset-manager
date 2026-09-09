@@ -5,6 +5,7 @@ module only deals in backend-independent keys, which are what the DB stores.
 """
 
 import hashlib
+import logging
 import uuid
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from app.errors import problem
 from app.models import Attachment
 from app.services.auth import Actor
 from app.storage import get_storage
+
+logger = logging.getLogger(__name__)
 
 # mime type -> (stored extension, attachment kind)
 ALLOWED_TYPES: dict[str, tuple[str, str]] = {
@@ -58,7 +61,8 @@ def _make_thumbnail(source: Path, key: str) -> str | None:
                 image.thumbnail((_THUMBNAIL_WIDTH, _THUMBNAIL_WIDTH * 100))
                 image.save(staged.file, "WEBP", quality=80)
             staged.flush()
-    except Exception:  # noqa: BLE001 - thumbnails are best-effort; stage() already discarded partials
+    except Exception:  # noqa: BLE001 - thumbnails are best-effort, including uncertain S3 writes
+        discard_uploads(key)
         return None
     return key
 
@@ -107,9 +111,7 @@ def save_upload(
                 # object is committed.
                 thumbnail_path = _make_thumbnail(staged.path, thumbnail_key)
     except Exception:
-        storage.delete(stored_key)
-        if thumbnail_path:
-            storage.delete(thumbnail_key)
+        discard_uploads(stored_key, thumbnail_key)
         raise
 
     filename = (upload.filename or f"upload{ext}")[:255]
@@ -126,6 +128,16 @@ def save_upload(
         "doc_type": doc_type,
         "uploaded_by": actor.label,
     }
+
+
+def discard_uploads(*keys: str | None) -> None:
+    """Best-effort failure cleanup; attempt every key without masking the upload error."""
+    for key in keys:
+        if key:
+            try:
+                get_storage().delete(key)
+            except Exception:
+                logger.exception("Failed to discard staged upload %s", key)
 
 
 def delete_files(attachment: Attachment) -> None:

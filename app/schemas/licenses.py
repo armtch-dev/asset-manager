@@ -5,37 +5,40 @@ from pydantic import BaseModel, ConfigDict
 
 from app.constants import BILLING_CYCLES, LICENSE_MODELS, LICENSE_STATUSES
 from app.models import License
+from app.schemas.common import Currency, Money, Name, PatchInput, RecordInput, SeatCount
 
 BillingCycle = Literal[BILLING_CYCLES]  # type: ignore[valid-type]
 LicenseModel = Literal[LICENSE_MODELS]  # type: ignore[valid-type]
 LicenseStatus = Literal[LICENSE_STATUSES]  # type: ignore[valid-type]
 
 
-class LicenseCreate(BaseModel):
-    software_name: str
+class LicenseCreate(RecordInput):
+    software_name: Name
     company_id: int | None = None
     provider_id: int | None = None
     billing_cycle: BillingCycle = "yearly"
     license_model: LicenseModel = "per_license"
-    seat_count: int | None = None
-    cost_per_user: float | None = None
-    total_cost: float | None = None
-    currency: str = "USD"
+    seat_count: SeatCount | None = None
+    cost_per_user: Money | None = None
+    total_cost: Money | None = None
+    currency: Currency = "USD"
     renewal_date: date | None = None
     status: LicenseStatus = "active"
     notes: str | None = None
 
 
-class LicenseUpdate(BaseModel):
-    software_name: str | None = None
+class LicenseUpdate(PatchInput):
+    nonnullable_fields = ("software_name", "billing_cycle", "license_model", "currency", "status")
+
+    software_name: Name | None = None
     company_id: int | None = None
     provider_id: int | None = None
     billing_cycle: BillingCycle | None = None
     license_model: LicenseModel | None = None
-    seat_count: int | None = None
-    cost_per_user: float | None = None
-    total_cost: float | None = None
-    currency: str | None = None
+    seat_count: SeatCount | None = None
+    cost_per_user: Money | None = None
+    total_cost: Money | None = None
+    currency: Currency | None = None
     renewal_date: date | None = None
     status: LicenseStatus | None = None
     notes: str | None = None

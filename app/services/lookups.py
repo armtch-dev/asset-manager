@@ -60,6 +60,13 @@ def get_item(db: Session, model: LookupModel, item_id: int):
     return item
 
 
+def validate_references(db: Session, data: dict, **references: LookupModel) -> None:
+    for field, model in references.items():
+        value = data.get(field)
+        if value is not None and db.get(model, value) is None:
+            problem(422, f"{field}: {ENTITY_TYPES[model].capitalize()} {value} not found.")
+
+
 def check_unique_name(
     db: Session, model, name: str, entity_label: str, exclude_id: int | None = None
 ) -> None:

@@ -54,7 +54,8 @@
       <div>
         {{ label('status', 'Status') }}
         <select id="status" name="status" class="input">
-          {% for s in ASSET_STATUSES %}
+          {% set held = asset and asset.open_assignment %}
+          {% for s in ASSET_STATUSES if (s in ('assigned', 'in_repair') if held else s != 'assigned') %}
           <option value="{{ s }}" {{ sel('status', s) }}>{{ s | humanize }}</option>
           {% endfor %}
         </select>

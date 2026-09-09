@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -20,6 +20,10 @@ class User(TimestampMixin, Base):
     totp_secret_encrypted: Mapped[str | None] = mapped_column(Text)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     totp_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    totp_challenge: Mapped[str | None] = mapped_column(String(64))
+    totp_challenge_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    totp_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class ApiToken(TimestampMixin, Base):

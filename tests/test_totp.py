@@ -196,7 +196,7 @@ def test_web_login_wrong_code_three_times_invalidates_preauth(client, db):
         response = client.post("/login/2fa", data={"code": bad}, follow_redirects=False)
         assert response.status_code == 401
         assert "not valid" in response.text
-        assert client.cookies.get("preauth")  # re-issued with attempts+1
+        assert client.cookies.get("preauth")  # remains valid with the server-side attempt count
         assert not client.cookies.get("session")
 
     response = client.post("/login/2fa", data={"code": bad}, follow_redirects=False)
@@ -408,3 +408,102 @@ def test_admin_reset_2fa_via_web(client, db, viewer_user):
     assert fresh.status_code == 303
     assert fresh.headers["location"] == "/"
     assert secret  # silence unused warning; old secret no longer relevant
+
+
+def test_saved_preauth_cookie_cannot_reset_attempts(client, db):
+    secret = enable_totp(db, ADMIN_EMAIL)
+    web_login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    original = client.cookies.get("preauth")
+    for _ in range(3):
+        client.cookies.set("preauth", original)
+        client.post("/login/2fa", data={"code": wrong_code(secret)}, follow_redirects=False)
+    client.cookies.set("preauth", original)
+    response = client.post("/login/2fa", data={"code": valid_code(secret)},
+                           follow_redirects=False)
+    assert response.headers["location"].startswith("/login")
+    assert not client.cookies.get("session")
+
+
+def test_successful_preauth_is_single_use(client, db):
+    secret = enable_totp(db, ADMIN_EMAIL)
+    web_login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    original = client.cookies.get("preauth")
+    client.post("/login/2fa", data={"code": valid_code(secret)}, follow_redirects=False)
+    client.cookies.clear()
+    client.cookies.set("preauth", original)
+    response = client.post("/login/2fa", data={"code": valid_code(secret)},
+                           follow_redirects=False)
+    assert response.headers["location"].startswith("/login")
+    assert not client.cookies.get("session")
+
+
+def test_api_and_password_retries_share_totp_attempt_budget(client, db):
+    secret = enable_totp(db, ADMIN_EMAIL)
+    credentials = {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    for _ in range(3):
+        response = client.post("/api/v1/auth/login",
+                               json={**credentials, "totp_code": wrong_code(secret)})
+        assert response.status_code == 401
+    response = client.post("/api/v1/auth/login",
+                           json={**credentials, "totp_code": valid_code(secret)})
+    assert response.status_code == 401
+    web_login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    response = client.post("/login/2fa", data={"code": valid_code(secret)},
+                           follow_redirects=False)
+    assert response.headers["location"].startswith("/login")
+    assert not client.cookies.get("session")
+
+
+
+def test_expired_server_window_allows_a_fresh_challenge(client, db):
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    secret = enable_totp(db, ADMIN_EMAIL)
+    web_login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    old_cookie = client.cookies.get("preauth")
+    user = get_user(db, ADMIN_EMAIL)
+    user.totp_challenge_expires_at = utcnow() - timedelta(seconds=1)
+    user.totp_attempts = 3
+    db.commit()
+    web_login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    fresh_cookie = client.cookies.get("preauth")
+    assert fresh_cookie != old_cookie
+    client.cookies.clear()
+    client.cookies.set("preauth", old_cookie)
+    client.post("/login/2fa", data={"code": valid_code(secret)}, follow_redirects=False)
+    assert not client.cookies.get("session")
+    client.cookies.clear()
+    client.cookies.set("preauth", fresh_cookie)
+    client.post("/login/2fa", data={"code": valid_code(secret)}, follow_redirects=False)
+    assert client.cookies.get("session")
+
+
+def test_concurrent_totp_requests_cannot_exceed_budget(db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from app.services.auth import begin_preauth, verify_login_totp
+
+    secret = enable_totp(db, ADMIN_EMAIL)
+    user = get_user(db, ADMIN_EMAIL)
+    begin_preauth(db, user)
+    user_id = user.id
+    engine = db.get_bind()
+    barrier = Barrier(6)
+    bad = wrong_code(secret)
+
+    def attempt():
+        with Session(engine) as session:
+            stale_user = session.get(User, user_id)
+            barrier.wait(timeout=5)
+            return verify_login_totp(session, stale_user, bad)
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        assert list(executor.map(lambda _: attempt(), range(6))) == [False] * 6
+    user = get_user(db, ADMIN_EMAIL)
+    assert user.totp_attempts == 3
+    assert not verify_login_totp(db, user, valid_code(secret))

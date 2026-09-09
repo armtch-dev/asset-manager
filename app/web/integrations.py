@@ -11,6 +11,7 @@ from app.services import integrations as service
 from app.services import sync as sync_service
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
+from app.web.forms import ParsedForm
 
 router = APIRouter(prefix="/integrations")
 
@@ -82,8 +83,7 @@ def integration_new(request: Request, db: DbSession, user: WebAdmin) -> Response
 
 
 @router.post("/new")
-async def integration_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def integration_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     provider = str(form.get("provider", "jumpcloud"))
     fields = PROVIDER_FIELDS.get(provider, ())
     settings = {f: str(form.get(f, "")).strip() for f in fields if str(form.get(f, "")).strip()}
@@ -117,11 +117,10 @@ def integration_edit(
 
 
 @router.post("/{integration_id}/edit")
-async def integration_update(
-    request: Request, db: DbSession, user: WebAdmin, integration_id: int
+def integration_update(
+    request: Request, db: DbSession, user: WebAdmin, integration_id: int, form: ParsedForm
 ) -> Response:
     integration = service.get_integration(db, integration_id)
-    form = await request.form()
     values = {key: str(value) for key, value in form.items() if isinstance(value, str)}
     fields = PROVIDER_FIELDS.get(integration.provider, ())
     entered = {f: str(form.get(f, "")).strip() for f in fields if str(form.get(f, "")).strip()}

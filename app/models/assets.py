@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -56,9 +57,16 @@ class Asset(TimestampMixin, Base):
     assignments: Mapped[list["Assignment"]] = relationship(
         back_populates="asset", cascade="all, delete-orphan", order_by="Assignment.assigned_at.desc()"
     )
+    _current_assignment: Mapped["Assignment | None"] = relationship(
+        primaryjoin="and_(Asset.id == Assignment.asset_id, Assignment.returned_at.is_(None))",
+        viewonly=True, uselist=False,
+    )
 
     @property
     def open_assignment(self) -> "Assignment | None":
+        # List/export loads one current assignment; detail/mutations retain full history.
+        if "assignments" not in self.__dict__ and "_current_assignment" in self.__dict__:
+            return self._current_assignment
         return next((a for a in self.assignments if a.returned_at is None), None)
 
 
@@ -86,6 +94,9 @@ class Assignment(TimestampMixin, Base):
     # Composites serve both the FK lookup and the open-assignment filter
     # (`returned_at IS NULL`) used by every assign/return and list render.
     __table_args__ = (
+        Index("uq_assignment_open_asset", "asset_id", unique=True,
+              sqlite_where=text("returned_at IS NULL"),
+              postgresql_where=text("returned_at IS NULL")),
         Index("ix_assignment_asset_id_returned_at", "asset_id", "returned_at"),
         Index("ix_assignment_person_id_returned_at", "person_id", "returned_at"),
     )

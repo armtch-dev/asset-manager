@@ -24,6 +24,7 @@ from app.services.audit import build_diff, entity_labels, list_audit, write_audi
 from app.services.auth import create_api_token, hash_password, reset_totp
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, actor_for
+from app.web.forms import ParsedForm
 
 router = APIRouter(prefix="/admin")
 redirect_router = APIRouter()
@@ -174,11 +175,12 @@ def _lookup_response(
 
 
 @router.post("/lookups/{kind}")
-async def lookup_create(request: Request, db: DbSession, user: WebAdmin, kind: str) -> Response:
+def lookup_create(
+    request: Request, db: DbSession, user: WebAdmin, kind: str, form: ParsedForm
+) -> Response:
     meta = LOOKUP_KINDS.get(kind)
     if meta is None:
         problem(404, f"Unknown admin section {kind!r}.")
-    form = await request.form()
     data = _lookup_form_data(form, meta)
     if not data.get("name"):
         return _lookup_response(request, db, user, kind, error="Name is required.",
@@ -192,13 +194,12 @@ async def lookup_create(request: Request, db: DbSession, user: WebAdmin, kind: s
 
 
 @router.post("/lookups/{kind}/{item_id}/edit")
-async def lookup_update(
-    request: Request, db: DbSession, user: WebAdmin, kind: str, item_id: int
+def lookup_update(
+    request: Request, db: DbSession, user: WebAdmin, kind: str, item_id: int, form: ParsedForm
 ) -> Response:
     meta = LOOKUP_KINDS.get(kind)
     if meta is None:
         problem(404, f"Unknown admin section {kind!r}.")
-    form = await request.form()
     data = _lookup_form_data(form, meta)
     if not data.get("name"):
         return _lookup_response(request, db, user, kind, error="Name is required.",
@@ -477,8 +478,7 @@ def webhook_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
 
 
 @router.post("/webhooks")
-async def webhook_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def webhook_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     values, events = _webhook_form(form)
     try:
         payload = WebhookCreate(
@@ -502,11 +502,10 @@ def webhook_edit(request: Request, db: DbSession, user: WebAdmin, webhook_id: in
 
 
 @router.post("/webhooks/{webhook_id}/edit")
-async def webhook_update(
-    request: Request, db: DbSession, user: WebAdmin, webhook_id: int
+def webhook_update(
+    request: Request, db: DbSession, user: WebAdmin, webhook_id: int, form: ParsedForm
 ) -> Response:
     webhook = webhook_service.get_webhook(db, webhook_id)
-    form = await request.form()
     values, events = _webhook_form(form)
     data: dict = {
         "name": str(form.get("name", "")).strip(),

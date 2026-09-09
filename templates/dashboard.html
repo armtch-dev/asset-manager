@@ -1,162 +1,68 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, action_badge, category_icon, entity_link %}
+{% from "partials/_macros.html" import icon, entity_link %}
 
 {% block title %}Dashboard · Asset Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
 
-{# Numbers on this page are readings off the inventory, so they are set in the
-   mono (instrument) face with tabular figures — the same voice as asset tags
-   and serials elsewhere in the app — while the sans face carries the chrome. #}
-{% macro reading(value, label, href, tone) -%}
-<a {% if href %}href="{{ href }}"{% endif %}
-   class="-mx-2 block rounded-md px-2 py-1 {% if href %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
-  <span class="block font-mono text-3xl font-semibold tabular-nums tracking-tight {{ tone }}">{{ value }}</span>
-  <span class="mt-0.5 block text-xs text-zinc-500">{{ label }}</span>
-</a>
-{%- endmacro %}
-
 {% block content %}
 {% set a = stats.assets %}
-{% set due = a.expiring_within_90_days + stats.license_renewals_within_90_days + a.past_end_of_life %}
-{# Petrol ramp, not the status pill colours: on this bar the statuses are shares
-   of one inventory, not alarms — amber stays reserved for "needs attention".
-   stats.py exposes four of the six statuses, so whatever is left (disposed,
-   lost) is folded into a neutral "Other" segment and the bar still sums to the
-   total. Segments with no filtered view are rendered unlinked. #}
-{% set other = a.total - a.assigned - a.in_stock - a.in_repair - a.retired %}
-{% set segments = [
-  ('Assigned', a.assigned, 'assigned', 'bg-brand-600 dark:bg-brand-300'),
-  ('In stock', a.in_stock, 'in_stock', 'bg-brand-400 dark:bg-brand-500'),
-  ('In repair', a.in_repair, 'in_repair', 'bg-brand-200 dark:bg-brand-700'),
-  ('Retired', a.retired, 'retired', 'bg-zinc-300 dark:bg-zinc-700'),
-] + ([('Other', other, '', 'bg-zinc-200 dark:bg-zinc-800')] if other > 0 else []) %}
-
-{# grid-cols-1 is load-bearing: without an explicit base track the
-   implicit auto column is min-content-sized, and the activity rows'
-   nowrap text blows the layout past narrow viewports. minmax(0,1fr)
-   from grid-cols-* is what allows the cards to shrink. #}
-<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-  {# Left rail marks the one panel that wants action — same border-l-2 accent
-     idiom the sidebar uses for the current page. Amber only while something is
-     actually due; otherwise the card sits as quiet as the rest. #}
-  <div class="card border-l-2 p-5 {% if due %}border-l-amber-400 dark:border-l-amber-500{% else %}border-l-zinc-200 dark:border-l-zinc-800{% endif %}">
-    <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Needs attention</p>
-    {# Clustered with a fixed gap, not spread across the card: below md this
-       card is full-width and justified columns would park the two readings a
-       screen apart. #}
-    <div class="mt-3 flex flex-wrap gap-x-10 gap-y-3">
-      {# No assets filter covers warranty/EOL windows, so that number stays
-         unlinked; renewals open the software list. #}
-      {{ reading(a.past_end_of_life, 'Past EOL', none,
-                 'text-amber-600 dark:text-amber-400' if a.past_end_of_life else 'text-zinc-500 dark:text-zinc-400') }}
-      {{ reading(a.expiring_within_90_days, 'Warranty ≤ 90d', none,
-                 'text-amber-600 dark:text-amber-400' if a.expiring_within_90_days else 'text-zinc-500 dark:text-zinc-400') }}
-      {{ reading(stats.license_renewals_within_90_days, 'Renewals ≤ 90d', '/licenses',
-                 'text-amber-600 dark:text-amber-400' if stats.license_renewals_within_90_days else 'text-zinc-500 dark:text-zinc-400') }}
-    </div>
-  </div>
-
-  <div class="card p-5 md:col-span-2">
-    <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Inventory</p>
-    <div class="mt-3 flex flex-wrap items-start gap-x-6 gap-y-4">
-      <div class="shrink-0">
-        {{ reading(a.total, 'Total assets', '/assets', 'text-zinc-900 dark:text-zinc-100') }}
-      </div>
-      <div class="min-w-[220px] flex-1">
-        {# Picture only: every count it encodes is spelled out in the legend
-           below, and the legend carries the links, so hairline segments never
-           become unhittable targets. #}
-        <div class="mt-2 flex h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true">
-          {%- for label, value, status, color in segments -%}
-          {%- if value %}<div class="{{ color }}" style="width: {{ (value / a.total * 100) | round(2) if a.total else 0 }}%"></div>{% endif -%}
-          {%- endfor -%}
-        </div>
-        <ul class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
-          {% for label, value, status, color in segments %}
-          <li>
-            <a {% if status %}href="/assets?status={{ status }}"{% endif %}
-               class="-mx-1.5 flex items-center gap-2 rounded-md px-1.5 py-1 text-xs {% if status %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
-              <span class="h-2 w-2 shrink-0 rounded-sm {{ color }}" aria-hidden="true"></span>
-              <span class="text-zinc-600 dark:text-zinc-400">{{ label }}</span>
-              <span class="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100">{{ value }}</span>
-            </a>
-          </li>
-          {% endfor %}
-        </ul>
-      </div>
-    </div>
-  </div>
+<div class="grid grid-cols-2 gap-5 border-b border-zinc-200 pb-6 dark:border-zinc-800 sm:grid-cols-4">
+  {% for label, value, href in [
+    ('Total assets', a.total, '/assets'),
+    ('Assigned', a.assigned, '/assets?status=assigned'),
+    ('In stock', a.in_stock, '/assets?status=in_stock'),
+    ('In repair', a.in_repair, '/assets?status=in_repair')
+  ] %}
+  <a href="{{ href }}" class="group rounded-md">
+    <span class="text-xs text-zinc-500 dark:text-zinc-400 group-hover:underline">{{ label }}</span>
+    <span class="mt-1 block text-3xl font-semibold tabular-nums tracking-tight">{{ value }}</span>
+  </a>
+  {% endfor %}
+</div>
+<div class="mt-3 text-right text-xs text-zinc-500 dark:text-zinc-400">
+  <a href="/assets?status=retired" class="hover:underline">Retired <span class="ml-1 tabular-nums">{{ a.retired }}</span></a>
 </div>
 
-{# md pairs the two short cards side by side with the feed full-width below;
-   lg restores the three-column row. #}
-<div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-  {# self-start: the chart card hugs its rows instead of being stretched to the
-     height of the (usually longer) activity feed next to it. #}
-  <div class="card self-start">
-    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <h2 class="text-sm font-semibold">Assets by category</h2>
-    </div>
-    {# Donut palette: the widest-spaced steps of the single-hue harbor ramp,
-       darkest-first in light mode and lightest-first in dark so the largest
-       slice always carries the most contrast against its surface. Validated
-       with the dataviz skill's checker: every adjacent pair >= dE 15.7 under
-       normal vision and CVD; the pale slices' low surface contrast is
-       relieved by the gaps between slices and the legend carrying every
-       count. Slice order is size order, matching the legend top-to-bottom. #}
-    {% set SLICE_STROKE = ['stroke-brand-700 dark:stroke-brand-100',
-                           'stroke-brand-500 dark:stroke-brand-300',
-                           'stroke-brand-300 dark:stroke-brand-500',
-                           'stroke-brand-100 dark:stroke-brand-700'] %}
-    {% set SLICE_SWATCH = ['bg-brand-700 dark:bg-brand-100',
-                           'bg-brand-500 dark:bg-brand-300',
-                           'bg-brand-300 dark:bg-brand-500',
-                           'bg-brand-100 dark:bg-brand-700'] %}
-    <div class="p-5">
-      {% if category_slices %}
-      {% set total = category_slices | map(attribute='count') | sum %}
-      {# Circumference of r=48; each slice is a dash on a stroked circle with a
-         ~2.5-unit surface gap between neighbours (the mark-spec spacer that
-         also keeps pale slices readable). Single-slice case: no gap. #}
-      {% set C = 301.59 %}
-      {% set gap = 2.5 if category_slices | length > 1 else 0 %}
-      <div class="flex flex-wrap items-center gap-x-6 gap-y-4">
-        <svg viewBox="0 0 120 120" class="h-28 w-28 shrink-0" role="img"
-             aria-label="Assets by category">
-          {% set ns = namespace(offset=0) %}
-          {% for slice in category_slices %}
-          {% set frac = slice.count / total if total else 0 %}
-          {% set dash = [frac * C - gap, 0.8] | max %}
-          <circle cx="60" cy="60" r="48" fill="none" stroke-width="22"
-                  class="{{ SLICE_STROKE[loop.index0] }}"
-                  stroke-dasharray="{{ dash | round(2) }} {{ (C - dash) | round(2) }}"
-                  stroke-dashoffset="{{ (-ns.offset) | round(2) }}"
-                  transform="rotate(-90 60 60)">
-            <title>{{ slice.name }} · {{ slice.count }} ({{ (frac * 100) | round(0) | int }}%)</title>
-          </circle>
-          {% set ns.offset = ns.offset + frac * C %}
-          {% endfor %}
-        </svg>
-        <ul class="min-w-0 flex-1 space-y-0.5">
-          {% for slice in category_slices %}
-          {% set cid = none if slice.other is defined else category_ids.get(slice.name) %}
-          <li>
-            <a {% if cid %}href="/assets?category_id={{ cid }}"{% endif %}
-               class="-mx-1.5 flex items-center gap-2 rounded-md px-1.5 py-1 text-xs {% if cid %}transition-colors hover:bg-brand-50 dark:hover:bg-zinc-800/60{% endif %}">
-              <span class="h-2.5 w-2.5 shrink-0 rounded-sm {{ SLICE_SWATCH[loop.index0] }}" aria-hidden="true"></span>
-              <span class="min-w-0 truncate font-medium text-zinc-700 dark:text-zinc-300">{{ slice.name }}</span>
-              <span class="ml-auto shrink-0 font-mono tabular-nums text-zinc-900 dark:text-zinc-100">{{ slice.count }}</span>
-            </a>
-          </li>
-          {% endfor %}
-        </ul>
-      </div>
-      {% else %}
-      <p class="py-4 text-center text-sm text-zinc-500">No assets yet. <a href="/assets/new" class="text-brand-600 hover:underline dark:text-brand-300">Add your first asset</a>.</p>
-      {% endif %}
-    </div>
-  </div>
+<section class="card mt-5 px-5" aria-labelledby="attention-heading">
+  <h2 id="attention-heading" class="pt-5 text-sm font-semibold">Needs attention</h2>
+  <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
+    {% for label, value, href, detail in [
+      ('Past EOL', a.past_end_of_life, '/assets?attention=past_eol', 'Assets past their end-of-life date'),
+      ('Warranty / EOL ≤ 90d', a.expiring_within_90_days, '/assets?attention=expiring', 'Upcoming warranty or end-of-life dates'),
+      ('Renewals ≤ 90d', stats.license_renewals_within_90_days, '/licenses?renewals_due=true', 'Active software licenses due for renewal')
+    ] %}
+    <li>
+      <a href="{{ href }}" class="flex items-center gap-3 rounded-md py-4 group">
+        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold tabular-nums {% if value %}bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400{% else %}bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400{% endif %}">{{ value }}</span>
+        <span class="min-w-0 flex-1"><span class="block text-sm font-medium group-hover:underline">{{ label }}</span><span class="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{{ detail }}</span></span>
+        <span class="shrink-0 text-xs text-brand-600 dark:text-brand-300">View <span aria-hidden="true">→</span></span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
 
+<div class="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+  <div class="min-w-0 space-y-5">
+    <section class="card p-5" aria-labelledby="category-heading">
+      <h2 id="category-heading" class="text-sm font-semibold">Assets by category</h2>
+      {% if stats.assets_by_category %}
+      {% set maximum = stats.assets_by_category | map(attribute='count') | max %}
+      <ul class="mt-3 space-y-1">
+        {% for category in stats.assets_by_category %}
+        <li>
+          <a href="/assets?category_id={{ category_ids.get(category.name) }}" class="group grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_2rem] items-center gap-3 rounded-md py-3 text-xs">
+            <span class="truncate text-zinc-600 dark:text-zinc-300 group-hover:underline" title="{{ category.name }}">{{ category.name }}</span>
+            <span class="h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true"><span class="block h-full rounded-full bg-brand-500 dark:bg-brand-300" style="width: {{ (category.count / maximum * 100) | round(2) }}%"></span></span>
+            <span class="text-right tabular-nums">{{ category.count }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="py-6 text-sm text-zinc-500 dark:text-zinc-400">No assets yet. {% if user.role == 'admin' %}<a href="/assets/new" class="text-brand-600 hover:underline dark:text-brand-300">Add your first asset</a>.{% else %}Assets will appear here when added to inventory.{% endif %}</p>
+      {% endif %}
+    </section>
   <div class="card self-start">
     <div class="flex items-baseline justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
       <h2 class="text-sm font-semibold">End of life</h2>
@@ -185,29 +91,28 @@
     {% endif %}
   </div>
 
-  <div class="card md:col-span-2 lg:col-span-1">
-    <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <h2 class="text-sm font-semibold">Recent activity</h2>
+  </div>
+  <section class="card min-w-0" aria-labelledby="activity-heading">
+    <div class="px-5 pt-5 pb-2">
+      <h2 id="activity-heading" class="text-sm font-semibold">Recent activity</h2>
     </div>
-    <ul class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+    {% set actions = {'create': 'Added', 'update': 'Updated', 'delete': 'Deleted', 'assign': 'Assigned', 'return': 'Returned', 'sync': 'Synced', 'import': 'Imported', 'warranty_update': 'Updated warranty'} %}
+    <ul class="divide-y divide-zinc-100 px-5 dark:divide-zinc-800">
       {% for entry in stats.recent_activity %}
-      <li class="flex items-center gap-3 px-5 py-2.5">
-        {{ action_badge(entry.action) }}
-        <div class="min-w-0 flex-1">
-          <p class="truncate text-sm text-zinc-700 dark:text-zinc-300">
-            {# System sync entries already read "Sync" in the badge, so the actor
-               ("sync") is dropped and only the integration name is shown. #}
-            {% if entry.action != 'sync' %}<span class="font-medium">{{ entry.actor.split(':', 1) | last }}</span>
-            <span class="text-zinc-500">&middot;</span>
-            {% endif %}{{ entity_link(entity_labels, entry) }}
-          </p>
-        </div>
-        <span class="shrink-0 text-xs tabular-nums text-zinc-400 dark:text-zinc-500">{{ entry.created_at | timeago }}</span>
+      <li class="py-3.5">
+        <p class="break-words text-sm text-zinc-700 dark:text-zinc-300">
+          {{ actions.get(entry.action, entry.action | humanize) }} {{ entity_link(entity_labels, entry) }}
+        </p>
+        <p class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+          <span class="break-all">{{ entry.actor.split(':', 1) | last }}</span>
+          <span aria-hidden="true">·</span>
+          <span class="tabular-nums">{{ entry.created_at | timeago }}</span>
+        </p>
       </li>
       {% else %}
-      <li class="px-5 py-6 text-center text-sm text-zinc-500">No activity yet.</li>
+      <li class="py-6 text-sm text-zinc-500 dark:text-zinc-400">No activity yet. Inventory changes will appear here.</li>
       {% endfor %}
     </ul>
-  </div>
+  </section>
 </div>
 {% endblock %}

@@ -81,7 +81,7 @@
 } %}
 
 {% macro soft_badge(color, label) -%}
-<span class="inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium {{ BADGE_COLORS.get(color, BADGE_COLORS['zinc']) }}">{{ label }}</span>
+<span class="inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium {{ BADGE_COLORS.get(color, BADGE_COLORS['zinc']) }}">{{ label }}</span>
 {%- endmacro %}
 
 {% set STATUS_COLORS = {'in_stock': 'emerald', 'assigned': 'blue', 'in_repair': 'amber',

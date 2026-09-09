@@ -56,8 +56,17 @@ def ai_configured(monkeypatch):
     return settings
 
 
-def _apple_mock_client(monkeypatch, payload=None, status=200):
+APPLE_MODEL_XML = (
+    '<?xml version="1.0" encoding="utf-8"?><root><name>CPU Name</name>'
+    "<configCode>MacBook Pro (16-inch, 2021)</configCode>"
+    "<locale>en_US</locale></root>"
+)
+
+
+def _apple_mock_client(monkeypatch, payload=None, status=200, model_xml=APPLE_MODEL_XML):
     def handler(request: httpx.Request) -> httpx.Response:
+        if "support-sp.apple.com" in str(request.url):
+            return httpx.Response(200, text=model_xml)
         return httpx.Response(status, json=payload if payload is not None else {})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
@@ -125,6 +134,33 @@ def test_apple_connector_http_error_degrades(monkeypatch):
     assert result.warranty_expires is None
     assert result.release_year == 2012
     assert any("HTTP 500" in warning for warning in result.warnings)
+
+
+def test_apple_blocked_coverage_still_resolves_model(monkeypatch):
+    _apple_mock_client(monkeypatch, status=403)
+    result = WARRANTY_LOOKUPS["apple"].lookup("FVFHX6KFQ6L4", {})
+    assert result.purchase_date is None
+    assert result.warranty_expires is None
+    assert result.model_hint == "MacBook Pro (16-inch, 2021)"
+    assert any("CAPTCHA" in warning for warning in result.warnings)
+
+
+def test_apple_model_snippet_lookup(monkeypatch):
+    _apple_mock_client(monkeypatch)
+    # 12-char legacy serial -> last 4 chars are the config snippet.
+    result = WARRANTY_LOOKUPS["apple"].lookup("C02XL0GHJGH5", {})
+    assert result.model_hint == "MacBook Pro (16-inch, 2021)"
+
+
+def test_apple_unknown_snippet_and_randomized_serial_degrade(monkeypatch):
+    _apple_mock_client(
+        monkeypatch, model_xml="<root><error>0009</error></root>"
+    )
+    # 10-char randomized serial: no decode, no snippet, no dates.
+    result = WARRANTY_LOOKUPS["apple"].lookup("JN2PTG6FM0", {})
+    assert result.release_year is None
+    assert result.model_hint is None
+    assert result.warranty_expires is None
 
 
 # --- Lenovo connector -------------------------------------------------------------------

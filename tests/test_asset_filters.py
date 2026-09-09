@@ -1,5 +1,8 @@
 """Web-level tests for the assets list filter bar, pagination, and per-page control."""
 
+import re
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
@@ -188,3 +191,42 @@ def test_assign_modal_submit_button_has_spinner(web_admin):
     assert "Assign" in body
     # sanity: the person we created is offered in the picker
     assert person["full_name"] in body
+
+
+def test_status_tabs_keep_secondary_filters_and_page_size(web_admin):
+    location_id = _location_id(web_admin, "Filter workspace")
+    create_asset(web_admin, name="Workspace match", brand="Apple", location_id=location_id)
+    create_asset(web_admin, name="Workspace elsewhere", brand="Apple")
+    params = {"q": "Workspace", "status": "in_stock", "brand": "Apple",
+              "location_id": str(location_id), "per_page": "50"}
+    body = web_admin.get("/assets", params=params).text
+    form = re.search(r'<form id="asset-filters".*?</form>', body, re.DOTALL).group()
+    radios = re.findall(r'<input type="radio"[^>]+>', form)
+    assert len(radios) == 7
+    selected = [radio for radio in radios if "checked" in radio]
+    assert len(selected) == 1 and 'value="in_stock"' in selected[0]
+    for radio in radios:
+        assert 'hx-include="closest form, #per_page"' in radio
+        assert 'hx-sync="#asset-filters:replace"' in radio
+    secondary = re.search(r'<details class="secondary-filters"[^>]*>.*?</details>', form, re.DOTALL)
+    assert secondary and "open" in secondary.group().split(">", 1)[0]
+    for field in ("category_id", "location_id", "company_id", "source", "condition", "brand",
+                  "attention"):
+        assert f'name="{field}"' in secondary.group()
+    response = web_admin.get("/assets", params=params, headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    assert "Workspace match" in response.text and "Workspace elsewhere" not in response.text
+    pushed = parse_qs(urlsplit(response.headers["HX-Push-Url"]).query)
+    assert all(pushed[key] == [value] for key, value in params.items())
+    assert 'id="assets-export-link" hx-swap-oob="true"' in response.text
+
+
+def test_secondary_filters_collapsed_until_needed_and_asset_identity_grouped(web_admin):
+    asset = create_asset(web_admin, name="Workspace laptop")
+    body = web_admin.get("/assets").text
+    details_tag = re.search(r'<details class="secondary-filters"[^>]*>', body).group()
+    assert "open" not in details_tag
+    name_cell = re.search(r'<td[^>]+data-col="name".*?</td>', body, re.DOTALL).group()
+    assert "Workspace laptop" in name_cell and asset["asset_tag"] in name_cell
+    assert "font-mono" in name_cell
+    assert 'x-show="!cols[\'tag\']"' in name_cell

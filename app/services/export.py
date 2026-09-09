@@ -3,12 +3,12 @@ import io
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
-from app.models import Asset, Assignment, License, Person
-from app.services.assets import _assets_query
+from app.models import Asset, License, Person
+from app.services.assets import _LIST_LOAD_OPTIONS, _assets_query
+from app.services.licenses import _licenses_query
 from app.services.people import _people_query, assigned_counts
 
 ASSET_COLUMNS = (
@@ -48,20 +48,20 @@ class Column:
 
 
 #: Assets list catalog: the full ordered set of columns the table can show, and
-#: the only keys ``?columns=`` accepts. Starred-in-the-spec defaults first, in
-#: the order the table renders them; everything after ``updated`` is opt-in.
+#: the only keys ``?columns=`` accepts. Keep catalog order stable for CSV consumers;
+#: visibility defaults offer a quieter inventory without changing saved preferences.
 #: Lives here (service layer) rather than in app/web so that app/web/assets.py,
 #: app/api/export.py and this module can all import it without a cycle — the
 #: template and the export whitelist are the same list.
 ASSET_TABLE_COLUMNS = (
-    Column("tag", "Tag", ("asset_tag",), True),
+    Column("tag", "Tag", ("asset_tag",)),
     Column("name", "Name", ("name",), True),
     Column("type", "Type", ("category",), True),
     Column("status", "Status", ("status",), True),
     Column("assignee", "Assignee", ("assignee",), True),
     Column("location", "Location", ("location",), True),
-    Column("eol", "EOL", ("end_of_life_date",), True),
-    Column("updated", "Updated", ("updated_at",), True),
+    Column("eol", "EOL", ("end_of_life_date",)),
+    Column("updated", "Updated", ("updated_at",)),
     Column("brand", "Brand", ("brand",)),
     Column("model", "Model", ("model",)),
     Column("serial", "Serial", ("serial_number",)),
@@ -186,13 +186,7 @@ def assets_csv(
     yield _csv_line(fields)
     stmt = (
         _assets_query(db, filters or {})
-        .options(
-            selectinload(Asset.category),
-            selectinload(Asset.company),
-            selectinload(Asset.location),
-            selectinload(Asset.vendor),
-            selectinload(Asset.assignments).selectinload(Assignment.person),
-        )
+        .options(*_LIST_LOAD_OPTIONS)
         .order_by(Asset.asset_tag.asc())
     )
     for asset in db.scalars(stmt):
@@ -214,11 +208,10 @@ def people_csv(
         yield _csv_line([_PERSON_FIELDS[field](person, counts) for field in fields])
 
 
-def licenses_csv(db: Session) -> Iterator[str]:
+def licenses_csv(db: Session, filters: dict | None = None) -> Iterator[str]:
     yield _csv_line(list(LICENSE_COLUMNS))
     stmt = (
-        select(License)
-        .where(License.deleted_at.is_(None))
+        _licenses_query(db, filters or {})
         .options(selectinload(License.company), selectinload(License.provider))
         .order_by(License.software_name.asc())
     )

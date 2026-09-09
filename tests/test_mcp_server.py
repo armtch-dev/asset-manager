@@ -527,7 +527,7 @@ def test_invalid_payload_surfaces_the_api_validation_message(mcp_client, admin_t
         mcp_client, "create_asset", {"name": "X", "category_id": 9999}, token=admin_token
     )
     assert "rejected the request as invalid" in message
-    assert "Category 9999 does not exist." in message
+    assert "category_id: Category 9999 not found." in message
 
 
 def test_update_without_any_field_is_rejected_before_the_api(mcp_client, admin_token):

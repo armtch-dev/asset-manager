@@ -1,8 +1,11 @@
+from datetime import date
+
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import CurrentActor, DbSession
-from app.schemas.assets import AssetCondition, AssetStatus, Source
+from app.schemas.assets import AssetAttention, AssetCondition, AssetStatus, Source
+from app.schemas.licenses import BillingCycle
 from app.schemas.people import ContractType
 from app.services.export import (
     ASSET_TABLE_COLUMNS,
@@ -30,6 +33,7 @@ def export_assets(
     condition: AssetCondition | None = None,
     source: Source | None = None,
     brand: str | None = None,
+    attention: AssetAttention | None = None,
     columns: str | None = None,
 ) -> StreamingResponse:
     filters = {
@@ -43,6 +47,7 @@ def export_assets(
         "condition": condition,
         "source": source,
         "brand": brand,
+        "attention": attention,
     }
     # Resolved here, not inside the generator: an invalid key has to fail before
     # the streaming response starts sending 200/text-csv headers.
@@ -79,9 +84,14 @@ def export_people(
 
 
 @router.get("/export/licenses.csv")
-def export_licenses(db: DbSession, actor: CurrentActor) -> StreamingResponse:
+def export_licenses(
+    db: DbSession, actor: CurrentActor, q: str | None = None,
+    billing_cycle: BillingCycle | None = None, company_id: int | None = None,
+    renewing_before: date | None = None, renewals_due: bool = False,
+) -> StreamingResponse:
     return StreamingResponse(
-        licenses_csv(db),
+        licenses_csv(db, {"q": q, "billing_cycle": billing_cycle, "company_id": company_id,
+                          "renewing_before": renewing_before, "renewals_due": renewals_due}),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="licenses.csv"'},
     )

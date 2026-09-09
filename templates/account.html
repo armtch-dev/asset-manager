@@ -5,6 +5,20 @@
 
 {% block content %}
 <div class="mx-auto max-w-2xl space-y-5">
+  <section class="card p-5" x-data="appearancePreferences()" aria-labelledby="appearance-heading">
+    <h2 id="appearance-heading" class="text-base font-semibold">Appearance</h2>
+    <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Saved in this browser for every page.</p>
+    <div class="mt-5 space-y-4">
+      <label class="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" x-model="compact" @change="save()" class="mt-1 h-4 w-4 rounded">
+        <span><span class="font-medium">Compact table rows</span><span class="mt-0.5 block text-sm text-zinc-500 dark:text-zinc-400">Show more inventory with less row spacing.</span></span>
+      </label>
+      <label class="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" x-model="slate" @change="save()" class="mt-1 h-4 w-4 rounded">
+        <span><span class="font-medium">Slate sidebar</span><span class="mt-0.5 block text-sm text-zinc-500 dark:text-zinc-400">Give navigation a darker, more distinct background.</span></span>
+      </label>
+    </div>
+  </section>
   <div id="account-profile">
     {% include "partials/account_profile.html" %}
   </div>

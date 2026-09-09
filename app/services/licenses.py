@@ -5,12 +5,35 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
-from app.models import License, Vendor, utcnow
+from app.models import Company, License, Vendor, utcnow
 from app.schemas.licenses import LicenseCreate, LicenseUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.lookups import validate_references
+from app.services.stats import license_renewal_filter
 
 _LOAD_OPTIONS = (selectinload(License.company), selectinload(License.provider))
+
+
+def _licenses_query(db: Session, filters: dict):
+    stmt = select(License)
+    if not filters.get("include_deleted"):
+        stmt = stmt.where(License.deleted_at.is_(None))
+    q = filters.get("q")
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.outerjoin(Vendor, Vendor.id == License.provider_id).where(
+            or_(License.software_name.ilike(like), Vendor.name.ilike(like))
+        )
+    if filters.get("billing_cycle"):
+        stmt = stmt.where(License.billing_cycle == filters["billing_cycle"])
+    if filters.get("company_id"):
+        stmt = stmt.where(License.company_id == filters["company_id"])
+    if filters.get("renewing_before"):
+        stmt = stmt.where(License.renewal_date < filters["renewing_before"])
+    if filters.get("renewals_due"):
+        stmt = stmt.where(license_renewal_filter())
+    return stmt
 
 
 def list_licenses(
@@ -21,23 +44,15 @@ def list_licenses(
     company_id: int | None = None,
     renewing_before: date | None = None,
     include_deleted: bool = False,
+    renewals_due: bool = False,
     page: int = 1,
     per_page: int = 50,
 ) -> tuple[list[License], int]:
-    stmt = select(License)
-    if not include_deleted:
-        stmt = stmt.where(License.deleted_at.is_(None))
-    if q:
-        like = f"%{q}%"
-        stmt = stmt.outerjoin(Vendor, Vendor.id == License.provider_id).where(
-            or_(License.software_name.ilike(like), Vendor.name.ilike(like))
-        )
-    if billing_cycle:
-        stmt = stmt.where(License.billing_cycle == billing_cycle)
-    if company_id:
-        stmt = stmt.where(License.company_id == company_id)
-    if renewing_before:
-        stmt = stmt.where(License.renewal_date.is_not(None), License.renewal_date < renewing_before)
+    stmt = _licenses_query(db, {
+        "q": q, "billing_cycle": billing_cycle, "company_id": company_id,
+        "renewing_before": renewing_before, "include_deleted": include_deleted,
+        "renewals_due": renewals_due,
+    })
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     stmt = (
         stmt.options(*_LOAD_OPTIONS)
@@ -61,12 +76,16 @@ def _computed_total(data: dict) -> Decimal | None:
         and data.get("cost_per_user") is not None
         and data.get("seat_count") is not None
     ):
-        return Decimal(str(data["cost_per_user"])) * data["seat_count"]
+        total = Decimal(str(data["cost_per_user"])) * data["seat_count"]
+        if total > Decimal("9999999999.99"):
+            problem(422, "Computed total_cost exceeds 9999999999.99.")
+        return total
     return None
 
 
 def create_license(db: Session, payload: LicenseCreate, actor: Actor) -> License:
     data = payload.model_dump()
+    validate_references(db, data, company_id=Company, provider_id=Vendor)
     if data.get("total_cost") is None:
         data["total_cost"] = _computed_total(data)
     license = License(**data)
@@ -80,6 +99,7 @@ def create_license(db: Session, payload: LicenseCreate, actor: Actor) -> License
 def update_license(db: Session, license_id: int, payload: LicenseUpdate, actor: Actor) -> License:
     license = get_license(db, license_id)
     data = payload.model_dump(exclude_unset=True)
+    validate_references(db, data, company_id=Company, provider_id=Vendor)
     if "total_cost" not in data and {"license_model", "cost_per_user", "seat_count"} & set(data):
         effective = {
             "license_model": data.get("license_model", license.license_model),

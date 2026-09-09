@@ -57,7 +57,13 @@
 {%- if key == 'tag' -%}
 <a href="/assets/{{ asset.id }}" class="text-zinc-600 hover:text-brand-600 dark:text-zinc-400 dark:hover:text-brand-300" @click.stop>{{ asset.asset_tag }}</a>
 {%- elif key == 'name' -%}
-<a href="/assets/{{ asset.id }}" class="text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300" @click.stop>{{ asset.name }}</a>
+<div class="asset-name-cell">
+  <span class="asset-device-icon" aria-hidden="true">{{ category_icon(asset.category.name if asset.category else '', 'h-4 w-4') }}</span>
+  <div>
+    <a href="/assets/{{ asset.id }}" class="text-zinc-900 hover:text-brand-600 dark:text-zinc-100 dark:hover:text-brand-300" @click.stop>{{ asset.name }}</a>
+    <div class="mt-1 font-mono text-xs font-normal text-zinc-500" x-show="!cols['tag']">{{ asset.asset_tag }}</div>
+  </div>
+</div>
 {%- elif key == 'type' -%}
 {%- if asset.category %}<span class="inline-flex items-center gap-1.5">{{ category_icon(asset.category.name, 'h-4 w-4 text-zinc-400 dark:text-zinc-500') }}{{ asset.category.name }}</span>{% else %}{{ DASH | safe }}{% endif -%}
 {%- elif key == 'status' -%}
@@ -103,7 +109,7 @@
   {# min-w-max lets the table grow past the card once many columns are on; the
      wrapper's overflow-x-auto then scrolls it instead of squeezing the page. #}
   <div class="overflow-x-auto">
-    <table class="w-full min-w-max text-sm">
+    <table class="w-full min-w-max text-sm" aria-label="Asset inventory">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
           {% if user.role == 'admin' %}
@@ -145,7 +151,7 @@
              the placeholder spans the whole catalog rather than the visible set. #}
           <td colspan="{{ columns | length + (1 if user.role == 'admin' else 0) }}" class="px-4 py-14 text-center">
             <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('laptop', 'h-5 w-5') }}</span>
-            <p class="text-sm text-zinc-500">No assets found.</p>
+            <p class="text-sm text-zinc-500">No assets found. Try a different search or filter.</p>
           </td>
         </tr>
         {% endfor %}
@@ -190,7 +196,7 @@
         {% endfor %}
       </select>
       <button type="button" class="btn-primary h-9"
-              hx-post="/assets/bulk-assign" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-post="/assets/bulk-assign?{{ base_qs }}&amp;page={{ page }}" hx-target="#assets-table" hx-swap="outerHTML"
               hx-include="input[name='ids']:checked, #bulk-bar select[name='person_id']">
         <span class="spinner htmx-indicator"></span>{{ icon('user', 'h-4 w-4') }} Assign
       </button>
@@ -234,7 +240,7 @@
         {% endfor %}
       </select>
       <button type="button" class="btn-primary h-9"
-              hx-post="/assets/bulk" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-post="/assets/bulk?{{ base_qs }}&amp;page={{ page }}" hx-target="#assets-table" hx-swap="outerHTML"
               hx-include="input[name='ids']:checked, #bulk-bar select">
         <span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Apply
       </button>
@@ -245,7 +251,7 @@
     {# Group 4 — danger: Delete, separated by the divider above #}
     <div class="inline-flex items-center">
       <button type="button" class="btn-danger h-9"
-              hx-post="/assets/bulk-delete" hx-target="#assets-table" hx-swap="outerHTML"
+              hx-post="/assets/bulk-delete?{{ base_qs }}&amp;page={{ page }}" hx-target="#assets-table" hx-swap="outerHTML"
               hx-include="input[name='ids']:checked"
               :hx-confirm="'Delete ' + selected.length + ' selected asset(s)? This cannot be undone.'">
         <span class="spinner htmx-indicator"></span>{{ icon('trash', 'h-4 w-4') }} Delete

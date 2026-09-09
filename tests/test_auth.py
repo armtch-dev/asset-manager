@@ -154,6 +154,7 @@ def test_preauth_cookie_invalidated_by_boot_id_rotation(db):
     db.commit()
 
     _write_boot_id("boot-a")
+    auth.begin_preauth(db, admin)
     cookie = auth.sign_preauth(admin)
     assert auth.resolve_preauth(db, cookie) is not None
 

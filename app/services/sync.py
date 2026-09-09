@@ -300,6 +300,10 @@ def _upsert_person(
     if person is None:
         person = maps.by_email.get(email)
         if person is not None:  # adopt the manual record
+            if person.source != "manual" or person.external_id:
+                run.skipped_count += 1
+                lines.append(f"user {ext.external_id} skipped (email already linked)")
+                return
             person.source = provider
             person.external_id = ext.external_id
             maps.by_external_id[ext.external_id] = person
@@ -366,11 +370,21 @@ def _upsert_asset(
     maps: _AssetMaps,
 ) -> None:
     asset = maps.by_external_id.get(device.external_id)
+    if asset is not None and asset.deleted_at is not None:
+        run.skipped_count += 1
+        lines.append(f"device {device.external_id} skipped (asset deleted)")
+        return
     created = False
     changed = False
     if asset is None and device.serial_number:
         asset = maps.by_serial.get(device.serial_number)
         if asset is not None:  # adopt the manual record instead of duplicating it
+            if asset.deleted_at is not None or asset.source != "manual" or asset.external_id:
+                run.skipped_count += 1
+                lines.append(
+                    f"device {device.external_id} skipped (serial already linked or deleted)"
+                )
+                return
             asset.source = provider
             asset.external_id = device.external_id
             maps.by_external_id[device.external_id] = asset
@@ -454,7 +468,7 @@ def _sync_assignment(
     commit.
     """
     asset = assets.by_external_id.get(device.external_id)
-    if asset is None:  # defensive: the device upsert phase always registers it
+    if asset is None or asset.deleted_at is not None:
         return
     if (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED_FLAG):
         lines.append(
@@ -570,7 +584,9 @@ def _reconcile_missing(
     db: Session, provider: str, seen: set[str], run: SyncRun, lines: list[str]
 ) -> None:
     """Flag assets from this source that this run's upstream no longer reports."""
-    for asset in db.scalars(select(Asset).where(Asset.source == provider)):
+    for asset in db.scalars(
+        select(Asset).where(Asset.source == provider, Asset.deleted_at.is_(None))
+    ):
         if asset.external_id in seen:
             continue
         fields = dict(asset.custom_fields or {})

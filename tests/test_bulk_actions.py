@@ -1,6 +1,7 @@
 """Tests for bulk multi-select asset actions: service rules, API, and web UI."""
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models import Asset, AuditLog, Category, Company, Location, Person, User
@@ -315,13 +316,13 @@ def test_bulk_soft_delete_already_deleted_skipped(db):
     assert result == {"deleted": 0}
 
 
-def test_bulk_soft_delete_mirrors_single_allows_assigned(db):
-    # Single soft_delete neither blocks nor auto-returns open assignments; bulk matches.
+def test_bulk_soft_delete_requires_return(db):
     a = _make_asset(db, "A")
     _assign(db, a)
-    result = service.bulk_soft_delete(db, [a.id], ACTOR)
-    assert result == {"deleted": 1}
-    assert db.get(Asset, a.id).deleted_at is not None
+    with pytest.raises(HTTPException) as exc:
+        service.bulk_soft_delete(db, [a.id], ACTOR)
+    assert exc.value.status_code == 409
+    assert db.get(Asset, a.id).deleted_at is None
 
 
 # --- Service: bulk category clears sync hint & sync stops reverting ---------------
@@ -642,7 +643,7 @@ def test_web_bulk_bar_has_assign_control(web_admin):
     person = create_person(web_admin)
     response = web_admin.get("/assets")
     assert response.status_code == 200
-    assert 'hx-post="/assets/bulk-assign"' in response.text
+    assert 'hx-post="/assets/bulk-assign?per_page=25&amp;page=1"' in response.text
     assert 'name="person_id"' in response.text
     # Active person appears as an option in the bulk assign select.
     assert person["full_name"] in response.text

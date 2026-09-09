@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Integer, case, func, or_, select
+from sqlalchemy import Integer, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Asset, AuditLog, Category, License, utcnow
@@ -23,9 +23,23 @@ def _year_expression(db: Session):
     return func.extract("year", Asset.end_of_life_date)
 
 
+def asset_attention_filter(attention: str, today: date | None = None):
+    today = today or utcnow().date()
+    dates = (Asset.end_of_life_date < today if attention == "past_eol" else or_(
+        Asset.warranty_expires.between(today, today + timedelta(days=EXPIRY_WINDOW_DAYS)),
+        Asset.end_of_life_date.between(today, today + timedelta(days=EXPIRY_WINDOW_DAYS)),
+    ))
+    return and_(Asset.deleted_at.is_(None), Asset.status.notin_(("retired", "disposed")), dates)
+
+
+def license_renewal_filter(today: date | None = None):
+    today = today or utcnow().date()
+    return and_(License.deleted_at.is_(None), License.status == "active",
+                License.renewal_date.between(today, today + timedelta(days=EXPIRY_WINDOW_DAYS)))
+
+
 def dashboard_stats(db: Session) -> dict:
     today = datetime.now(UTC).date()
-    horizon = today + timedelta(days=EXPIRY_WINDOW_DAYS)
     live = Asset.deleted_at.is_(None)
 
     # Warranty/EOL stats are "needs replacement attention" numbers: assets whose
@@ -33,21 +47,10 @@ def dashboard_stats(db: Session) -> dict:
     lifecycle_active = Asset.status.notin_(("retired", "disposed"))
 
     expiring = db.scalar(
-        select(func.count(Asset.id)).where(
-            live,
-            lifecycle_active,
-            or_(
-                Asset.warranty_expires.between(today, horizon),
-                Asset.end_of_life_date.between(today, horizon),
-            ),
-        )
+        select(func.count(Asset.id)).where(asset_attention_filter("expiring", today))
     ) or 0
     renewals = db.scalar(
-        select(func.count(License.id)).where(
-            License.deleted_at.is_(None),
-            License.status == "active",
-            License.renewal_date.between(today, horizon),
-        )
+        select(func.count(License.id)).where(license_renewal_filter(today))
     ) or 0
     by_category = db.execute(
         select(Category.name, func.count(Asset.id))
@@ -80,7 +83,7 @@ def dashboard_stats(db: Session) -> dict:
             func.sum(case((Asset.end_of_life_date < date(current_year, 1, 1), 1), else_=0)),
             func.sum(case((Asset.end_of_life_date < today, 1), else_=0)),
         )
-        .where(lifecycle_active, Asset.end_of_life_date.is_not(None))
+        .where(live, lifecycle_active, Asset.end_of_life_date.is_not(None))
         .group_by(year_expr)
     ).all()
     eol_by_year = {

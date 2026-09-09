@@ -335,7 +335,7 @@ def test_assign_and_return_emit_events(db, wh_env, recorder):
 # --- license.renewal_due scheduler check ---------------------------------------------
 
 
-def test_renewal_due_fires_once_per_threshold(db, wh_env, recorder):
+def test_renewal_due_fires_once_per_threshold(db, wh_env, recorder, monkeypatch):
     make_webhook(db, events=("license.renewal_due",))
     today = utcnow().date()
     license_ = License(software_name="Slack", status="active",
@@ -362,10 +362,32 @@ def test_renewal_due_fires_once_per_threshold(db, wh_env, recorder):
     assert len(recorder.calls) == 2
 
     # Crossing the 7-day threshold later fires exactly the missing one.
-    license_.renewal_date = today + timedelta(days=6)
-    db.commit()
+    later = utcnow() + timedelta(days=19)
+    monkeypatch.setattr(webhooks_module, "utcnow", lambda: later)
     assert webhooks_module.check_license_renewals() == 1
     assert json.loads(recorder.calls[-1]["content"])["data"]["threshold_days"] == 7
+
+
+@pytest.mark.parametrize("prune", [False, True])
+def test_renewal_dedupe_tracks_cycle_independently_of_delivery_history(
+    db, wh_env, recorder, monkeypatch, prune,
+):
+    webhook = make_webhook(db, events=("license.renewal_due", "asset.created"))
+    license_ = License(software_name="Annual", status="active",
+                       renewal_date=utcnow().date() + timedelta(days=25))
+    db.add(license_)
+    db.commit()
+    assert webhooks_module.check_license_renewals() == 2
+    if prune:
+        monkeypatch.setattr(webhooks_module, "MAX_DELIVERIES", 1)
+        webhooks_module.emit("asset.created", {"id": 1}, wait=True)
+        assert [row.event for row in deliveries_for(db, webhook.id)] == ["asset.created"]
+        assert webhooks_module.check_license_renewals() == 0
+    else:
+        license_.renewal_date += timedelta(days=1)
+        db.commit()
+        assert webhooks_module.check_license_renewals() == 2
+        assert webhooks_module.check_license_renewals() == 0
 
 
 # --- Send test -----------------------------------------------------------------------
@@ -443,3 +465,35 @@ def test_admin_webhooks_tab_renders(admin_client, db, wh_env, recorder):
     tab = admin_client.get("/admin/tabs/webhooks")
     assert tab.status_code == 200
     assert "Delivery history" in tab.text
+
+
+def test_renewal_claim_precedes_async_delivery_and_releases_on_submit_failure(
+    db, wh_env, recorder, monkeypatch,
+):
+    license_ = License(software_name="Annual", status="active",
+                       renewal_date=utcnow().date() + timedelta(days=45))
+    db.add(license_)
+    db.commit()
+    assert webhooks_module.check_license_renewals() == 0  # no subscribers, no claim
+    make_webhook(db, events=("license.renewal_due",))
+
+    class PendingExecutor:
+        def __init__(self):
+            self.jobs = []
+            self.fail = True
+
+        def submit(self, fn, *args):
+            if self.fail:
+                raise RuntimeError("executor unavailable")
+            self.jobs.append((fn, args))
+
+    executor = PendingExecutor()
+    monkeypatch.setattr(webhooks_module, "_executor", executor)
+    assert webhooks_module.check_license_renewals() == 0
+    executor.fail = False
+    assert webhooks_module.check_license_renewals() == 1
+    assert webhooks_module.check_license_renewals() == 0
+    assert len(executor.jobs) == 1
+    fn, args = executor.jobs[0]
+    fn(*args)
+    assert len(recorder.calls) == 1

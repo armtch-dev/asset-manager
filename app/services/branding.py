@@ -35,8 +35,10 @@ point of failure, and we avoid shipping a full SVG sanitiser (or a new dependenc
 for one file per instance.
 """
 
+import logging
 import os
 import re
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -51,6 +53,7 @@ from app.services.auth import Actor
 LOGO_FILENAME = "qr-logo.svg"
 MAX_LOGO_KB = 512
 MAX_LOGO_BYTES = MAX_LOGO_KB * 1024
+logger = logging.getLogger(__name__)
 
 #: Elements/attributes that must never appear in a stored logo.
 _FORBIDDEN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -153,21 +156,27 @@ def save_logo(db: Session, upload: UploadFile, actor: Actor) -> int:
     # Write-then-rename so a concurrent label render never sees a half-written
     # file. The rename happens AFTER the commit: if the DB write fails, the
     # previous logo stays in place and only the temp file is discarded.
-    temp = path.with_name(f".{LOGO_FILENAME}.tmp")
-    temp.write_text(text, encoding="utf-8")
-
-    write_audit(
-        db, actor, "update" if replacing else "create", "branding", None,
-        build_diff({}, {
-            "asset": "qr_label_logo",
-            "filename": (upload.filename or LOGO_FILENAME)[:255],
-            "size_bytes": len(raw),
-        }),
-    )
+    temp = path.with_name(f".{LOGO_FILENAME}.{uuid.uuid4().hex}.tmp")
     try:
+        temp.write_text(text, encoding="utf-8")
+        write_audit(
+            db, actor, "update" if replacing else "create", "branding", None,
+            build_diff({}, {
+                "asset": "qr_label_logo",
+                "filename": (upload.filename or LOGO_FILENAME)[:255],
+                "size_bytes": len(raw),
+            }),
+        )
         db.commit()
     except Exception:
-        temp.unlink(missing_ok=True)
+        try:
+            db.rollback()
+        except Exception:
+            logger.exception("Failed to roll back branding upload")
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Failed to discard staged logo %s", temp)
         raise
     os.replace(temp, path)
     return len(raw)

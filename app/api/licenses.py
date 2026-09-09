@@ -19,6 +19,7 @@ def list_licenses(
     company_id: int | None = None,
     renewing_before: date | None = None,
     include_deleted: bool = False,
+    renewals_due: bool = False,
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=200),
 ) -> Page[LicenseRead]:
@@ -29,6 +30,7 @@ def list_licenses(
         company_id=company_id,
         renewing_before=renewing_before,
         include_deleted=include_deleted,
+        renewals_due=renewals_due,
         page=page,
         per_page=per_page,
     )

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.schemas.assets import (
+    AssetAttention,
     AssetCondition,
     AssetCreate,
     AssetHistory,
@@ -41,6 +42,7 @@ def list_assets(
     condition: AssetCondition | None = None,
     source: Source | None = None,
     brand: str | None = None,
+    attention: AssetAttention | None = None,
     include_deleted: bool = False,
     sort: str = "-updated_at",
     page: int = Query(1, ge=1),
@@ -58,6 +60,7 @@ def list_assets(
         condition=condition,
         source=source,
         brand=brand,
+        attention=attention,
         include_deleted=include_deleted,
         sort=sort,
         page=page,

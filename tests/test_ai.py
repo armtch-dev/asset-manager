@@ -230,3 +230,27 @@ def test_ai_settings_validation():
     assert normalize_ai_base_url("http://localhost:11434/v1") == "http://localhost:11434/v1"
     with pytest.raises(RuntimeError):
         normalize_ai_base_url("ftp://nope.example")
+
+
+def test_slow_ai_form_does_not_block_other_requests(admin_client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+
+    def slow_proposal(*args):
+        entered.set()
+        release.wait(timeout=5)
+        return {"name": "Draft"}, []
+
+    monkeypatch.setattr(ai_service, "asset_import_proposal", slow_proposal)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        pending = executor.submit(admin_client.post, "/assets/ai-import", data={"text": "invoice"})
+        try:
+            assert entered.wait(timeout=2), "AI request never reached the service"
+            health = executor.submit(admin_client.get, "/api/v1/healthz")
+            assert health.result(timeout=2).status_code == 200
+            assert not pending.done(), "AI service should still be waiting"
+        finally:
+            release.set()
+        assert pending.result(timeout=2).status_code == 200

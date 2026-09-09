@@ -845,6 +845,86 @@ def synced_asset(db, category_name: str, custom_fields: dict | None = None) -> A
     return asset
 
 
+@pytest.mark.parametrize(
+    ("source", "external_id"),
+    [("intune", "other"), ("fake", "other"), ("manual", "other")],
+)
+def test_sync_email_collision_preserves_owner(
+    db, fake_connector, integration, source, external_id
+):
+    person = Person(
+        full_name="Original", email="ada@example.com", source=source,
+        external_id=external_id, is_active=False,
+    )
+    db.add(person)
+    db.commit()
+    fake_connector.users = [make_user(email="ADA@example.com")]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert run.skipped_count == 1
+    assert "email already linked" in run.log
+    assert (person.source, person.external_id, person.full_name, person.is_active) == (
+        source, external_id, "Original", False,
+    )
+    assert len(db.scalars(select(Person)).all()) == 1
+    assert db.scalars(select(Assignment)).all() == []
+
+
+def test_sync_adopts_unlinked_manual_person(db, fake_connector, integration):
+    person = Person(full_name="Original", email="ada@example.com")
+    db.add(person)
+    db.commit()
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert (person.source, person.external_id, person.full_name) == (
+        "fake", "u-1", "Ada Lovelace",
+    )
+    assert db.scalar(select(Assignment)).person_id == person.id
+
+
+@pytest.mark.parametrize(
+    ("source", "external_id", "deleted"),
+    [
+        ("intune", "other", False), ("fake", "other", False),
+        ("manual", "other", False), ("manual", None, True),
+        ("fake", "dev-1", True), ("fake", "other", True),
+    ],
+)
+def test_sync_serial_collision_preserves_owner_and_tombstone(
+    db, fake_connector, integration, source, external_id, deleted
+):
+    asset = synced_asset(db, "Laptop")
+    asset.source = source
+    asset.external_id = external_id
+    asset.deleted_at = utcnow() if deleted else None
+    db.commit()
+    fake_connector.users = [make_user()]
+    fake_connector.devices = [make_device(assigned_user_external_id="u-1")]
+
+    run = run_sync(db, integration)
+
+    assert run.status == "success"
+    assert run.skipped_count == 1
+    assert "skipped" in run.log
+    assert (asset.source, asset.external_id, asset.name, asset.status) == (
+        source, external_id, "previously-synced", "in_stock",
+    )
+    assert (asset.deleted_at is not None) == deleted
+    assert asset.computer_detail is None
+    assert asset.custom_fields == (
+        {"missing_upstream": True} if source == "fake" and not deleted else {}
+    )
+    assert len(db.scalars(select(Asset)).all()) == 1
+    assert db.scalars(select(Assignment)).all() == []
+
+
 def test_sync_corrects_legacy_laptop_to_mobile_phone(db, fake_connector, integration):
     # The live bug: an iPhone synced before mobile hints existed sits in
     # "Laptop" with no stored hint. The targeted migration recategorizes it.

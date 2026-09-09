@@ -102,15 +102,73 @@
     /* Depth = layering: white surface on the brand-50 canvas, hairline border,
        and a whisper of shadow. Dark mode gets depth from surface lightness
        (zinc-900 on zinc-950), so the shadow is light-mode only. */
-    @apply rounded-lg border border-zinc-200 bg-white shadow-sm shadow-zinc-900/[0.04]
+    @apply rounded-lg border border-zinc-200/80 bg-white
       dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-none;
   }
   .th {
-    @apply px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-zinc-500;
+    @apply bg-zinc-50/70 px-4 py-3 text-left text-xs font-medium tracking-wide text-zinc-500 dark:bg-zinc-800/30 dark:text-zinc-400;
   }
   .td {
-    @apply px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300;
+    @apply px-4 py-4 text-sm text-zinc-700 dark:text-zinc-300;
   }
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight text-brand-700 dark:text-zinc-100 sm:text-[28px];
+  }
+  .asset-status-tabs {
+    @apply mb-5 flex flex-wrap gap-x-5 gap-y-2 border-b border-zinc-200 dark:border-zinc-800;
+  }
+  .asset-status-option {
+    @apply cursor-pointer;
+  }
+  .asset-status-option > span {
+    @apply block border-b-2 border-transparent pb-3 text-sm text-zinc-500 dark:text-zinc-400;
+  }
+  .asset-status-option > input:checked + span {
+    @apply border-brand-600 font-medium text-brand-700 dark:border-brand-300 dark:text-brand-300;
+  }
+  .asset-status-option > input:focus-visible + span {
+    @apply rounded-sm outline outline-2 outline-offset-4 outline-brand-500;
+  }
+  .asset-toolbar {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .secondary-filters {
+    @apply mt-3;
+  }
+  .secondary-filters > summary {
+    @apply w-fit cursor-pointer rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300;
+  }
+  .asset-filter-grid {
+    @apply mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4;
+  }
+  .asset-filter-grid .input { width: 100%; }
+  .asset-name-cell {
+    @apply flex items-center gap-3;
+  }
+  .asset-device-icon {
+    @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-500 dark:bg-zinc-800 dark:text-brand-300;
+  }
+}
+
+/* Display preferences live on the root, so they survive every HTMX swap. */
+.compact-tables .td { padding-top: .5rem; padding-bottom: .5rem; }
+.compact-tables .th { padding-top: .5rem; padding-bottom: .5rem; }
+.slate-sidebar .app-sidebar { background: #253237; border-color: #35474f; color: #e0fbfc; }
+.slate-sidebar .sidebar-nav-link { color: #b9ccd3; }
+.slate-sidebar .sidebar-nav-link[aria-current="page"],
+.slate-sidebar .sidebar-nav-link:hover { background: #354951; color: #fff; }
+.slate-sidebar .app-sidebar .text-zinc-500,
+.slate-sidebar .app-sidebar .text-zinc-400,
+.slate-sidebar .app-sidebar .text-zinc-600,
+.slate-sidebar .app-sidebar .text-zinc-700 { color: #b9ccd3; }
+.slate-sidebar .app-sidebar .border-t { border-color: #455960; }
+.slate-sidebar .app-sidebar .rounded-full { background: #354951; color: #e0fbfc; }
+.slate-sidebar .app-sidebar button:hover,
+.slate-sidebar .app-sidebar a:hover { background-color: #354951; color: #fff; }
+
+@media (pointer: coarse) {
+  .input { font-size: 16px; }
+  .btn-primary, .btn-secondary, .btn-danger { min-height: 44px; }
 }
 
 /* ---------------------------------------------------------------------------

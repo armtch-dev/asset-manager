@@ -365,9 +365,9 @@ def test_dashboard_activity_links_entities_and_labels(web_admin, db):
     body = web_admin.get("/").text
     assert "Dashboard Laptop" in body
     assert f'href="/assets/{asset_id}"' in body
-    assert "Warranty ≤ 90d" in body
+    assert "Warranty / EOL ≤ 90d" in body
     assert "Past EOL" in body
-    assert "Warranty / EOL" not in body
+    assert 'href="/assets?attention=expiring"' in body
     assert "Retired" in body
     assert "End of life" in body
 
@@ -443,8 +443,8 @@ def _assert_catalog_renders(body: str, shown: tuple[str, ...], hidden: tuple[str
 def test_assets_list_renders_the_whole_column_catalog(web_admin):
     _assert_catalog_renders(
         _column_page(web_admin.get("/assets")),
-        shown=("tag", "name", "type", "status", "assignee", "location", "eol", "updated"),
-        hidden=("brand", "model", "serial", "vendor", "company", "condition", "source",
+        shown=("name", "type", "status", "assignee", "location"),
+        hidden=("tag", "eol", "updated", "brand", "model", "serial", "vendor", "company", "condition", "source",
                 "purchase_date", "cost", "warranty_expires", "created_at"),
     )
 
@@ -503,3 +503,24 @@ def test_wide_tables_scroll_inside_their_card(web_admin):
     for path in ("/assets", "/people"):
         body = _column_page(web_admin.get(path))
         assert re.search(r'class="overflow-x-auto">\s*<table class="[^"]*min-w-max', body)
+
+
+def test_parsed_form_upload_stays_open_for_handler_and_closes_afterward(admin_client, monkeypatch):
+    from app.web import assets as asset_routes
+
+    uploaded = []
+    original = asset_routes.form_to_dict
+
+    def capture_form(form, **kwargs):
+        file = form["unused_upload"].file
+        assert not file.closed
+        uploaded.append(file)
+        return original(form, **kwargs)
+
+    monkeypatch.setattr(asset_routes, "form_to_dict", capture_form)
+    response = admin_client.post(
+        "/assets/new", data={"name": "Missing category"},
+        files={"unused_upload": ("note.txt", b"ignored file", "text/plain")},
+    )
+    assert response.status_code == 422
+    assert len(uploaded) == 1 and uploaded[0].closed

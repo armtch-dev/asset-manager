@@ -10,14 +10,15 @@ from app.services.auth import (
     PREAUTH_COOKIE,
     PREAUTH_MAX_ATTEMPTS,
     SESSION_COOKIE,
+    begin_preauth,
     clear_preauth_cookie,
     clear_session_cookie,
     resolve_preauth,
     resolve_session,
     set_preauth_cookie,
     set_session_cookie,
+    verify_login_totp,
     verify_password,
-    verify_totp,
 )
 from app.web import templates
 from app.web.deps import DbSession
@@ -26,7 +27,7 @@ router = APIRouter()
 
 # Flash-style messages carried across redirects by a known key (never raw text).
 LOGIN_FLASH_MESSAGES = {
-    "totp-restart": "Too many incorrect codes. Sign in again to restart verification.",
+    "totp-restart": "Too many incorrect codes. Wait five minutes before signing in again.",
     "totp-expired": "Your verification window expired. Sign in again.",
 }
 
@@ -105,6 +106,13 @@ def login_submit(
     if user.totp_enabled:
         # Password is only half the story: no session yet, just a short-lived preauth.
         # The destination rides along in the URL and is re-validated on use.
+        begin_preauth(db, user)
+        if user.totp_attempts >= PREAUTH_MAX_ATTEMPTS:
+            response = RedirectResponse(
+                _with_next("/login?flash=totp-restart", next_url), status_code=303
+            )
+            clear_preauth_cookie(response)
+            return response
         response = RedirectResponse(_with_next("/login/2fa", next_url), status_code=303)
         set_preauth_cookie(response, user)
         return response
@@ -146,14 +154,13 @@ def login_2fa_submit(
         )
         clear_preauth_cookie(response)
         return response
-    user, attempts = resolved
-    if verify_totp(user, code):
+    user, _attempts = resolved
+    if verify_login_totp(db, user, code):
         response = RedirectResponse(_after_login(next_url), status_code=303)
         clear_preauth_cookie(response)
         set_session_cookie(response, user)
         return response
-    attempts += 1
-    if attempts >= PREAUTH_MAX_ATTEMPTS:
+    if user.totp_attempts >= PREAUTH_MAX_ATTEMPTS:
         response = RedirectResponse(
             _with_next("/login?flash=totp-restart", next_url), status_code=303
         )
@@ -167,7 +174,6 @@ def login_2fa_submit(
          "error": "That code is not valid. Check your authenticator app and try again."},
         status_code=401,
     )
-    set_preauth_cookie(response, user, attempts)
     return response
 
 

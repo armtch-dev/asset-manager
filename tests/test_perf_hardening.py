@@ -325,7 +325,8 @@ def _auth_settings(base_url: str):
 )
 def test_auth_cookies_secure_flag_follows_base_url(monkeypatch, base_url, expect_secure):
     monkeypatch.setattr(auth_module, "get_settings", lambda: _auth_settings(base_url))
-    user = SimpleNamespace(id=1)
+    monkeypatch.setattr(auth_module, "_boot_id", lambda: "test-boot")
+    user = SimpleNamespace(id=1, totp_challenge="test-challenge")
 
     response = Response()
     auth_module.set_session_cookie(response, user)

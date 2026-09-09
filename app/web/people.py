@@ -15,7 +15,7 @@ from app.services.assets import list_assets
 from app.services.export import PERSON_TABLE_COLUMNS, default_visibility
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
-from app.web.forms import form_to_dict, validate
+from app.web.forms import ParsedForm, form_to_dict, validate
 
 router = APIRouter(prefix="/people")
 
@@ -104,8 +104,7 @@ def person_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
 
 
 @router.post("/new")
-async def person_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def person_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(PersonCreate, data)
     if payload is None:
@@ -151,11 +150,10 @@ def person_edit(request: Request, db: DbSession, user: WebAdmin, person_id: int)
 
 
 @router.post("/{person_id}/edit")
-async def person_update(
-    request: Request, db: DbSession, user: WebAdmin, person_id: int
+def person_update(
+    request: Request, db: DbSession, user: WebAdmin, person_id: int, form: ParsedForm
 ) -> Response:
     person = service.get_person(db, person_id)
-    form = await request.form()
     data = form_to_dict(form, drop_empty=False, checkboxes=("is_active",))
     payload, errors = validate(PersonUpdate, data)
     if payload is None:

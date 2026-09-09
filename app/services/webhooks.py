@@ -17,14 +17,9 @@ Testing escape hatches
       retry tests instant.
 
 license.renewal_due dedupe
-    Licenses have no spare column to track which reminder thresholds already
-    fired, and this feature must not touch other teams' models. Instead the
-    daily check treats the presence of a ``license.renewal_due`` delivery row
-    whose payload carries the same ``license_id`` + ``threshold_days`` as "this
-    threshold already fired". Trade-offs (accepted, small-scale tool): a
-    threshold may re-fire if its delivery rows were pruned past the 200-row
-    cap, or if no webhook subscribed at the time (in which case nothing was
-    sent anyway, so the re-fire is the desired behavior).
+    A durable reminder row records each license, renewal date and threshold
+    before queueing deliveries, independently of delivery history pruning.
+    No subscribers means no row, so subscribing later still sends reminders.
 """
 
 from __future__ import annotations
@@ -36,16 +31,18 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_session_factory
 from app.errors import problem
 from app.integrations.base import decrypt_settings, encrypt_settings
-from app.models import License, Webhook, WebhookDelivery, utcnow
+from app.models import License, LicenseRenewalReminder, Webhook, WebhookDelivery, utcnow
 from app.schemas.webhooks import WebhookCreate, WebhookRead, WebhookUpdate
 from app.services.audit import build_diff, mask_value, write_audit
 from app.services.auth import Actor
@@ -366,26 +363,46 @@ def _deliver(webhook_id: int, url: str, secret: str | None, event: str,
         logger.exception("Webhook %s: recording %s delivery failed", webhook_id, event)
 
 
-def emit(event: str, data: dict, *, wait: bool = False) -> None:
+def emit(event: str, data: dict, *, wait: bool = False) -> bool:
     """Fan an event out to every enabled webhook subscribed to it.
 
     Call AFTER the originating transaction commits. Subscribers are selected in
     a fresh session (never the caller's); deliveries run on the module thread
     pool unless ``wait=True`` (synchronous, for tests and the scheduler).
-    Failures are logged and never raised to the caller.
+    Returns whether any delivery was submitted. Failures are logged.
     """
+    reminder_key = None
+    claimed = False
+    submitted = 0
     try:
         if event not in EVENTS:
             logger.error("Refusing to emit unknown webhook event %r", event)
-            return
+            return False
         with get_session_factory()() as db:
             targets = [
                 (webhook.id, webhook.url, _plain_secret(webhook))
                 for webhook in db.scalars(select(Webhook).where(Webhook.enabled.is_(True)))
                 if event in (webhook.events or [])
             ]
-        if not targets:
-            return
+            if not targets:
+                return False
+            if event == "license.renewal_due":
+                reminder_key = (data["license_id"], date.fromisoformat(data["renewal_date"]),
+                                data["threshold_days"])
+                if db.get(LicenseRenewalReminder, reminder_key) is not None:
+                    return False
+                db.add(LicenseRenewalReminder(
+                    license_id=reminder_key[0], renewal_date=reminder_key[1],
+                    threshold_days=reminder_key[2],
+                ))
+                # ponytail: in-process queue; a crash after claiming can lose a reminder.
+                # Use a durable outbox if guaranteed delivery becomes necessary.
+                try:
+                    db.commit()
+                    claimed = True
+                except IntegrityError:
+                    db.rollback()  # A concurrent check already claimed this reminder.
+                    return False
         payload = _build_payload(event, data)
         body = json.dumps(payload, default=str).encode()
         for webhook_id, url, secret in targets:
@@ -393,8 +410,19 @@ def emit(event: str, data: dict, *, wait: bool = False) -> None:
                 _deliver(webhook_id, url, secret, event, payload, body)
             else:
                 _get_executor().submit(_deliver, webhook_id, url, secret, event, payload, body)
+            submitted += 1
     except Exception:
         logger.exception("Webhook emit for %s failed", event)
+        if claimed and submitted == 0:
+            try:
+                with get_session_factory()() as db:
+                    reminder = db.get(LicenseRenewalReminder, reminder_key)
+                    if reminder is not None:
+                        db.delete(reminder)
+                        db.commit()
+            except Exception:
+                logger.exception("Releasing renewal reminder claim failed")
+    return submitted > 0
 
 
 def send_test(webhook: Webhook) -> tuple[bool, str]:
@@ -420,27 +448,25 @@ def send_test(webhook: Webhook) -> tuple[bool, str]:
 # --- license.renewal_due daily check ------------------------------------------------
 
 
-def _fired_renewal_thresholds(db: Session) -> set[tuple[int, int]]:
-    """(license_id, threshold_days) pairs that already have a delivery row."""
-    fired: set[tuple[int, int]] = set()
-    stmt = select(WebhookDelivery.payload).where(WebhookDelivery.event == "license.renewal_due")
-    for payload in db.scalars(stmt):
-        data = (payload or {}).get("data", {})
-        if "license_id" in data and "threshold_days" in data:
-            fired.add((data["license_id"], data["threshold_days"]))
-    return fired
+def _fired_renewal_thresholds(db: Session) -> set[tuple[int, date, int]]:
+    return set(db.execute(select(
+        LicenseRenewalReminder.license_id,
+        LicenseRenewalReminder.renewal_date,
+        LicenseRenewalReminder.threshold_days,
+    ).join(License, License.id == LicenseRenewalReminder.license_id).where(
+        License.renewal_date == LicenseRenewalReminder.renewal_date,
+    )).tuples())
 
 
 def check_license_renewals() -> int:
-    """Daily job: emit ``license.renewal_due`` once per license per threshold.
+    """Daily job: emit ``license.renewal_due`` once per license renewal date and threshold.
 
     Fires for active, non-deleted licenses whose ``renewal_date`` is within
     60/30/7 days; dedupe is documented in the module docstring. Deliveries run
     on the module executor (NOT in the scheduler thread): a dead subscriber
     would otherwise stall APScheduler for up to ~3×(10s timeout + 25s backoff)
-    per webhook. The next daily run is 24 hours away, so the dedupe rows are
-    always committed by then. Returns the number of events emitted; never
-    raises.
+    per webhook. A durable claim precedes queueing, so pending deliveries also
+    suppress duplicate checks. Returns the number of events submitted; never raises.
     """
     emitted = 0
     try:
@@ -459,9 +485,9 @@ def check_license_renewals() -> int:
             if days_left < 0:
                 continue
             for threshold in RENEWAL_THRESHOLDS:
-                if days_left > threshold or (license_.id, threshold) in fired:
+                if days_left > threshold or (license_.id, license_.renewal_date, threshold) in fired:
                     continue
-                emit(
+                sent = emit(
                     "license.renewal_due",
                     {
                         "license_id": license_.id,
@@ -471,8 +497,9 @@ def check_license_renewals() -> int:
                         "threshold_days": threshold,
                     },
                 )
-                fired.add((license_.id, threshold))
-                emitted += 1
+                if sent:
+                    fired.add((license_.id, license_.renewal_date, threshold))
+                    emitted += 1
     except Exception:
         logger.exception("License renewal webhook check failed")
     return emitted

@@ -54,6 +54,8 @@ def _problem_response(
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(LoginRequiredError)
     async def login_required_handler(request: Request, exc: LoginRequiredError) -> Response:
+        if request.headers.get("HX-Request"):
+            return Response(headers={"HX-Redirect": "/login"})
         return RedirectResponse("/login", status_code=303)
 
     @app.exception_handler(StarletteHTTPException)
@@ -69,7 +71,10 @@ def register_error_handlers(app: FastAPI) -> None:
         return _problem_response(
             422,
             "Request validation failed.",
-            extra={"errors": jsonable_encoder(exc.errors())},
+            extra={"errors": jsonable_encoder([
+                {key: err[key] for key in ("type", "loc", "msg")}
+                for err in exc.errors()
+            ])},
         )
 
     @app.exception_handler(FileNotFoundError)

@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +15,7 @@ DOC_TYPES = {
     "license": ("agreement", "invoice", "other"),
 }
 _PARENT_MODELS = {"asset": Asset, "license": License}
+logger = logging.getLogger(__name__)
 
 
 def _validate_parent(db: Session, entity_type: str, entity_id: int) -> None:
@@ -51,26 +54,27 @@ def create_attachment(
     _validate_parent(db, entity_type, entity_id)
     _validate_doc_type(db, entity_type, entity_id, doc_type)
     fields = files.save_upload(entity_type, entity_id, upload, doc_type, actor)
-    attachment = Attachment(**fields)
-    db.add(attachment)
-    db.flush()
-    write_audit(
-        db, actor, "create", "attachment", attachment.id,
-        build_diff({}, {
-            "entity_type": entity_type,
-            "entity_id": entity_id,
-            "filename": attachment.filename,
-            "doc_type": attachment.doc_type,
-            "sha256": attachment.sha256,
-        }),
-    )
     try:
+        attachment = Attachment(**fields)
+        db.add(attachment)
+        db.flush()
+        write_audit(
+            db, actor, "create", "attachment", attachment.id,
+            build_diff({}, {
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "filename": attachment.filename,
+                "doc_type": attachment.doc_type,
+                "sha256": attachment.sha256,
+            }),
+        )
         db.commit()
     except Exception:
-        # The bytes are already staged in storage; a failed commit must not
-        # leave orphaned objects behind the DB row that never happened.
-        db.rollback()
-        files.delete_files(attachment)
+        try:
+            db.rollback()
+        except Exception:
+            logger.exception("Failed to roll back attachment upload")
+        files.discard_uploads(fields["stored_path"], fields["thumbnail_path"])
         raise
     return attachment
 

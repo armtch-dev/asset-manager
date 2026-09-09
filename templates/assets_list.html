@@ -25,76 +25,30 @@
    freshly inserted <th>/<td> land inside this ancestor and bind their x-show to
    the state that was already there. #}
 <div x-data='columnPrefs("am_columns_assets", {{ column_defaults | tojson }})'>
-<form id="asset-filters" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
-  <div class="relative min-w-[200px] max-w-sm flex-1">
+<form id="asset-filters" class="mb-5" onsubmit="return false">
+  <fieldset class="asset-status-tabs" aria-label="Filter assets by status">
+    <legend class="sr-only">Asset status</legend>
+    {% for value, label in [('', 'All assets'), ('assigned', 'Assigned'), ('in_stock', 'In stock'), ('in_repair', 'In repair'), ('retired', 'Retired'), ('disposed', 'Disposed'), ('lost', 'Lost')] %}
+    <label class="asset-status-option">
+      <input type="radio" name="status" value="{{ value }}" class="sr-only" {% if status == value %}checked{% endif %}
+             hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+             hx-target="#assets-table" hx-swap="outerHTML"
+             hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+      <span>{{ label }}</span>
+    </label>
+    {% endfor %}
+  </fieldset>
+  <div class="asset-toolbar flex flex-wrap items-center gap-3">
+  <div class="relative min-w-[200px] flex-1">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
-    <input type="search" name="q" value="{{ q }}" placeholder="Search tag, serial, name, hostname…"
+    <input type="search" name="q" aria-label="Search assets" value="{{ q }}" placeholder="Search tag, serial, name, hostname…"
            class="input w-full pl-9"
            hx-get="/assets" hx-trigger="input changed delay:300ms, search"
-           hx-include="closest form" hx-target="#assets-table" hx-swap="outerHTML"
+           hx-include="closest form, #per_page" hx-target="#assets-table" hx-swap="outerHTML"
            hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
   </div>
-  <select name="status" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All statuses</option>
-    {% for s in ASSET_STATUSES %}
-    <option value="{{ s }}" {% if status == s %}selected{% endif %}>{{ s | humanize }}</option>
-    {% endfor %}
-  </select>
-  <select name="category_id" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All categories</option>
-    {% for cat in categories %}
-    <option value="{{ cat.id }}" {% if category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
-    {% endfor %}
-  </select>
-  <select name="location_id" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All locations</option>
-    {% for loc in locations %}
-    <option value="{{ loc.id }}" {% if location_id == loc.id %}selected{% endif %}>{{ loc.name }}</option>
-    {% endfor %}
-  </select>
-  <select name="company_id" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All companies</option>
-    {% for co in companies %}
-    <option value="{{ co.id }}" {% if company_id == co.id %}selected{% endif %}>{{ co.name }}</option>
-    {% endfor %}
-  </select>
-  <select name="source" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All sources</option>
-    {% for src in sources %}
-    <option value="{{ src }}" {% if source == src %}selected{% endif %}>{{ src | humanize }}</option>
-    {% endfor %}
-  </select>
-  <select name="condition" class="input w-40"
-          hx-get="/assets" hx-trigger="change" hx-include="closest form"
-          hx-target="#assets-table" hx-swap="outerHTML"
-          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
-    <option value="">All conditions</option>
-    {% for c in ASSET_CONDITIONS %}
-    <option value="{{ c }}" {% if condition == c %}selected{% endif %}>{{ c | humanize }}</option>
-    {% endfor %}
-  </select>
-  <input type="text" name="brand" value="{{ brand }}" placeholder="Brand…"
-         class="input w-40"
-         hx-get="/assets" hx-trigger="input changed delay:300ms" hx-include="closest form"
-         hx-target="#assets-table" hx-swap="outerHTML"
-         hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
   <span id="assets-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
-  <div class="ml-auto flex items-center gap-3">
+  <div class="ml-auto flex flex-wrap items-center gap-3">
     {{ columns_menu(columns) }}
     {# Navigates by hand so the chosen columns ride along: exportUrl() reads the
        href at click time, which is whatever the last OOB swap left there. #}
@@ -103,6 +57,70 @@
       {{ icon('download', 'h-4 w-4') }} Export CSV
     </a>
   </div>
+  </div>
+  <details class="secondary-filters" {% if category_id or location_id or company_id or source or condition or brand or attention %}open{% endif %}>
+    <summary>Filters</summary>
+    <div class="asset-filter-grid">
+  <select name="category_id" aria-label="Category" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All categories</option>
+    {% for cat in categories %}
+    <option value="{{ cat.id }}" {% if category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="location_id" aria-label="Location" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All locations</option>
+    {% for loc in locations %}
+    <option value="{{ loc.id }}" {% if location_id == loc.id %}selected{% endif %}>{{ loc.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="company_id" aria-label="Company" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All companies</option>
+    {% for co in companies %}
+    <option value="{{ co.id }}" {% if company_id == co.id %}selected{% endif %}>{{ co.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="source" aria-label="Source" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All sources</option>
+    {% for src in sources %}
+    <option value="{{ src }}" {% if source == src %}selected{% endif %}>{{ src | humanize }}</option>
+    {% endfor %}
+  </select>
+  <select name="condition" aria-label="Condition" class="input w-40"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All conditions</option>
+    {% for c in ASSET_CONDITIONS %}
+    <option value="{{ c }}" {% if condition == c %}selected{% endif %}>{{ c | humanize }}</option>
+    {% endfor %}
+  </select>
+  <input type="text" name="brand" aria-label="Brand" value="{{ brand }}" placeholder="Brand…"
+         class="input w-40"
+         hx-get="/assets" hx-trigger="input changed delay:300ms" hx-include="closest form, #per_page"
+         hx-target="#assets-table" hx-swap="outerHTML"
+         hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+  <select name="attention" class="input w-48" aria-label="Attention"
+          hx-get="/assets" hx-trigger="change" hx-include="closest form, #per_page"
+          hx-target="#assets-table" hx-swap="outerHTML"
+          hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
+    <option value="">All dates</option>
+    <option value="past_eol" {% if attention == 'past_eol' %}selected{% endif %}>Past end of life</option>
+    <option value="expiring" {% if attention == 'expiring' %}selected{% endif %}>Warranty / EOL ≤ 90d</option>
+  </select>
+    </div>
+  </details>
 </form>
 
 <div id="bulk-banner" class="empty:hidden"></div>

@@ -27,7 +27,7 @@ parse the error simply retries forever.
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.datastructures import URL
 
@@ -123,8 +123,15 @@ def _oauth_error_response(exc: OAuthError) -> JSONResponse:
     )
 
 
+async def _registration_payload(request: Request) -> Any:
+    try:
+        return await request.json()
+    except ValueError:
+        return None
+
+
 @router.post("/oauth/register")
-async def register(request: Request, db: DbSession) -> Response:
+def register(db: DbSession, payload: Annotated[Any, Depends(_registration_payload)]) -> Response:
     """Open dynamic registration. Public clients only; no secret is issued.
 
     Open on purpose: a connector has no way to pre-arrange credentials, and a
@@ -133,10 +140,6 @@ async def register(request: Request, db: DbSession) -> Response:
     the same name + redirect URIs return the existing record instead of piling up
     rows (Claude re-registers whenever a connector is re-added).
     """
-    try:
-        payload = await request.json()
-    except ValueError:
-        payload = None
     if not isinstance(payload, dict):
         return _oauth_error_response(
             OAuthError("invalid_client_metadata", "Send a JSON object of client metadata.")

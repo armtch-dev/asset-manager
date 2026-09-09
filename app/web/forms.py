@@ -1,7 +1,20 @@
 """Helpers turning HTML form submissions into validated pydantic payloads."""
 
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import Depends, Request
 from pydantic import BaseModel, ValidationError
 from starlette.datastructures import FormData
+
+
+async def parsed_form(request: Request) -> AsyncIterator[FormData]:
+    """Parse on the event loop, then let sync routes run in FastAPI's worker pool."""
+    async with request.form() as form:
+        yield form
+
+
+ParsedForm = Annotated[FormData, Depends(parsed_form)]
 
 
 def form_to_dict(

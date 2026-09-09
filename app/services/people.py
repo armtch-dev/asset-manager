@@ -2,10 +2,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import problem
-from app.models import Assignment, Person
+from app.models import Assignment, Location, Person
 from app.schemas.people import PersonCreate, PersonRead, PersonUpdate
 from app.services.audit import build_diff, write_audit
 from app.services.auth import Actor
+from app.services.lookups import validate_references
 from app.services.webhooks import emit
 
 _LOAD_OPTIONS = (selectinload(Person.location),)
@@ -90,6 +91,7 @@ def assigned_counts(db: Session, person_ids: list[int] | None = None) -> dict[in
 
 def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
     data = payload.model_dump()
+    validate_references(db, data, location_id=Location)
     # Emails are stored lowercased everywhere (here, imports, sync) so lookups
     # can compare == on the raw column instead of an unindexable lower(email).
     data["email"] = data["email"].lower()
@@ -107,6 +109,7 @@ def create_person(db: Session, payload: PersonCreate, actor: Actor) -> Person:
 def update_person(db: Session, person_id: int, payload: PersonUpdate, actor: Actor) -> Person:
     person = get_person(db, person_id)
     data = payload.model_dump(exclude_unset=True)
+    validate_references(db, data, location_id=Location)
     if "email" in data:
         data["email"] = data["email"].lower()  # emails are stored lowercased
         _check_unique_email(db, data["email"], exclude_id=person.id)

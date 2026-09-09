@@ -1,50 +1,60 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.constants import ASSET_CONDITIONS, ASSET_STATUSES, SOURCES
 from app.models import Asset, Assignment
-from app.schemas.common import AuditEntryRead
+from app.schemas.common import AuditEntryRead, Currency, Money, Name, PatchInput, RecordInput
 
+AssetAttention = Literal["past_eol", "expiring"]
 AssetStatus = Literal[ASSET_STATUSES]  # type: ignore[valid-type]
 AssetCondition = Literal[ASSET_CONDITIONS]  # type: ignore[valid-type]
 Source = Literal[SOURCES]  # type: ignore[valid-type]
 
 
-class AssetCreate(BaseModel):
-    asset_tag: str | None = None
-    serial_number: str | None = None
-    name: str
+class AssetCreate(RecordInput):
+    asset_tag: Annotated[str, StringConstraints(min_length=1, max_length=50)] | None = None
+    serial_number: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Name
     category_id: int
     status: AssetStatus = "in_stock"
     condition: AssetCondition | None = None
-    brand: str | None = None
-    model: str | None = None
+    brand: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    model: Annotated[str, StringConstraints(min_length=1, max_length=150)] | None = None
     purchase_date: date | None = None
-    cost: float | None = None
-    currency: str = "USD"
+    cost: Money | None = None
+    currency: Currency = "USD"
     warranty_expires: date | None = None
     end_of_life_date: date | None = None
     vendor_id: int | None = None
     location_id: int | None = None
     company_id: int | None = None
     notes: str | None = None
-    custom_fields: dict = {}
+    custom_fields: dict = Field(default_factory=dict)
+
+    @field_validator("status")
+    @classmethod
+    def require_assignment_action(cls, value):
+        if value == "assigned":
+            raise ValueError("Use the assign action to assign an asset to a person")
+        return value
 
 
-class AssetUpdate(BaseModel):
-    asset_tag: str | None = None
-    serial_number: str | None = None
-    name: str | None = None
+class AssetUpdate(PatchInput):
+    nonnullable_fields = ("asset_tag", "name", "category_id", "status", "currency", "custom_fields")
+
+    asset_tag: Annotated[str, StringConstraints(min_length=1, max_length=50)] | None = None
+    serial_number: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    name: Name | None = None
     category_id: int | None = None
     status: AssetStatus | None = None
     condition: AssetCondition | None = None
-    brand: str | None = None
-    model: str | None = None
+    brand: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    model: Annotated[str, StringConstraints(min_length=1, max_length=150)] | None = None
     purchase_date: date | None = None
-    cost: float | None = None
-    currency: str | None = None
+    cost: Money | None = None
+    currency: Currency | None = None
     warranty_expires: date | None = None
     end_of_life_date: date | None = None
     vendor_id: int | None = None

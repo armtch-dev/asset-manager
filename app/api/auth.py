@@ -14,11 +14,12 @@ from app.schemas.auth import (
 )
 from app.services.audit import build_diff, write_audit
 from app.services.auth import (
+    begin_preauth,
     clear_session_cookie,
     create_api_token,
     set_session_cookie,
+    verify_login_totp,
     verify_password,
-    verify_totp,
 )
 
 router = APIRouter()
@@ -33,7 +34,8 @@ def login(payload: LoginRequest, response: Response, db: DbSession) -> LoginResp
         # Bearer API tokens are unaffected by 2FA; only the login endpoint enforces it.
         if not payload.totp_code:
             problem(401, "totp_required")
-        if not verify_totp(user, payload.totp_code):
+        begin_preauth(db, user)
+        if not verify_login_totp(db, user, payload.totp_code):
             problem(401, "totp_invalid")
     set_session_cookie(response, user)
     return LoginResponse(email=user.email, role=user.role)

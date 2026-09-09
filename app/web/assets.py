@@ -29,7 +29,7 @@ from app.services.export import ASSET_TABLE_COLUMNS, default_visibility
 from app.services.sync import provider_label
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
-from app.web.forms import form_to_dict, validate
+from app.web.forms import ParsedForm, form_to_dict, validate
 
 router = APIRouter(prefix="/assets")
 
@@ -147,104 +147,54 @@ def _clamped_per_page(value: str) -> int:
     return PER_PAGE
 
 
+def _assets_table_context(request: Request, db: DbSession, user) -> dict:
+    params = request.query_params
+    filters = {key: params.get(key, "") for key in
+               ("q", "status", "condition", "source", "brand", "attention")}
+    if filters["attention"] not in ("", "past_eol", "expiring"):
+        problem(422, "Unsupported attention filter.")
+    filters.update({key: _int_or_none(params.get(key, ""))
+                    for key in ("category_id", "location_id", "company_id")})
+    per_page = _clamped_per_page(params.get("per_page", ""))
+    page = max(1, _int_or_none(params.get("page", "")) or 1)
+    items, total = service.list_assets(db, **filters, page=page, per_page=per_page)
+    last_page = max(1, (total + per_page - 1) // per_page)
+    if page > last_page:
+        page = last_page
+        items, total = service.list_assets(db, **filters, page=page, per_page=per_page)
+    return {
+        "user": user, "active_nav": "assets", "assets": items, "total": total,
+        "page": page, "per_page": per_page, "per_page_choices": PER_PAGE_CHOICES,
+        **filters,
+        "base_qs": _query_string(**filters, per_page=per_page),
+        "sources": SOURCES, "people": _active_people(db) if user.role == "admin" else [],
+        **_COLUMN_CONTEXT, **_select_options(db),
+    }
+
+
+def _table_response(request: Request, context: dict, *, bulk: bool = False) -> Response:
+    partial = bulk or bool(request.headers.get("HX-Request"))
+    headers = {}
+    if partial:
+        headers["HX-Replace-Url" if bulk else "HX-Push-Url"] = (
+            f"/assets?{context['base_qs']}&page={context['page']}"
+        )
+    return templates.TemplateResponse(
+        request, "partials/assets_table.html" if partial else "assets_list.html", context,
+        headers=headers,
+    )
+
+
 @router.get("")
 def assets_list(
-    request: Request,
-    db: DbSession,
-    user: WebUser,
-    q: str = "",
-    status: str = "",
-    category_id: str = "",  # "" when the "All categories" option is selected
-    location_id: str = "",
-    company_id: str = "",
-    condition: str = "",
-    source: str = "",
-    brand: str = "",
+    request: Request, db: DbSession, user: WebUser,
     page: Annotated[int, Query(ge=1)] = 1,
-    per_page: str = "",
 ) -> Response:
-    category_filter = _int_or_none(category_id)
-    location_filter = _int_or_none(location_id)
-    company_filter = _int_or_none(company_id)
-    per_page_value = _clamped_per_page(per_page)
-    items, total = service.list_assets(
-        db,
-        q=q or None,
-        status=status or None,
-        category_id=category_filter,
-        location_id=location_filter,
-        company_id=company_filter,
-        condition=condition or None,
-        source=source or None,
-        brand=brand or None,
-        page=page,
-        per_page=per_page_value,
-    )
-    context = {
-        "user": user,
-        "active_nav": "assets",
-        "assets": items,
-        "total": total,
-        "page": page,
-        "per_page": per_page_value,
-        "per_page_choices": PER_PAGE_CHOICES,
-        "q": q,
-        "status": status,
-        "category_id": category_filter,
-        "location_id": location_filter,
-        "company_id": company_filter,
-        "condition": condition,
-        "source": source,
-        "brand": brand,
-        "base_qs": _query_string(
-            q=q,
-            status=status,
-            category_id=category_filter,
-            location_id=location_filter,
-            company_id=company_filter,
-            condition=condition,
-            source=source,
-            brand=brand,
-            per_page=per_page_value,
-        ),
-        "sources": SOURCES,
-        "people": _active_people(db),
-        **_COLUMN_CONTEXT,
-        **_select_options(db),
-    }
-    template = (
-        "partials/assets_table.html" if request.headers.get("HX-Request") else "assets_list.html"
-    )
-    return templates.TemplateResponse(request, template, context)
+    return _table_response(request, _assets_table_context(request, db, user))
 
 
-def _bulk_table_context(db: DbSession, user) -> dict:
-    """Fresh, unfiltered page-1 listing used to re-render the table after a bulk action.
-    Selection is client-side and intentionally reset by the swap."""
-    items, total = service.list_assets(db, page=1, per_page=PER_PAGE)
-    return {
-        "user": user,
-        "active_nav": "assets",
-        "assets": items,
-        "total": total,
-        "page": 1,
-        "per_page": PER_PAGE,
-        "per_page_choices": PER_PAGE_CHOICES,
-        "q": "",
-        "status": "",
-        "category_id": None,
-        "location_id": None,
-        "company_id": None,
-        "condition": "",
-        "source": "",
-        "brand": "",
-        "base_qs": "",
-        "sources": SOURCES,
-        "people": _active_people(db),
-        "bulk_cleared": True,
-        **_COLUMN_CONTEXT,
-        **_select_options(db),
-    }
+def _bulk_table_context(request: Request, db: DbSession, user) -> dict:
+    return {**_assets_table_context(request, db, user), "bulk_cleared": True}
 
 
 def _bulk_ids(form) -> list[int]:
@@ -264,8 +214,7 @@ def _bulk_error(request: Request, exc: HTTPException) -> Response:
 
 
 @router.post("/bulk")
-async def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     ids = _bulk_ids(form)
     try:
         service.bulk_update(
@@ -280,26 +229,20 @@ async def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin) ->
         )
     except HTTPException as exc:
         return _bulk_error(request, exc)
-    return templates.TemplateResponse(
-        request, "partials/assets_table.html", _bulk_table_context(db, user)
-    )
+    return _table_response(request, _bulk_table_context(request, db, user), bulk=True)
 
 
 @router.post("/bulk-delete")
-async def assets_bulk_delete(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def assets_bulk_delete(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     try:
         service.bulk_soft_delete(db, _bulk_ids(form), actor_for(user))
     except HTTPException as exc:
         return _bulk_error(request, exc)
-    return templates.TemplateResponse(
-        request, "partials/assets_table.html", _bulk_table_context(db, user)
-    )
+    return _table_response(request, _bulk_table_context(request, db, user), bulk=True)
 
 
 @router.post("/bulk-assign")
-async def assets_bulk_assign(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def assets_bulk_assign(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     ids = _bulk_ids(form)
     person_id = _int_or_none(form.get("person_id", ""))
     if person_id is None:
@@ -313,11 +256,11 @@ async def assets_bulk_assign(request: Request, db: DbSession, user: WebAdmin) ->
         return _bulk_error(request, exc)
     person = db.get(Person, person_id)
     count = result["assigned"]
-    context = _bulk_table_context(db, user)
+    context = _bulk_table_context(request, db, user)
     context["bulk_message"] = (
         f"{count} asset{'' if count == 1 else 's'} assigned to {person.full_name}."
     )
-    return templates.TemplateResponse(request, "partials/assets_table.html", context)
+    return _table_response(request, context, bulk=True)
 
 
 def _form_page(
@@ -395,11 +338,10 @@ def ai_import_modal(request: Request, user: WebAdmin) -> Response:
 
 
 @router.post("/ai-import")
-async def ai_import_submit(request: Request, db: DbSession, user: WebAdmin) -> Response:
+def ai_import_submit(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     """Generate an asset proposal from pasted text and open the editable review
     form inside the modal. Nothing is saved until the review form is submitted
     through its own save endpoint (normal create validation, audit, webhooks)."""
-    form = await request.form()
     text = str(form.get("text", "")).strip()
     if not text:
         return _ai_modal(request, user, error="Paste some text first.", status_code=422)
@@ -419,8 +361,7 @@ async def ai_import_submit(request: Request, db: DbSession, user: WebAdmin) -> R
 
 
 @router.post("/ai-import/save")
-async def ai_import_save(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def ai_import_save(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(AssetCreate, data)
     if payload is None:
@@ -441,8 +382,7 @@ def asset_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
 
 
 @router.post("/new")
-async def asset_create(request: Request, db: DbSession, user: WebAdmin) -> Response:
-    form = await request.form()
+def asset_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(AssetCreate, data)
     if payload is None:
@@ -601,11 +541,10 @@ def warranty_paste_modal(
 
 
 @router.post("/{asset_id}/warranty/paste")
-async def warranty_paste_submit(
-    request: Request, db: DbSession, user: WebUser, asset_id: int
+def warranty_paste_submit(
+    request: Request, db: DbSession, user: WebUser, asset_id: int, form: ParsedForm
 ) -> Response:
     """LLM date extraction from pasted vendor text; renders the same proposal card."""
-    form = await request.form()
     text = str(form.get("text", "")).strip()
     if not text:
         return templates.TemplateResponse(
@@ -631,11 +570,10 @@ async def warranty_paste_submit(
 
 
 @router.post("/{asset_id}/warranty/apply")
-async def warranty_apply_submit(
-    request: Request, db: DbSession, user: WebAdmin, asset_id: int
+def warranty_apply_submit(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int, form: ParsedForm
 ) -> Response:
     """The explicit confirm: writes only the fields present in the form."""
-    form = await request.form()
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(WarrantyApply, data)
     if payload is None:
@@ -658,9 +596,10 @@ def asset_edit(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -
 
 
 @router.post("/{asset_id}/edit")
-async def asset_update(request: Request, db: DbSession, user: WebAdmin, asset_id: int) -> Response:
+def asset_update(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int, form: ParsedForm
+) -> Response:
     asset = service.get_asset(db, asset_id)
-    form = await request.form()
     data = form_to_dict(form, drop_empty=False)
     payload, errors = validate(AssetUpdate, data)
     if payload is None:
@@ -715,17 +654,14 @@ def _active_people(db: DbSession) -> list[Person]:
     """Lean active-person list for the assign/bulk-assign selects.
 
     Only the three columns the select renders are loaded (no location eager
-    load, no COUNT subquery) and the ordering matches list_people. The 1000-row
-    cap bounds the DOM size of the assign modal; it matches the previous
-    per_page=1000 truncation.
+    load, no COUNT subquery). Every active person remains selectable.
     """
     return list(
         db.scalars(
             select(Person)
             .options(load_only(Person.id, Person.full_name, Person.email))
             .where(Person.is_active.is_(True))
-            .order_by(Person.full_name.asc())
-            .limit(1000)
+            .order_by(Person.full_name.asc(), Person.id.asc())
         ).all()
     )
 

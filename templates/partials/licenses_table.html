@@ -1,4 +1,8 @@
 {% from "partials/_macros.html" import cycle_badge, soft_badge, license_status_badge, pagination, icon %}
+{% if request.headers.get('HX-Request') %}
+<a id="licenses-export-link" hx-swap-oob="outerHTML"
+   href="/api/v1/export/licenses.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
+{% endif %}
 <div id="licenses-table" class="card overflow-hidden busy-dim">
   <div class="overflow-x-auto">
     <table class="w-full text-sm">

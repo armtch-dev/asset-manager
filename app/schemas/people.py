@@ -1,32 +1,35 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.constants import CONTRACT_TYPES, SOURCES
 from app.models import Person
+from app.schemas.common import Email, Name, PatchInput, RecordInput
 
 ContractType = Literal[CONTRACT_TYPES]  # type: ignore[valid-type]
 Source = Literal[SOURCES]  # type: ignore[valid-type]
 
 
-class PersonCreate(BaseModel):
-    full_name: str
-    email: str
+class PersonCreate(RecordInput):
+    full_name: Name
+    email: Email
     contract_type: ContractType = "full_time"
-    department: str | None = None
-    title: str | None = None
+    department: Annotated[str, StringConstraints(max_length=100)] | None = None
+    title: Annotated[str, StringConstraints(max_length=150)] | None = None
     location_id: int | None = None
     notes: str | None = None
     is_active: bool = True
 
 
-class PersonUpdate(BaseModel):
-    full_name: str | None = None
-    email: str | None = None
+class PersonUpdate(PatchInput):
+    nonnullable_fields = ("full_name", "email", "contract_type", "is_active")
+
+    full_name: Name | None = None
+    email: Email | None = None
     contract_type: ContractType | None = None
-    department: str | None = None
-    title: str | None = None
+    department: Annotated[str, StringConstraints(max_length=100)] | None = None
+    title: Annotated[str, StringConstraints(max_length=150)] | None = None
     location_id: int | None = None
     notes: str | None = None
     is_active: bool | None = None
