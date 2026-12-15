@@ -1,48 +1,42 @@
 {% from "partials/_macros.html" import icon, error_banner %}
 {% set editing = webhook is not none %}
-<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
-     @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
-     @click.self="document.getElementById('modal').innerHTML = ''">
-  <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
-    <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <h2 class="text-sm font-semibold">{{ 'Edit ' ~ webhook.name if editing else 'Add webhook' }}</h2>
-      <button type="button" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
-        {{ icon('x', 'h-4 w-4') }}
-      </button>
-    </div>
+{% from "partials/_modal.html" import modal %}
+{% call modal('Edit ' ~ webhook.name if editing else 'Add webhook') %}
     <form hx-post="{{ '/admin/webhooks/' ~ webhook.id ~ '/edit' if editing else '/admin/webhooks' }}"
           hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
-      {% if error %}{{ error_banner(error) }}{% endif %}
+      {% set invalid_name = error and error.startswith('Webhook name') %}
+      {% set invalid_url = error and 'URL' in error %}
+      {% if error %}<div id="webhook-error" role="alert"{% if not invalid_url and not invalid_name %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
 
       <div>
         <label for="wh-name" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Name <span class="text-red-500">*</span></label>
-        <input id="wh-name" name="name" required class="input" placeholder="n8n production"
-               value="{{ values.get('name') or (webhook.name if editing) or '' }}">
+        <input id="wh-name" name="name" {% if invalid_name %}aria-invalid="true" aria-describedby="webhook-error" autofocus{% endif %} required class="input" placeholder="n8n production"
+               value="{{ values.get('name', webhook.name if editing else '') }}">
       </div>
 
       <div>
         <label for="wh-url" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">URL <span class="text-red-500">*</span></label>
-        <input id="wh-url" name="url" required class="input font-mono" placeholder="https://n8n.example.com/webhook/assets"
-               value="{{ values.get('url') or (webhook.url if editing) or '' }}">
-        <p class="mt-1 text-xs text-zinc-500">https:// required; plain http:// only for private/localhost hosts (on-prem n8n).</p>
+        <input id="wh-url" name="url" type="url" {% if invalid_url %}aria-invalid="true" aria-describedby="webhook-error wh-url-hint" autofocus{% else %}aria-describedby="wh-url-hint"{% endif %}
+               required class="input font-mono" placeholder="https://n8n.example.com/webhook/assets"
+               value="{{ values.get('url', webhook.url if editing else '') }}">
+        <p id="wh-url-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">https:// required; plain http:// only for private/localhost hosts (on-prem n8n).</p>
       </div>
 
       <div>
         <label for="wh-secret" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Signing secret <span class="text-zinc-400">(optional)</span></label>
-        <input id="wh-secret" name="secret" type="password" autocomplete="off" class="input font-mono"
+        <input id="wh-secret" name="secret" aria-describedby="wh-secret-hint" type="password" autocomplete="off" class="input font-mono"
                placeholder="{{ masked_secret or 'Shared HMAC secret' }}">
         {% if editing %}
-        <p class="mt-1 text-xs text-zinc-500">Stored encrypted and shown masked. Leave blank to keep the stored secret.</p>
+        <p id="wh-secret-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Stored encrypted and shown masked. Leave blank to keep the stored secret.</p>
         {% else %}
-        <p class="mt-1 text-xs text-zinc-500">When set, deliveries carry <code class="font-mono">X-AssetManager-Signature: sha256=HMAC(secret, body)</code>.</p>
+        <p id="wh-secret-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">When set, deliveries carry <code class="font-mono">X-AssetManager-Signature: sha256=HMAC(secret, body)</code>.</p>
         {% endif %}
       </div>
 
       <fieldset class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
         <legend class="px-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">Events</legend>
-        {% set selected = values.get('__events') or (webhook.events if editing else []) %}
-        <div class="grid grid-cols-2 gap-2">
+        {% set selected = values.get('__events', webhook.events if editing else []) %}
+        <div class="grid gap-2 sm:grid-cols-2">
           {% for event in events %}
           <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
             <input type="checkbox" name="events" value="{{ event }}"
@@ -56,15 +50,14 @@
 
       <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
         <input name="enabled" type="checkbox"
-               {% if (values and 'enabled' in values) or (editing and webhook.enabled) or not editing %}checked{% endif %}
+               {% if (('enabled' in values) if error else (not editing or webhook.enabled)) %}checked{% endif %}
                class="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-400 dark:border-zinc-700 dark:bg-zinc-900">
         Enabled
       </label>
 
-      <div class="flex items-center justify-end gap-3 pt-1">
-        <button type="button" class="btn-secondary" @click="document.getElementById('modal').innerHTML = ''">Cancel</button>
+      <div class="flex flex-wrap items-center justify-end gap-3 pt-1">
+        <button type="button" class="btn-secondary" data-modal-close>Cancel</button>
         <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} {{ 'Save changes' if editing else 'Add webhook' }}</button>
       </div>
     </form>
-  </div>
-</div>
+{% endcall %}

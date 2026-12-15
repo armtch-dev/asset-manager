@@ -8,30 +8,38 @@
 {% macro val(field) -%}{{ values.get(field) if values.get(field) is not none }}{%- endmacro %}
 {% macro sel(field, option_value) -%}{% if values.get(field) | string == option_value | string %}selected{% endif %}{%- endmacro %}
 {% macro label(for_id, text, required=false) -%}
-<label for="{{ for_id }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ text }}{% if required %} <span class="text-red-500">*</span>{% endif %}</label>
+<label for="{{ for_id }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ text }}{% if required %} <span aria-hidden="true" class="text-red-500">*</span>{% endif %}</label>
 {%- endmacro %}
 
 {% block content %}
 <form method="post" action="{{ '/licenses/' ~ license.id ~ '/edit' if editing else '/licenses/new' }}" class="mx-auto max-w-2xl space-y-6"
-      x-data="{
-        model: '{{ values.get('license_model') or 'per_license' }}',
-        cpu: {{ values.get('cost_per_user') or 0 }},
-        seats: {{ values.get('seat_count') or 0 }},
-        computed() { return (this.cpu * this.seats).toFixed(2); }
-      }">
-  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+      {% if errors %}x-init="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())"{% endif %}
+      x-data='{
+        model: null, cost: null, seats: null,
+        saved: {{ saved_total | tojson }},
+        get perUser() { return this.model === "per_user" },
+        get useSaved() { return this.saved && this.cost === this.saved.cost && this.seats === this.saved.seats },
+        get total() {
+          if (this.useSaved) return this.saved.amount;
+          if (this.cost === null || this.seats === null) return "Not calculated";
+          return (this.cost * this.seats).toFixed(2);
+        }
+      }'>
+  {% if errors.get('__all__') %}
+  <div role="alert" tabindex="-1" autofocus>{{ error_banner(errors['__all__']) }}</div>
+  {% endif %}
 
   <div class="card p-5">
     <h2 class="mb-4 text-sm font-semibold">Software</h2>
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('software_name', 'Software name', true) }}
-        <input id="software_name" name="software_name" required value="{{ val('software_name') }}" class="input" placeholder="Slack">
+        <input id="software_name" name="software_name" {{ field_error(errors, 'software_name', attrs=true) }} maxlength="200" required value="{{ val('software_name') }}" class="input" placeholder="Slack">
         {{ field_error(errors, 'software_name') }}
       </div>
       <div>
         {{ label('provider_id', 'Provider') }}
-        <select id="provider_id" name="provider_id" class="input">
+        <select id="provider_id" name="provider_id" {{ field_error(errors, 'provider_id', attrs=true) }} class="input">
           <option value="">No provider</option>
           {% for v in vendors %}
           <option value="{{ v.id }}" {{ sel('provider_id', v.id) }}>{{ v.name }}</option>
@@ -41,7 +49,7 @@
       </div>
       <div>
         {{ label('company_id', 'Company') }}
-        <select id="company_id" name="company_id" class="input">
+        <select id="company_id" name="company_id" {{ field_error(errors, 'company_id', attrs=true) }} class="input">
           <option value="">No company</option>
           {% for c in companies %}
           <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
@@ -51,7 +59,7 @@
       </div>
       <div>
         {{ label('status', 'Status') }}
-        <select id="status" name="status" class="input">
+        <select id="status" name="status" {{ field_error(errors, 'status', attrs=true) }} class="input">
           {% for s in LICENSE_STATUSES %}
           <option value="{{ s }}" {{ sel('status', s) }}>{{ s | humanize }}</option>
           {% endfor %}
@@ -66,7 +74,7 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('billing_cycle', 'Billing cycle') }}
-        <select id="billing_cycle" name="billing_cycle" class="input">
+        <select id="billing_cycle" name="billing_cycle" {{ field_error(errors, 'billing_cycle', attrs=true) }} class="input">
           {% for bc in BILLING_CYCLES %}
           <option value="{{ bc }}" {{ sel('billing_cycle', bc) }}>{{ bc | humanize }}</option>
           {% endfor %}
@@ -75,56 +83,57 @@
       </div>
       <div>
         {{ label('license_model', 'License model') }}
-        <select id="license_model" name="license_model" x-model="model" class="input">
-          <option value="per_license">Per license</option>
-          <option value="per_user">Per user</option>
+        <select id="license_model" name="license_model" {{ field_error(errors, 'license_model', attrs=true) }} x-model.fill="model" class="input">
+          <option value="per_license" {{ sel('license_model', 'per_license') }}>Per license</option>
+          <option value="per_user" {{ sel('license_model', 'per_user') }}>Per user</option>
         </select>
         {{ field_error(errors, 'license_model') }}
       </div>
-      <div x-show="model === 'per_user'" x-cloak>
+      <div x-show="perUser" x-cloak>
         {{ label('cost_per_user', 'Cost per user') }}
-        <input id="cost_per_user" name="cost_per_user" type="number" step="0.01" min="0"
-               value="{{ val('cost_per_user') }}" x-model.number="cpu" class="input">
+        <input id="cost_per_user" name="cost_per_user" type="number" step="0.01" min="0" max="9999999999.99"
+               {{ field_error(errors, 'cost_per_user', attrs=true) }} :disabled="!perUser"
+               value="{{ val('cost_per_user') }}" x-model.fill.number="cost" class="input">
         {{ field_error(errors, 'cost_per_user') }}
       </div>
-      <div x-show="model === 'per_user'" x-cloak>
+      <div x-show="perUser" x-cloak>
         {{ label('seat_count', 'Seats') }}
-        <input id="seat_count" name="seat_count" type="number" min="0" step="1"
-               value="{{ val('seat_count') }}" x-model.number="seats" class="input">
+        <input id="seat_count" name="seat_count" type="number" min="0" max="2147483647" step="1"
+               {{ field_error(errors, 'seat_count', attrs=true) }} :disabled="!perUser"
+               value="{{ val('seat_count') }}" x-model.fill.number="seats" class="input">
         {{ field_error(errors, 'seat_count') }}
       </div>
       <div class="grid grid-cols-3 gap-3">
-        <div class="col-span-2">
+        <div class="col-span-2" x-show="!perUser" x-cloak>
           {{ label('total_cost', 'Total cost') }}
-          <template x-if="model === 'per_user'">
-            <input type="text" :value="computed()" disabled
-                   class="input cursor-not-allowed bg-zinc-50 font-mono dark:bg-zinc-800/60">
-          </template>
-          <template x-if="model !== 'per_user'">
-            <input id="total_cost" name="total_cost" type="number" step="0.01" min="0"
-                   value="{{ val('total_cost') }}" class="input">
-          </template>
+          <input id="total_cost" name="total_cost" type="number" step="0.01" min="0" max="9999999999.99"
+                 {{ field_error(errors, 'total_cost', attrs=true) }} :disabled="perUser"
+                 value="{{ val('total_cost') if values.get('license_model') != 'per_user' }}" class="input">
           {{ field_error(errors, 'total_cost') }}
         </div>
+        <div class="col-span-2" x-show="perUser" x-cloak>
+          {{ label('calculated_total', 'Total cost') }}
+          <output id="calculated_total" for="cost_per_user seat_count" x-text="total"
+                  class="block py-2 text-sm font-semibold tabular-nums">Not calculated</output>
+          {% if saved_total %}
+          <p x-show="useSaved" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Changing the price or seats replaces this saved total.</p>
+          {% endif %}
+        </div>
         <div>
-          {{ label('currency', 'Currency') }}
-          <input id="currency" name="currency" maxlength="3" value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
+          {{ label('currency', 'Currency', true) }}
+          <input id="currency" name="currency" maxlength="3" required {{ field_error(errors, 'currency', attrs=true) }}
+                 value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
           {{ field_error(errors, 'currency') }}
         </div>
       </div>
-      <p x-show="model === 'per_user'" x-cloak class="text-xs text-zinc-500 sm:col-span-2">
-        <span x-text="cpu ? cpu.toFixed(2) : '0.00'"></span> / user &times; <span x-text="seats || 0"></span> seats =
-        <span class="font-mono font-medium text-zinc-700 dark:text-zinc-300" x-text="computed()"></span>
-        &mdash; the total is computed automatically for per-user licenses.
-      </p>
       <div>
         {{ label('renewal_date', 'Renewal date') }}
-        <input id="renewal_date" name="renewal_date" type="date" value="{{ val('renewal_date') }}" class="input">
+        <input id="renewal_date" name="renewal_date" {{ field_error(errors, 'renewal_date', attrs=true) }} type="date" value="{{ val('renewal_date') }}" class="input">
         {{ field_error(errors, 'renewal_date') }}
       </div>
       <div class="sm:col-span-2">
         {{ label('notes', 'Notes') }}
-        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        <textarea id="notes" name="notes" {{ field_error(errors, 'notes', attrs=true) }} rows="3" class="input">{{ val('notes') }}</textarea>
         {{ field_error(errors, 'notes') }}
       </div>
     </div>

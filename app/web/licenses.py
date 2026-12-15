@@ -88,6 +88,13 @@ def _form_page(
             if license is not None
             else {}
         )
+    saved_total = None
+    if license is not None and service.has_manual_total(license):
+        saved_total = {
+            "cost": float(license.cost_per_user) if license.cost_per_user is not None else None,
+            "seats": license.seat_count,
+            "amount": str(license.total_cost),
+        }
     return templates.TemplateResponse(
         request,
         "license_form.html",
@@ -96,11 +103,29 @@ def _form_page(
             "active_nav": "licenses",
             "license": license,
             "values": values,
+            "saved_total": saved_total,
             "errors": errors or {},
             **_select_options(db),
         },
         status_code=status_code,
     )
+
+
+def _billing_form(form: ParsedForm, *, license=None) -> dict:
+    default = license.license_model if license is not None else "per_license"
+    per_user = form.get("license_model", default) == "per_user"
+    inactive = ("total_cost",) if per_user else ("cost_per_user", "seat_count")
+    data = form_to_dict(form, drop_empty=license is None, exclude=inactive)
+    if data.get("currency"):
+        data["currency"] = data["currency"].upper()
+    return data
+
+
+def _billing_error(exc: HTTPException) -> dict[str, str]:
+    field, _, message = str(exc.detail).partition(": ")
+    if field in _FORM_FIELDS and message:
+        return {field: message}
+    return {"__all__": str(exc.detail)}
 
 
 @router.get("/new")
@@ -110,7 +135,7 @@ def license_new(request: Request, db: DbSession, user: WebAdmin) -> Response:
 
 @router.post("/new")
 def license_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
-    data = form_to_dict(form, drop_empty=True)
+    data = _billing_form(form)
     payload, errors = validate(LicenseCreate, data)
     if payload is None:
         return _form_page(request, db, user, values=data, errors=errors, status_code=422)
@@ -118,7 +143,7 @@ def license_create(request: Request, db: DbSession, user: WebAdmin, form: Parsed
         license = service.create_license(db, payload, actor_for(user))
     except HTTPException as exc:
         return _form_page(request, db, user, values=data,
-                          errors={"__all__": str(exc.detail)}, status_code=exc.status_code)
+                          errors=_billing_error(exc), status_code=exc.status_code)
     return RedirectResponse(f"/licenses/{license.id}", status_code=303)
 
 
@@ -139,6 +164,7 @@ def license_detail(request: Request, db: DbSession, user: WebUser, license_id: i
             "user": user,
             "active_nav": "licenses",
             "license": license,
+            "manual_total": service.has_manual_total(license),
             **_files_context(db, license_id),
         },
     )
@@ -155,7 +181,7 @@ def license_update(
     request: Request, db: DbSession, user: WebAdmin, license_id: int, form: ParsedForm
 ) -> Response:
     license = service.get_license(db, license_id)
-    data = form_to_dict(form, drop_empty=False)
+    data = _billing_form(form, license=license)
     payload, errors = validate(LicenseUpdate, data)
     if payload is None:
         return _form_page(request, db, user, license=license, values=data, errors=errors,
@@ -164,7 +190,7 @@ def license_update(
         service.update_license(db, license_id, payload, actor_for(user))
     except HTTPException as exc:
         return _form_page(request, db, user, license=license, values=data,
-                          errors={"__all__": str(exc.detail)}, status_code=exc.status_code)
+                          errors=_billing_error(exc), status_code=exc.status_code)
     return RedirectResponse(f"/licenses/{license_id}", status_code=303)
 
 

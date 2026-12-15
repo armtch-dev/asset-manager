@@ -9,21 +9,33 @@
   'users': 'Users', 'tokens': 'API tokens', 'webhooks': 'Webhooks', 'reports': 'Reports',
   'lookups': 'Lookups', 'branding': 'Branding', 'audit': 'Audit log',
 } %}
-<div x-data="{ tab: '{{ tab }}' }">
-  <div class="mb-5 flex flex-wrap items-center gap-1 border-b border-zinc-200 dark:border-zinc-800" role="tablist">
-    {% for t in tabs %}
-    <button type="button" role="tab"
-            hx-get="/admin/tabs/{{ t }}" hx-target="#admin-panel" hx-swap="innerHTML"
-            hx-push-url="/admin?tab={{ t }}" hx-indicator="#admin-panel"
-            @click="tab = '{{ t }}'"
-            :class="tab === '{{ t }}' ? 'border-brand-400 text-brand-600 dark:text-brand-300' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
-            class="-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors">
-      {{ tab_labels.get(t, t | humanize) }}
-    </button>
-    {% endfor %}
-  </div>
-  <div id="admin-panel" class="busy-dim">
-    {% include tab_template %}
+{# Reload on Back instead of caching one-time tokens or temporary passwords in localStorage. #}
+<div hx-history="false" hx-history-elt>
+  <div x-data="{ tab: 'admin-{{ tab }}', failed: false }">
+    <div role="tablist" aria-label="Admin sections" class="mb-5 flex items-center gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800"
+         x-init="$nextTick(() => document.getElementById(tab).scrollIntoView({block: 'nearest', inline: 'nearest'}))"
+         @keydown.right.prevent="($event.target.nextElementSibling || $el.firstElementChild).focus()"
+         @keydown.left.prevent="($event.target.previousElementSibling || $el.lastElementChild).focus()"
+         @keydown.home.prevent="$el.firstElementChild.focus()" @keydown.end.prevent="$el.lastElementChild.focus()"
+         @htmx:before-request="failed = false"
+         @htmx:before-on-load="if ($event.detail.xhr.status >= 400 && $event.detail.xhr.status !== 401) { $event.preventDefault(); failed = true }"
+         @htmx:send-error="failed = true" @htmx:timeout="failed = true"
+         @htmx:after-request="if ($event.detail.successful) tab = $event.target.id">
+      {% for t in tabs %}
+      <button type="button" role="tab" id="admin-{{ t }}" aria-controls="admin-panel"
+              :aria-selected="tab === $el.id" :tabindex="tab === $el.id ? 0 : -1"
+              hx-get="/admin/tabs/{{ t }}" hx-target="#admin-panel" hx-swap="innerHTML" hx-sync="#admin-panel:replace"
+              hx-push-url="/admin?tab={{ t }}" hx-indicator="#admin-panel"
+              class="shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900 aria-selected:border-brand-500 aria-selected:text-brand-700 dark:text-zinc-400 dark:hover:text-zinc-200 dark:aria-selected:border-brand-300 dark:aria-selected:text-brand-300">
+        {{ tab_labels.get(t, t | humanize) }}
+      </button>
+      {% endfor %}
+    </div>
+    <p role="alert" x-cloak x-show="failed" class="px-4 py-2 text-sm text-red-700 dark:text-red-400">Could not load this tab. Try again.</p>
+    <div id="admin-panel" role="tabpanel" tabindex="0" :aria-labelledby="tab" class="busy-dim"
+         @htmx:before-swap.self="if (!$event.detail.requestConfig.elt.isConnected) $event.preventDefault()">
+      {% include tab_template %}
+    </div>
   </div>
 </div>
 {% endblock %}

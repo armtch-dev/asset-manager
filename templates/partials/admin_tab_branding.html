@@ -1,6 +1,7 @@
 {% from "partials/_macros.html" import icon, error_banner, success_banner %}
 <div class="max-w-2xl">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set uploading = error and request.url.path.endswith('/logo') %}
+  {% if error %}<div id="logo-error" role="alert"{% if not uploading %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
   {% if notice %}{{ success_banner(notice) }}{% endif %}
 
   <div class="card p-5">
@@ -36,7 +37,7 @@
         <label for="branding-logo" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
           {{ 'Replace logo' if logo else 'Upload logo' }} (SVG, max {{ max_logo_kb }} KB)
         </label>
-        <input id="branding-logo" name="file" type="file" accept=".svg,image/svg+xml" required class="input">
+        <input id="branding-logo" name="file" {% if uploading %}aria-invalid="true" aria-describedby="logo-error" autofocus{% endif %} type="file" accept=".svg,image/svg+xml" required class="input">
       </div>
       <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('upload', 'h-4 w-4') }} Save logo</button>
       {% if logo %}

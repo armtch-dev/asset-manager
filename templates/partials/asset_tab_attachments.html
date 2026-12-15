@@ -9,7 +9,9 @@
                  this.previewKind = kind;
                } }"
      @keydown.escape.window="previewUrl = null">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set uploading = error and request.url.path.endswith('/attachments') %}
+  {% set type_error = uploading and error.startswith('doc_type') %}
+  {% if error %}<div id="attachment-error" role="alert"{% if not uploading %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
 
   {% if user.role == 'admin' %}
   <form hx-post="/assets/{{ asset.id }}/attachments" hx-target="#tab-panel" hx-swap="innerHTML"
@@ -20,17 +22,21 @@
         :class="hover ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-500/10' : 'border-zinc-300 dark:border-zinc-700'"
         class="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 transition-colors">
     <span class="relative text-zinc-400">{{ icon('upload', 'h-5 w-5') }}<span class="spinner htmx-indicator absolute -right-1.5 -top-1.5"></span></span>
-    <div class="min-w-0 flex-1">
-      <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Drop a file here, or choose one</p>
-      <p class="text-xs text-zinc-500">Images (JPEG/PNG/WebP) and PDFs</p>
+    <div class="flex-1">
+      <label for="attachment-file" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Drop a file or choose one</label>
+      <p id="attachment-hint" class="text-xs text-zinc-600 dark:text-zinc-400">JPEG, PNG, WebP or PDF</p>
     </div>
-    <select name="doc_type" class="input w-32">
-      {% for dt in doc_types %}<option value="{{ dt }}">{{ dt | humanize }}</option>{% endfor %}
-    </select>
-    <input type="file" name="file" x-ref="file" required
+    <div class="grid w-full min-w-0 grid-cols-1 gap-1.5">
+      <label for="attachment-type" class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Attachment type</label>
+      <select id="attachment-type" name="doc_type" class="input min-w-0" {% if type_error %}aria-invalid="true" aria-describedby="attachment-error" autofocus{% endif %}>
+        {% for dt in doc_types %}<option value="{{ dt }}">{{ dt | humanize }}</option>{% endfor %}
+      </select>
+    </div>
+    <input id="attachment-file" type="file" name="file" x-ref="file" required
+           {% if uploading and not type_error %}aria-invalid="true" aria-describedby="attachment-error attachment-hint" autofocus{% else %}aria-describedby="attachment-hint"{% endif %}
            accept="image/jpeg,image/png,image/webp,application/pdf"
            @change="$el.form.requestSubmit()"
-           class="max-w-[210px] text-xs text-zinc-500 file:mr-2 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-300">
+           class="w-full min-w-0 text-xs text-zinc-600 dark:text-zinc-400 file:mr-2 file:rounded-md file:border file:border-zinc-200 file:bg-white file:px-2.5 file:py-2 file:text-xs file:font-medium file:text-zinc-700 dark:file:border-zinc-700 dark:file:bg-zinc-800 dark:file:text-zinc-300">
   </form>
   {% endif %}
 
@@ -51,7 +57,7 @@
         <span class="flex shrink-0 items-center gap-1.5">
           {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
           {% if user.role == 'admin' %}
-          <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+          <button type="button" class="inline-flex items-center gap-1 text-zinc-600 transition-colors hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
                   hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
                   hx-target="#tab-panel" hx-swap="innerHTML"
                   hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
@@ -73,11 +79,11 @@
       <button type="button" class="block min-w-0 flex-1 text-left"
               @click='open({{ a.id }}, {{ a.filename | tojson }}, {{ ("image" if a.kind == "image" else "pdf") | tojson }})'>
         <span class="block truncate text-sm font-medium text-zinc-800 hover:text-brand-600 dark:text-zinc-200 dark:hover:text-brand-300">{{ a.filename }}</span>
-        <span class="mt-0.5 block text-xs text-zinc-500">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</span>
+        <span class="mt-0.5 block text-xs text-zinc-600 dark:text-zinc-400">{{ (a.size_bytes / 1024) | round(0) | int }} KB &middot; {{ a.created_at | timeago }}{% if a.uploaded_by %} &middot; {{ a.uploaded_by }}{% endif %}</span>
       </button>
       {{ soft_badge(DOC_COLORS.get(a.doc_type, 'zinc'), a.doc_type | humanize) }}
       {% if user.role == 'admin' %}
-      <button type="button" class="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+      <button type="button" class="inline-flex items-center gap-1 text-zinc-600 transition-colors hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
               hx-post="/assets/{{ asset.id }}/attachments/{{ a.id }}/delete"
               hx-target="#tab-panel" hx-swap="innerHTML"
               hx-confirm="Delete {{ a.filename }}?" aria-label="Delete attachment">
@@ -90,7 +96,7 @@
   {% endif %}
 
   {% if not attachments %}
-  <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">No attachments yet.</p>
+  <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-600 dark:text-zinc-400 dark:border-zinc-800">No attachments yet.</p>
   {% endif %}
 
   {% include "partials/_attachment_preview.html" %}

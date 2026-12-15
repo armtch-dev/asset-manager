@@ -77,14 +77,14 @@
 @layer components {
   .input {
     @apply block w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900
-      placeholder:text-zinc-400 focus:border-brand-400 focus:outline-none focus:ring-2
+      placeholder:text-zinc-500 focus:border-brand-500 focus:outline-none focus:ring-2
       focus:ring-brand-400/30 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100
-      dark:placeholder:text-zinc-500 dark:focus:border-brand-400;
+      dark:placeholder:text-zinc-400 dark:focus:border-brand-400;
   }
   /* Buttons rely on the global base-layer :focus-visible ring; the old focus:
      ring utilities fired on mouse click as well, so they were removed. */
   .btn-primary {
-    @apply inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-medium
+    @apply inline-flex items-center gap-2 rounded-lg border border-transparent bg-brand-600 dark:bg-brand-300 dark:text-zinc-950 dark:hover:bg-brand-200 px-3.5 py-2 text-sm font-medium
       text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed
       disabled:opacity-50;
   }
@@ -106,22 +106,22 @@
       dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-none;
   }
   .th {
-    @apply bg-zinc-50/70 px-4 py-3 text-left text-xs font-medium tracking-wide text-zinc-500 dark:bg-zinc-800/30 dark:text-zinc-400;
+    @apply bg-zinc-50/70 px-4 py-2.5 text-left text-xs font-semibold text-zinc-600 dark:bg-zinc-800/30 dark:text-zinc-400;
   }
   .td {
-    @apply px-4 py-4 text-sm text-zinc-700 dark:text-zinc-300;
+    @apply px-4 py-3 text-sm tabular-nums text-zinc-700 dark:text-zinc-300;
   }
   .page-title {
-    @apply text-2xl font-semibold tracking-tight text-brand-700 dark:text-zinc-100 sm:text-[28px];
+    @apply text-2xl font-semibold tracking-tight text-brand-700 dark:text-zinc-100 sm:text-[26px];
   }
   .asset-status-tabs {
-    @apply mb-5 flex flex-wrap gap-x-5 gap-y-2 border-b border-zinc-200 dark:border-zinc-800;
+    @apply mb-4 flex flex-wrap gap-x-4 gap-y-1 border-b border-zinc-200 dark:border-zinc-800;
   }
   .asset-status-option {
     @apply cursor-pointer;
   }
   .asset-status-option > span {
-    @apply block border-b-2 border-transparent pb-3 text-sm text-zinc-500 dark:text-zinc-400;
+    @apply block border-b-2 border-transparent py-2.5 text-sm text-zinc-600 dark:text-zinc-400;
   }
   .asset-status-option > input:checked + span {
     @apply border-brand-600 font-medium text-brand-700 dark:border-brand-300 dark:text-brand-300;
@@ -129,25 +129,52 @@
   .asset-status-option > input:focus-visible + span {
     @apply rounded-sm outline outline-2 outline-offset-4 outline-brand-500;
   }
+  @media (max-width: 639px) {
+    header .btn-secondary, .asset-toolbar .btn-secondary, #people-filters .btn-secondary {
+      @apply gap-1.5 px-2.5 text-xs;
+    }
+    header .btn-primary { @apply gap-1.5 px-2.5 text-xs; }
+  }
   .asset-toolbar {
     @apply flex flex-wrap items-center gap-3;
   }
-  .secondary-filters {
-    @apply mt-3;
-  }
+  .secondary-filters { @apply mt-3; }
   .secondary-filters > summary {
     @apply w-fit cursor-pointer rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300;
   }
   .asset-filter-grid {
     @apply mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4;
   }
-  .asset-filter-grid .input { width: 100%; }
+  .asset-filter-grid .input, #bulk-fields .input { width: 100%; }
+  #bulk-bar .btn-primary { @apply justify-center; }
+  #bulk-fields { @apply order-last; }
+  #bulk-bar > div:last-child { @apply max-sm:order-first; }
   .asset-name-cell {
     @apply flex items-center gap-3;
   }
   .asset-device-icon {
     @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-500 dark:bg-zinc-800 dark:text-brand-300;
   }
+}
+
+.dark { color-scheme: dark; }
+[role="region"][tabindex]:focus-visible { outline: 2px solid theme(colors.brand.400); outline-offset: -2px; }
+
+.inventory-table > [role="region"] { container-type: inline-size; }
+/* Leave room to scroll the last selected row above the floating actions. */
+main:has(.inventory-table.has-selection) { padding-bottom: min(60vh, 24rem); }
+.mobile-asset-summary { display: none; }
+@container (width < 42rem) {
+  .inventory-table [data-col="name"], .inventory-table [data-col="tag"] {
+    max-width: 14rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .inventory-table [data-col="status"], .inventory-table [data-col="assignee"],
+  .asset-device-icon { display: none; }
+  .inventory-table [data-col="name"] { position: sticky; left: 0; background-color: inherit; }
+  .inventory-table tr { @apply bg-white dark:bg-zinc-900; }
+  .mobile-asset-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
 }
 
 /* Display preferences live on the root, so they survive every HTMX swap. */
@@ -167,7 +194,7 @@
 .slate-sidebar .app-sidebar a:hover { background-color: #354951; color: #fff; }
 
 @media (pointer: coarse) {
-  .input { font-size: 16px; }
+  .input { font-size: 16px; min-height: 44px; }
   .btn-primary, .btn-secondary, .btn-danger { min-height: 44px; }
 }
 

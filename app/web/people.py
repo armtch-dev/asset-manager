@@ -59,10 +59,12 @@ def people_list(
                               if v}),
         **_COLUMN_CONTEXT,
     }
-    template = (
-        "partials/people_table.html" if request.headers.get("HX-Request") else "people_list.html"
+    partial = request.headers.get("HX-Request")
+    query = "&".join(filter(None, (context["base_qs"], f"page={page}")))
+    return templates.TemplateResponse(
+        request, "partials/people_table.html" if partial else "people_list.html", context,
+        headers={"HX-Push-Url": f"/people?{query}"} if partial else {},
     )
-    return templates.TemplateResponse(request, template, context)
 
 
 def _form_page(

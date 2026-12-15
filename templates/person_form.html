@@ -12,24 +12,26 @@
 {%- endmacro %}
 
 {% block content %}
-<form method="post" action="{{ '/people/' ~ person.id ~ '/edit' if editing else '/people/new' }}" class="mx-auto max-w-2xl space-y-6">
-  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+<form method="post" {% if errors %}x-init="$el.querySelector('[aria-invalid=true]')?.focus()"{% endif %} action="{{ '/people/' ~ person.id ~ '/edit' if editing else '/people/new' }}" class="mx-auto max-w-2xl space-y-6">
+  {% if errors.get('__all__') %}
+  <div role="alert" tabindex="-1" autofocus>{{ error_banner(errors['__all__']) }}</div>
+  {% endif %}
 
   <div class="card p-5">
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('full_name', 'Full name', true) }}
-        <input id="full_name" name="full_name" required value="{{ val('full_name') }}" class="input" placeholder="Ada Lovelace">
+        <input id="full_name" name="full_name" {{ field_error(errors, 'full_name', attrs=true) }} required value="{{ val('full_name') }}" class="input" placeholder="Ada Lovelace">
         {{ field_error(errors, 'full_name') }}
       </div>
       <div>
         {{ label('email', 'Email', true) }}
-        <input id="email" name="email" type="email" required value="{{ val('email') }}" class="input" placeholder="ada@company.com">
+        <input id="email" name="email" {{ field_error(errors, 'email', attrs=true) }} type="email" required value="{{ val('email') }}" class="input" placeholder="ada@company.com">
         {{ field_error(errors, 'email') }}
       </div>
       <div>
         {{ label('contract_type', 'Contract type') }}
-        <select id="contract_type" name="contract_type" class="input">
+        <select id="contract_type" name="contract_type" {{ field_error(errors, 'contract_type', attrs=true) }} class="input">
           {% for ct in CONTRACT_TYPES %}
           <option value="{{ ct }}" {{ sel('contract_type', ct) }}>{{ CONTRACT_TYPE_LABELS.get(ct, ct) }}</option>
           {% endfor %}
@@ -38,17 +40,17 @@
       </div>
       <div>
         {{ label('department', 'Department') }}
-        <input id="department" name="department" value="{{ val('department') }}" class="input" placeholder="Engineering">
+        <input id="department" name="department" {{ field_error(errors, 'department', attrs=true) }} value="{{ val('department') }}" class="input" placeholder="Engineering">
         {{ field_error(errors, 'department') }}
       </div>
       <div>
         {{ label('title', 'Job title') }}
-        <input id="title" name="title" value="{{ val('title') }}" class="input" placeholder="Staff Engineer">
+        <input id="title" name="title" {{ field_error(errors, 'title', attrs=true) }} value="{{ val('title') }}" class="input" placeholder="Staff Engineer">
         {{ field_error(errors, 'title') }}
       </div>
       <div>
         {{ label('location_id', 'Location') }}
-        <select id="location_id" name="location_id" class="input">
+        <select id="location_id" name="location_id" {{ field_error(errors, 'location_id', attrs=true) }} class="input">
           <option value="">No location</option>
           {% for l in locations %}
           <option value="{{ l.id }}" {{ sel('location_id', l.id) }}>{{ l.name }}</option>
@@ -58,14 +60,15 @@
       </div>
       <div class="sm:col-span-2">
         {{ label('notes', 'Notes') }}
-        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        <textarea id="notes" name="notes" {{ field_error(errors, 'notes', attrs=true) }} rows="3" class="input">{{ val('notes') }}</textarea>
         {{ field_error(errors, 'notes') }}
       </div>
       {% if editing %}
       <div class="flex items-center gap-2 sm:col-span-2">
-        <input id="is_active" name="is_active" type="checkbox" {% if values.get('is_active') %}checked{% endif %}
+        <input id="is_active" name="is_active" {{ field_error(errors, 'is_active', attrs=true) }} type="checkbox" {% if values.get('is_active') %}checked{% endif %}
                class="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-400 dark:border-zinc-700 dark:bg-zinc-900">
         <label for="is_active" class="text-sm text-zinc-700 dark:text-zinc-300">Active</label>
+        {{ field_error(errors, 'is_active') }}
       </div>
       {% endif %}
     </div>

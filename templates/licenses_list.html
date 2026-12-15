@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% from "partials/_macros.html" import icon %}
+{% from "partials/column_picker.html" import export_button %}
 
 {% block title %}Software · Asset Manager{% endblock %}
 {% block page_title %}Software{% endblock %}
 
 {% block page_actions %}
-  <a id="licenses-export-link" href="/api/v1/export/licenses.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
+  {{ export_button('licenses', 'license-filters', false) }}
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary" hx-get="/import/licenses" hx-target="#modal" hx-swap="innerHTML">
     <span class="spinner htmx-indicator"></span>{{ icon('upload', 'h-4 w-4') }} Import CSV
@@ -15,16 +16,17 @@
 {% endblock %}
 
 {% block content %}
-<form id="license-filters" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
-  <div class="relative">
+<script src="/static/js/lists.js?v={{ app_version }}"></script>
+<form id="license-filters" hx-history="false" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+  <div class="relative min-w-0 w-full sm:w-72">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
-    <input type="search" name="q" value="{{ q }}" placeholder="Search software or provider…"
-           class="input w-72 pl-9"
+    <input type="search" name="q" aria-label="Search software" value="{{ q }}" placeholder="Search software or provider…"
+           class="input pl-9"
            hx-get="/licenses" hx-trigger="input changed delay:300ms, search"
            hx-include="closest form" hx-target="#licenses-table" hx-swap="outerHTML"
            hx-sync="#license-filters:replace" hx-indicator="#licenses-table, #licenses-spinner">
   </div>
-  <select name="billing_cycle" class="input w-40"
+  <select name="billing_cycle" aria-label="Billing cycle" class="input w-40"
           hx-get="/licenses" hx-trigger="change" hx-include="closest form"
           hx-target="#licenses-table" hx-swap="outerHTML"
           hx-sync="#license-filters:replace" hx-indicator="#licenses-table, #licenses-spinner">

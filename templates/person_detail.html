@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, contract_badge, status_badge, soft_badge %}
+{% from "partials/_macros.html" import icon, contract_badge, status_badge, soft_badge, list_back %}
 
 {% block title %}{{ person.full_name }} · Asset Manager{% endblock %}
 {% block page_title %}
-<span class="flex items-center gap-3">
-  <a href="/people" class="text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200" aria-label="Back to people">{{ icon('arrow-left', 'h-4 w-4') }}</a>
-  <span>{{ person.full_name }}</span>
+<span class="flex flex-wrap items-center gap-2">
+  <a href="/people" {{ list_back() }} class="text-zinc-600 dark:text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200" aria-label="Back to people">{{ icon('arrow-left', 'h-4 w-4') }}</a>
+  <span class="min-w-0 break-words">{{ person.full_name }}</span>
   {{ contract_badge(person.contract_type) }}
   {% if not person.is_active %}{{ soft_badge('zinc', 'Inactive') }}{% endif %}
 </span>
@@ -22,8 +22,8 @@
 {% endblock %}
 
 {% block content %}
-<div class="grid gap-6 lg:grid-cols-[320px_1fr]">
-  <div class="card">
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+  <div class="card min-w-0 self-start">
     <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
       <h2 class="text-sm font-semibold">Profile</h2>
     </div>
@@ -39,26 +39,27 @@
       ] %}
       {% for label, value in rows %}
       <div class="flex items-center justify-between gap-4 py-2.5">
-        <dt class="shrink-0 text-xs text-zinc-500">{{ label }}</dt>
-        <dd class="truncate text-right text-sm text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
+        <dt class="shrink-0 text-xs text-zinc-600 dark:text-zinc-400">{{ label }}</dt>
+        <dd class="min-w-0 break-words text-right text-sm text-zinc-800 dark:text-zinc-200" title="{{ value }}">{{ value }}</dd>
       </div>
       {% endfor %}
     </dl>
     {% if person.notes %}
     <div class="border-t border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <p class="mb-1 text-xs text-zinc-500">Notes</p>
-      <p class="whitespace-pre-wrap text-sm text-zinc-700 dark:text-zinc-300">{{ person.notes }}</p>
+      <p class="mb-1 text-xs text-zinc-600 dark:text-zinc-400">Notes</p>
+      <p class="whitespace-pre-wrap break-words text-sm text-zinc-700 dark:text-zinc-300">{{ person.notes }}</p>
     </div>
     {% endif %}
   </div>
 
-  <div class="space-y-6">
+  <div class="min-w-0 space-y-6">
     <div class="card overflow-hidden">
       <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-        <h2 class="text-sm font-semibold">Current assets <span class="ml-1 font-normal text-zinc-400">{{ current_assets | length }}</span></h2>
+        <h2 id="current-assets" class="text-sm font-semibold">Current assets <span class="ml-1 font-normal text-zinc-600 dark:text-zinc-400">{{ current_assets | length }}</span></h2>
       </div>
       {% if current_assets %}
-      <table class="w-full text-sm">
+      <div role="region" tabindex="0" aria-labelledby="current-assets" class="overflow-x-auto focus-visible:-outline-offset-2">
+      <table aria-labelledby="current-assets" class="w-full text-sm">
         <thead>
           <tr class="border-b border-zinc-200 dark:border-zinc-800">
             <th class="th">Tag</th><th class="th">Name</th><th class="th">Status</th><th class="th">Since</th>
@@ -70,22 +71,24 @@
             <td class="td font-mono text-xs"><a href="/assets/{{ asset.id }}" class="hover:text-brand-600 dark:hover:text-brand-300">{{ asset.asset_tag }}</a></td>
             <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ asset.name }}</td>
             <td class="td">{{ status_badge(asset.status) }}</td>
-            <td class="td text-zinc-500">{{ asset.open_assignment.assigned_at | dateformat if asset.open_assignment else '—' }}</td>
+            <td class="td text-zinc-600 dark:text-zinc-400">{{ asset.open_assignment.assigned_at | dateformat if asset.open_assignment else '—' }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+      </div>
       {% else %}
-      <p class="px-5 py-8 text-center text-sm text-zinc-500">No assets currently assigned.</p>
+      <p class="px-5 py-8 text-center text-sm text-zinc-600 dark:text-zinc-400">No assets currently assigned.</p>
       {% endif %}
     </div>
 
     <div class="card overflow-hidden">
       <div class="border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-        <h2 class="text-sm font-semibold">Past assignments <span class="ml-1 font-normal text-zinc-400">{{ past_assignments | length }}</span></h2>
+        <h2 id="past-assignments" class="text-sm font-semibold">Past assignments <span class="ml-1 font-normal text-zinc-600 dark:text-zinc-400">{{ past_assignments | length }}</span></h2>
       </div>
       {% if past_assignments %}
-      <table class="w-full text-sm">
+      <div role="region" tabindex="0" aria-labelledby="past-assignments" class="overflow-x-auto focus-visible:-outline-offset-2">
+      <table aria-labelledby="past-assignments" class="w-full text-sm">
         <thead>
           <tr class="border-b border-zinc-200 dark:border-zinc-800">
             <th class="th">Tag</th><th class="th">Name</th><th class="th">Assigned</th><th class="th">Returned</th>
@@ -96,14 +99,15 @@
           <tr class="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40" onclick="window.location='/assets/{{ a.asset_id }}'">
             <td class="td font-mono text-xs"><a href="/assets/{{ a.asset_id }}" class="hover:text-brand-600 dark:hover:text-brand-300">{{ a.asset.asset_tag if a.asset }}</a></td>
             <td class="td text-zinc-700 dark:text-zinc-300">{{ a.asset.name if a.asset }}</td>
-            <td class="td text-zinc-500">{{ a.assigned_at | dateformat }}</td>
-            <td class="td text-zinc-500">{{ a.returned_at | dateformat }}</td>
+            <td class="td text-zinc-600 dark:text-zinc-400">{{ a.assigned_at | dateformat }}</td>
+            <td class="td text-zinc-600 dark:text-zinc-400">{{ a.returned_at | dateformat }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+      </div>
       {% else %}
-      <p class="px-5 py-8 text-center text-sm text-zinc-500">No past assignments.</p>
+      <p class="px-5 py-8 text-center text-sm text-zinc-600 dark:text-zinc-400">No past assignments.</p>
       {% endif %}
     </div>
   </div>

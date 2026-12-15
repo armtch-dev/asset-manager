@@ -1,18 +1,33 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, status_badge, category_icon %}
+{% from "partials/_macros.html" import icon, status_badge, category_icon, list_back %}
 
 {% block title %}{{ asset.asset_tag }} · Asset Manager{% endblock %}
-{% block page_description %}{% endblock %}
-{% block page_title %}
-<a href="/assets" class="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100">{{ icon('arrow-left', 'h-4 w-4') }} All assets</a>
-{% endblock %}
+{% block page_title %}{{ asset.name }}{% endblock %}
 
 {% block page_actions %}
+<a href="/assets" {{ list_back() }}
+   class="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">{{ icon('arrow-left', 'h-4 w-4') }} All assets</a>
+{% endblock %}
+
+{% block content %}
+{% set assignment = asset.open_assignment %}
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+  <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+    <span class="inline-flex min-w-0 items-center gap-2 font-mono text-sm text-brand-700 dark:text-brand-300">
+      {{ category_icon(asset.category.name if asset.category else '', 'h-4 w-4 shrink-0') }}
+      <span class="break-all">{{ asset.asset_tag }}</span>
+    </span>
+    {{ status_badge(asset.status) }}
+    {% if assignment %}
+    <span class="min-w-0 break-words text-zinc-600 dark:text-zinc-400">Assigned to <a href="/people/{{ assignment.person_id }}" class="font-medium text-brand-600 hover:underline dark:text-brand-300">{{ assignment.person.full_name }}</a></span>
+    {% endif %}
+  </div>
 {% if user.role == 'admin' %}
-  {% if asset.open_assignment %}
-  <button type="button" class="btn-secondary"
+  <div class="flex flex-wrap gap-2">
+  {% if assignment %}
+  <button type="button" class="btn-primary"
           hx-post="/assets/{{ asset.id }}/return" hx-target="#page-alert" hx-swap="innerHTML"
-          hx-confirm="Return this asset to stock?">
+          hx-confirm="Return {{ asset.asset_tag }} from {{ assignment.person.full_name }} to stock?">
     <span class="spinner htmx-indicator"></span>{{ icon('undo', 'h-4 w-4') }} Return
   </button>
   <button type="button" class="btn-secondary"
@@ -27,37 +42,26 @@
   {% endif %}
   <a href="/assets/{{ asset.id }}/edit" class="btn-secondary">{{ icon('pencil', 'h-4 w-4') }} Edit</a>
   <a href="/assets/{{ asset.id }}/label" target="_blank" rel="noopener" class="btn-secondary">{{ icon('qr', 'h-4 w-4') }} QR label</a>
-  {% if asset.status != 'retired' %}
+  {% if not assignment and asset.status not in ('retired', 'disposed') %}
   <button type="button" class="btn-danger"
           hx-post="/assets/{{ asset.id }}/retire" hx-target="#page-alert" hx-swap="innerHTML"
           hx-confirm="Retire {{ asset.asset_tag }}? It can no longer be assigned.">
     <span class="spinner htmx-indicator"></span>{{ icon('archive', 'h-4 w-4') }} Retire
   </button>
   {% endif %}
-{% endif %}
-{% endblock %}
-
-{% block content %}
-<div class="mb-7 flex items-center gap-5">
-  <span class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-brand-100/50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300" aria-hidden="true">
-    {{ category_icon(asset.category.name if asset.category else '', 'h-8 w-8') }}
-  </span>
-  <div class="min-w-0">
-    <p class="break-all font-mono text-xs text-zinc-500">{{ asset.asset_tag }}</p>
-    <h2 class="my-1 break-words text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{{ asset.name }}</h2>
-    {{ status_badge(asset.status) }}
   </div>
+{% endif %}
 </div>
 {% set stolen = (asset.custom_fields or {}).get('stolen_report') %}
 {% if stolen %}
 <div class="mb-6 flex items-start gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
   {{ icon('alert', 'h-5 w-5 mt-0.5 shrink-0') }}
-  <div class="flex-1">
+  <div class="min-w-0 flex-1 break-words">
     <p class="font-semibold">Reported stolen/found via QR on {{ stolen.reported_at[:10] }}</p>
-    <p class="mt-0.5 text-red-600/90 dark:text-red-400/80">A finder flagged this device from its public tag page.</p>
+    <p class="mt-0.5">A finder flagged this device from its public tag page.</p>
     {% set contact_parts = [stolen.get('reporter_name'), stolen.get('reporter_email'), stolen.get('reporter_phone')] | select | list %}
     {% if contact_parts %}
-    <p class="mt-0.5 text-red-600/90 dark:text-red-400/80">Reported by {{ contact_parts | join(' · ') }}</p>
+    <p class="mt-0.5">Reported by {{ contact_parts | join(' · ') }}</p>
     {% endif %}
   </div>
   {% if user.role == 'admin' %}
@@ -72,7 +76,7 @@
 {% set has_system = asset.category and asset.category.is_computer %}
 <div class="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
 
-  <div class="space-y-6">
+  <div class="min-w-0 space-y-6">
     <section class="card" aria-labelledby="asset-properties-title">
       <div class="px-5 pt-5">
         <h2 id="asset-properties-title" class="text-sm font-semibold">Asset details</h2>
@@ -100,11 +104,11 @@
       ] %}
       {% for group, rows in groups %}
       <div class="px-5 py-5 {{ 'border-t border-zinc-100 dark:border-zinc-800' if not loop.first }}">
-        <h3 class="mb-4 text-xs font-medium text-zinc-500">{{ group }}</h3>
+        <h3 class="mb-4 text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ group }}</h3>
         <dl class="grid grid-cols-2 gap-x-5 gap-y-5">
           {% for label, value, mono in rows %}
           <div class="min-w-0">
-            <dt class="text-xs text-zinc-500">{{ label }}</dt>
+            <dt class="text-xs text-zinc-600 dark:text-zinc-400">{{ label }}</dt>
             <dd class="mt-1 break-words text-sm font-medium {{ 'font-mono text-xs break-all' if mono }} text-zinc-800 dark:text-zinc-200">{{ value }}</dd>
           </div>
           {% endfor %}
@@ -119,23 +123,23 @@
         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100/50 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" aria-hidden="true">{{ asset.open_assignment.person.full_name[:1] }}</span>
         <div class="min-w-0">
           <a href="/people/{{ asset.open_assignment.person_id }}" class="block break-words text-sm font-medium text-brand-600 hover:underline dark:text-brand-300">{{ asset.open_assignment.person.full_name }}</a>
-          {% if asset.open_assignment.person.department %}<p class="mt-0.5 text-xs text-zinc-500">{{ asset.open_assignment.person.department }}</p>{% endif %}
-          <p class="mt-1 text-xs text-zinc-500">Assigned {{ asset.open_assignment.assigned_at | dateformat }}</p>
+          {% if asset.open_assignment.person.department %}<p class="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">{{ asset.open_assignment.person.department }}</p>{% endif %}
+          <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Assigned {{ asset.open_assignment.assigned_at | dateformat }}</p>
         </div>
       </div>
     {% else %}
-      <p class="mt-4 text-sm text-zinc-500">Not currently assigned.</p>
+      <p class="mt-4 text-sm text-zinc-600 dark:text-zinc-400">Not currently assigned.</p>
     {% endif %}
     {# Connector-synced assets only: manual assets have no upstream binding to detach from. #}
     {% if asset.source != 'manual' %}
     {% set assignment_detached = (asset.custom_fields or {}).get('assignment_sync_ignored') %}
     <div class="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
-      <h3 class="text-xs font-medium text-zinc-500">Assignment sync</h3>
+      <h3 class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Assignment sync</h3>
       {% if assignment_detached %}
       <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
         Assignment sync off — managed manually here
       </p>
-      <p class="mt-2 text-xs text-zinc-500">{{ provider_label }} device bindings no longer change who holds this asset.</p>
+      <p class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{{ provider_label }} device bindings no longer change who holds this asset.</p>
       {% if user.role == 'admin' %}
       <button type="button" class="btn-secondary mt-3"
               hx-post="/assets/{{ asset.id }}/assignment-sync" hx-vals='{"ignored": "false"}'
@@ -146,7 +150,7 @@
       {% endif %}
       {% else %}
       <p class="mt-2 text-sm text-zinc-700 dark:text-zinc-300">Assignment follows {{ provider_label }}</p>
-      <p class="mt-1 text-xs text-zinc-500">Each sync re-creates the assignment from the upstream device binding.</p>
+      <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Each sync re-creates the assignment from the upstream device binding.</p>
       {% if user.role == 'admin' %}
       <button type="button" class="btn-secondary mt-3"
               hx-post="/assets/{{ asset.id }}/assignment-sync" hx-vals='{"ignored": "true"}'
@@ -161,23 +165,32 @@
     </section>
   </div>
 
-  <div class="card min-w-0 self-start" x-data="{ tab: 'history' }">
-    <div class="flex flex-wrap items-center gap-1 border-b border-zinc-200 px-3 dark:border-zinc-800" role="tablist" aria-label="Asset records">
+  <div class="card min-w-0 self-start" x-data="{ tab: 'asset-history', failed: false }">
+    <div class="flex items-center gap-1 overflow-x-auto border-b border-zinc-200 px-2 dark:border-zinc-800" role="tablist" aria-label="Asset records"
+         @keydown.right.prevent="($event.target.nextElementSibling || $el.firstElementChild).focus()"
+         @keydown.left.prevent="($event.target.previousElementSibling || $el.lastElementChild).focus()"
+         @keydown.home.prevent="$el.firstElementChild.focus()" @keydown.end.prevent="$el.lastElementChild.focus()"
+         @htmx:before-request="failed = false"
+         @htmx:before-on-load="if ($event.detail.xhr.status >= 400 && $event.detail.xhr.status !== 401) { $event.preventDefault(); failed = true }"
+         @htmx:send-error="failed = true" @htmx:timeout="failed = true"
+         @htmx:after-request="if ($event.detail.successful) tab = $event.target.id">
       {% set tabs = [('history', 'History', 'history'), ('attachments', 'Attachments', 'paperclip')] %}
       {% if has_system %}{% set tabs = tabs + [('system', 'System info', 'cpu')] %}{% endif %}
       {% set tabs = tabs + [('notes', 'Notes', 'file-text')] %}
       {% for key, tab_label, icon_name in tabs %}
-      <button type="button" role="tab" aria-controls="tab-panel" :aria-selected="tab === '{{ key }}'"
-              hx-get="/assets/{{ asset.id }}/tabs/{{ key }}" hx-target="#tab-panel" hx-swap="innerHTML"
+      <button type="button" role="tab" id="asset-{{ key }}" aria-controls="tab-panel"
+              :aria-selected="tab === $el.id" :tabindex="tab === $el.id ? 0 : -1"
+              hx-get="/assets/{{ asset.id }}/tabs/{{ key }}" hx-target="#tab-panel" hx-swap="innerHTML" hx-sync="#tab-panel:replace"
               hx-indicator="#tab-panel"
-              @click="tab = '{{ key }}'"
-              :class="tab === '{{ key }}' ? 'border-brand-400 text-brand-600 dark:text-brand-300' : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'"
-              class="-mb-px flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors">
+              class="flex items-center gap-2 shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900 aria-selected:border-brand-500 aria-selected:text-brand-700 dark:text-zinc-400 dark:hover:text-zinc-200 dark:aria-selected:border-brand-300 dark:aria-selected:text-brand-300">
         {{ icon(icon_name, 'h-4 w-4') }} {{ tab_label }}
       </button>
       {% endfor %}
     </div>
-    <div id="tab-panel" role="tabpanel" :aria-label="tab" class="p-5 busy-dim">
+    <p role="alert" x-cloak x-show="failed" class="px-4 py-2 text-sm text-red-700 dark:text-red-400">Could not load this tab. Try again.</p>
+    <div id="tab-panel" role="tabpanel" tabindex="0" :aria-labelledby="tab"
+         @htmx:before-swap.self="if (!$event.detail.requestConfig.elt.isConnected) $event.preventDefault()"
+         class="busy-dim break-words p-4 sm:p-5 [&_.text-zinc-400]:text-zinc-600 dark:[&_.text-zinc-400]:text-zinc-400 dark:[&_.text-zinc-500]:text-zinc-400">
       {% include "partials/asset_tab_history.html" %}
     </div>
   </div>

@@ -13,6 +13,7 @@ def test_bulk_preserves_query_filters_separate_from_edits(admin_client):
         "ids": [selected["id"]], "status": "in_repair",
     }, headers={"HX-Request": "true"})
     assert response.status_code == 200
+    assert "Updated 1 asset." in response.text
     assert kept["name"] in response.text
     assert selected["name"] not in response.text
     assert "Unrelated" not in response.text
@@ -29,6 +30,7 @@ def test_bulk_delete_clamps_disappearing_last_page(admin_client, db):
     response = admin_client.post("/assets/bulk-delete?q=Kept&page=2&per_page=25",
                                  data={"ids": [rows[0].id]})
     assert response.status_code == 200
+    assert "Deleted 1 asset." in response.text
     assert len(response.context["assets"]) == 25
     assert response.context["page"] == 1
     assert "page=1" in response.headers["HX-Replace-Url"]
@@ -87,7 +89,24 @@ def test_dashboard_links_match_counts_and_date_boundaries(admin_client):
         assert f'href="{link}"' in dashboard
 
 
+def test_attention_summary_shows_only_matching_dates(admin_client):
+    today = utcnow().date()
+    create_asset(admin_client, warranty_expires=str(today),
+                 end_of_life_date=str(today + timedelta(days=90)))
+    response = admin_client.get("/assets?attention=expiring")
+    assert "Warranty or end of life within 90 days" in response.text
+    assert "Clear dates" in response.text
+    assert "Warranty: " in response.text and "End of life: " in response.text
+    create_asset(admin_client, warranty_expires=str(today),
+                 end_of_life_date=str(today - timedelta(days=1)))
+    past = admin_client.get("/assets?attention=past_eol")
+    assert "End of life: " in past.text and "Warranty: " not in past.text
+
+
 def test_htmx_filters_update_browser_url(admin_client):
+    response = admin_client.get("/people?q=A%26B&contract_type=contractor&page=2",
+                                headers={"HX-Request": "true"})
+    assert response.headers["HX-Push-Url"] == "/people?q=A%26B&contract_type=contractor&page=2"
     response = admin_client.get("/assets?q=Mac&attention=expiring", headers={"HX-Request": "true"})
     assert "attention=expiring" in response.headers["HX-Push-Url"]
     response = admin_client.get("/licenses?q=Slack&renewals_due=true", headers={"HX-Request": "true"})

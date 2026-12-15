@@ -1,0 +1,14 @@
+{% from "partials/_macros.html" import icon %}
+{% macro modal(title, width='max-w-lg') %}
+  {# Never put a form draft in HTMX's history cache. #}
+  <div hx-history="false" class="w-[calc(100vw-2rem)] {{ width }} [overflow-wrap:anywhere]">
+    <div class="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-2 dark:border-zinc-800">
+      <h1 id="modal-title" class="text-sm font-semibold">{{ title }}</h1>
+      <button type="button" class="-mr-2 grid h-10 w-10 shrink-0 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              data-modal-close aria-label="Close">
+        {{ icon('x', 'h-4 w-4') }}
+      </button>
+    </div>
+    {{ caller() }}
+  </div>
+{% endmacro %}

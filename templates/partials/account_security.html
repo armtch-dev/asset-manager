@@ -1,8 +1,10 @@
 {% from "partials/_macros.html" import icon, soft_badge, error_banner %}
 <div class="card p-5">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set disabling = error and request.url.path == '/account/2fa/disable' %}
+  {% set password_error = disabling and error.startswith('Current password') %}
+  {% if error %}<div id="security-error" role="alert"{% if not disabling and mode != 'enroll' %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
   {% if notice %}
-  <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+  <div role="status" class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
     {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
     <span>{{ notice }}</span>
   </div>
@@ -16,7 +18,7 @@
       {{ icon('shield', 'h-4 w-4 shrink-0 text-zinc-400') }}
       Set up two-factor authentication
     </p>
-    <p class="mt-1 text-xs text-zinc-500">
+    <p id="code-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
       Scan the QR code with your authenticator app (1Password, Google Authenticator, Authy, …),
       then enter the 6-digit code it shows to confirm.
     </p>
@@ -30,11 +32,11 @@
           <p class="mb-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">Can't scan? Enter this key manually</p>
           <code class="block select-all break-all rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">{{ secret }}</code>
         </div>
-        <form hx-post="/account/2fa/confirm" hx-target="#account-security" hx-swap="innerHTML"
+        <form aria-label="Confirm two-factor authentication" hx-post="/account/2fa/confirm" hx-target="#account-security" hx-swap="innerHTML"
               class="space-y-3">
           <div>
-            <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code <span class="text-red-500">*</span></label>
-            <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+            <label for="enroll-code" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code <span class="text-red-500">*</span></label>
+            <input id="enroll-code" name="code" aria-describedby="code-hint{% if error %} security-error{% endif %}" {% if error %}aria-invalid="true"{% endif %} type="text" inputmode="numeric" autocomplete="one-time-code"
                    pattern="[0-9]{6}" maxlength="6" required autofocus
                    class="input max-w-[10rem] text-center font-mono tracking-widest" placeholder="000000">
           </div>
@@ -62,18 +64,18 @@
         <p class="mt-1 text-xs text-zinc-500">A code from your authenticator app is required at every sign-in.</p>
       </div>
     </div>
-    <details class="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+    <details {% if disabling %}open{% endif %} class="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
       <summary class="cursor-pointer text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">Disable two-factor authentication</summary>
-      <form hx-post="/account/2fa/disable" hx-target="#account-security" hx-swap="innerHTML"
+      <form aria-label="Disable two-factor authentication" hx-post="/account/2fa/disable" hx-target="#account-security" hx-swap="innerHTML"
             class="mt-3 space-y-3">
         <div>
-          <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Current password <span class="text-red-500">*</span></label>
-          <input name="current_password" type="password" required autocomplete="current-password"
+          <label for="disable-password" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Current password <span class="text-red-500">*</span></label>
+          <input id="disable-password" name="current_password" {% if password_error %}aria-invalid="true" aria-describedby="security-error" autofocus{% endif %} type="password" required autocomplete="current-password"
                  class="input">
         </div>
         <div>
-          <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code <span class="text-red-500">*</span></label>
-          <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+          <label for="disable-code" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Verification code <span class="text-red-500">*</span></label>
+          <input id="disable-code" name="code" {% if disabling and not password_error %}aria-invalid="true" aria-describedby="security-error" autofocus{% endif %} type="text" inputmode="numeric" autocomplete="one-time-code"
                  pattern="[0-9]{6}" maxlength="6" required
                  class="input max-w-[10rem] text-center font-mono tracking-widest" placeholder="000000">
         </div>

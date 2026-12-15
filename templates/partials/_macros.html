@@ -107,6 +107,18 @@
 {%- endmacro %}
 
 {% set LICENSE_STATUS_COLORS = {'active': 'emerald', 'cancelled': 'zinc', 'expired': 'red'} %}
+{% macro renewal(license) -%}
+  {% if not license.renewal_date %}—
+  {% else %}
+    {% set days = (license.renewal_date - today()).days %}
+    {{ license.renewal_date | dateformat }}
+    {% if license.status == 'active' and days <= RENEWAL_WARN_DAYS %}
+      {% set duration = (days | abs) ~ (' day' if days | abs == 1 else ' days') %}
+      <span class="block text-xs font-medium text-amber-700 dark:text-amber-400">{{ 'Overdue by ' ~ duration if days < 0 else 'Due today' if days == 0 else 'Due in ' ~ duration }}</span>
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro license_status_badge(status) -%}
 {{ soft_badge(LICENSE_STATUS_COLORS.get(status, 'zinc'), status | humanize) }}
 {%- endmacro %}
@@ -155,6 +167,13 @@
 </div>
 {%- endmacro %}
 
+{% macro list_back() -%}
+x-init="if (document.referrer) {
+  const from = new URL(document.referrer);
+  if (from.origin === location.origin && from.pathname === $el.pathname) $el.search = from.search;
+}"
+{%- endmacro %}
+
 {% macro pagination(page, per_page, total, url, qs, target, sync=none, indicator=none, per_page_choices=none) %}
 {# sync: a CSS selector (e.g. "#asset-filters") shared with the rest of that page's
    filter-triggering elements, so a pagination click and a racing filter change
@@ -165,15 +184,15 @@
    chevrons in this same footer row (instead of a separate row above it). #}
 {% set pages = (((total - 1) // per_page) + 1) if total > 0 else 1 %}
 {% set prefix = url ~ '?' ~ (qs ~ '&' if qs else '') %}
-<div class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
-  <p class="text-xs text-zinc-500">
+<div data-pagination class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
+  <p role="status" class="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
     {% if total %}
       Showing <span class="font-medium text-zinc-700 dark:text-zinc-300">{{ (page - 1) * per_page + 1 }}&ndash;{{ [page * per_page, total] | min }}</span> of {{ total }}
     {% else %}
       No results
     {% endif %}
   </p>
-  <div class="flex items-center gap-3">
+  <div class="flex flex-wrap items-center gap-3">
     {% if per_page_choices %}
     <div class="flex items-center gap-2 text-xs text-zinc-500">
       <label for="per_page">Rows per page</label>
@@ -204,10 +223,12 @@
 </div>
 {% endmacro %}
 
-{% macro field_error(errors, field) -%}
-{% if errors.get(field) %}<p class="mt-1 text-xs text-red-600 dark:text-red-400">{{ errors[field] }}</p>{% endif %}
-{%- endmacro %}
-
-{% macro close_modal_attrs() -%}
-@click="document.getElementById('modal').innerHTML = ''"
+{% macro field_error(errors, field, attrs=false) -%}
+{% if errors.get(field) -%}
+  {% if attrs -%}
+    aria-invalid="true" aria-describedby="{{ field }}-error"
+  {%- else -%}
+    <p id="{{ field }}-error" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ errors[field] }}</p>
+  {%- endif %}
+{%- endif %}
 {%- endmacro %}

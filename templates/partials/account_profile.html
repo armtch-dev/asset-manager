@@ -1,30 +1,30 @@
 {% from "partials/_macros.html" import icon, role_badge, error_banner %}
 <div class="card p-5">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% if error %}<div id="profile-error" role="alert">{{ error_banner(error) }}</div>{% endif %}
   {% if notice %}
-  <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+  <div role="status" class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
     {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
     <span>{{ notice }}</span>
   </div>
   {% endif %}
 
   <div class="mb-4 flex items-center justify-between">
-    <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Profile</h2>
+    <h2 id="profile-heading" class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Profile</h2>
     {{ role_badge(user.role) }}
   </div>
 
-  <form hx-post="/account/profile" hx-target="#account-profile" hx-swap="innerHTML"
+  <form aria-labelledby="profile-heading" hx-post="/account/profile" hx-target="#account-profile" hx-swap="innerHTML"
         class="space-y-4">
     <div>
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Full name</label>
-      <input name="full_name" type="text" maxlength="200" class="input"
-             value="{{ user.full_name or '' }}" placeholder="Your name" autocomplete="name">
+      <label for="profile-name" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Full name</label>
+      <input id="profile-name" name="full_name" {% if error %}aria-invalid="true" aria-describedby="profile-error" autofocus{% endif %} type="text" maxlength="200" class="input"
+             value="{{ user.full_name or '' }}" autocomplete="name">
     </div>
     <div>
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email</label>
-      <input type="email" class="input disabled:cursor-not-allowed disabled:opacity-50"
-             value="{{ user.email }}" disabled>
-      <p class="mt-1 text-xs text-zinc-500">Ask an administrator to change your email address.</p>
+      <label for="profile-email" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email</label>
+      <input id="profile-email" type="email" class="input" aria-describedby="profile-email-hint"
+             value="{{ user.email }}" readonly>
+      <p id="profile-email-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Ask an administrator to change your email address.</p>
     </div>
     <div class="flex items-center justify-end gap-3">
       <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('check', 'h-4 w-4') }} Save changes</button>

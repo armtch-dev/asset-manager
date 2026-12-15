@@ -1,7 +1,9 @@
 {% from "partials/_macros.html" import icon, role_badge, soft_badge, error_banner %}
 {% if close_modal %}<div id="modal" hx-swap-oob="true"></div>{% endif %}
 <div class="max-w-4xl">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set creating = error and request.url.path == '/admin/users' %}
+  {% set password_error = creating and error.startswith('Password') %}
+  {% if error %}<div id="user-error" role="alert"{% if not creating %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
   {% if notice %}
   <div class="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
     {{ icon('check', 'h-4 w-4 mt-0.5 shrink-0') }}
@@ -12,23 +14,25 @@
   <form hx-post="/admin/users" hx-target="#admin-panel" hx-swap="innerHTML"
         class="mb-4 flex flex-wrap items-end gap-3">
     <div class="w-64">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email <span class="text-red-500">*</span></label>
-      <input name="email" type="email" required class="input" placeholder="teammate@company.com">
+      <label for="new-user-email" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Email <span class="text-red-500">*</span></label>
+      <input id="new-user-email" name="email" type="email"
+             {% if creating and not password_error %}aria-invalid="true" aria-describedby="user-error" autofocus{% endif %} required class="input" placeholder="teammate@company.com">
     </div>
     <div class="w-48">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Password <span class="text-red-500">*</span></label>
-      <input name="password" type="password" required minlength="8" autocomplete="new-password" class="input" placeholder="Min. 8 characters">
+      <label for="new-user-password" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Password (8+ characters) <span class="text-red-500">*</span></label>
+      <input id="new-user-password" name="password" type="password" required minlength="8"
+             {% if password_error %}aria-invalid="true" aria-describedby="user-error" autofocus{% endif %} autocomplete="new-password" class="input">
     </div>
     <div class="w-32">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Role</label>
-      <select name="role" class="input">
-        {% for r in ROLES %}<option value="{{ r }}">{{ r | humanize }}</option>{% endfor %}
+      <label for="new-role" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Role</label>
+      <select id="new-role" name="role" class="input">
+        {% for r in ROLES %}<option value="{{ r }}" {% if r == 'viewer' %}selected{% endif %}>{{ r | humanize }}</option>{% endfor %}
       </select>
     </div>
     <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Create user</button>
   </form>
 
-  <div class="card overflow-hidden">
+  <div class="card overflow-x-auto" tabindex="0" role="region" aria-label="Users">
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">

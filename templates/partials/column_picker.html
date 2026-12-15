@@ -14,68 +14,32 @@
    inline display when it decides a column is visible). #}
 {% from "partials/_macros.html" import icon %}
 
-{% macro column_prefs_script() %}
-<script>
-  function columnPrefs(storageKey, defaults) {
-    return {
-      cols: Object.assign({}, defaults),
-      init() {
-        var saved = null;
-        try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch (e) { saved = null; }
-        if (!saved || typeof saved !== 'object') return;
-        // Only keys the server still publishes are honoured: a stale payload
-        // from an older build can neither resurrect a dropped column nor smuggle
-        // an unknown key into the export's ?columns= whitelist.
-        var merged = Object.assign({}, defaults);
-        for (var key in merged) {
-          if (typeof saved[key] === 'boolean') merged[key] = saved[key];
-        }
-        this.cols = merged;
-      },
-      setCol(key, shown) {
-        this.cols[key] = shown;
-        this.persist();
-      },
-      resetCols() {
-        this.cols = Object.assign({}, defaults);
-        this.persist();
-      },
-      persist() {
-        try { localStorage.setItem(storageKey, JSON.stringify(this.cols)); } catch (e) { /* private mode */ }
-      },
-      visibleCols() {
-        return Object.keys(defaults).filter((key) => this.cols[key]);
-      },
-      // Appends the visible columns to whatever href the server last rendered.
-      // Read at click time (not baked in) so the OOB refresh of the export link
-      // keeps owning the filter query string.
-      exportUrl(href) {
-        var keys = this.visibleCols();
-        if (!keys.length) return href;
-        return href + (href.indexOf('?') === -1 ? '?' : '&') +
-          'columns=' + encodeURIComponent(keys.join(','));
-      },
-    };
-  }
-</script>
+{% macro export_button(table, form, custom_columns=true) %}
+<button type="button" form="{{ form }}" data-export="/api/v1/export/{{ table }}.csv"
+        class="btn-secondary" {% if not custom_columns %}x-data{% endif %}
+        @click="exportCsv($el{% if custom_columns %}, exportColumns(){% endif %})"
+        title="Export all matching rows, not just the current page or selection">
+  {{ icon('download') }} Export CSV
+</button>
 {% endmacro %}
 
 {# The checkboxes deliberately carry no name attribute: both filter bars are
    <form>s whose inputs are swept up by hx-include="closest form", and column
    choices must never leak into the listing query string. #}
 {% macro columns_menu(columns) %}
-<div class="relative" @keydown.escape.window="open = false" x-data="{ open: false }">
-  <button type="button" class="btn-secondary h-9 py-0" @click="open = !open"
-          :aria-expanded="open ? 'true' : 'false'" aria-haspopup="true">
+<div class="relative" @keydown.escape.window="if (open) { open = false; $refs.trigger.focus() }" x-data="{ open: false }">
+  <button type="button" x-ref="trigger" class="btn-secondary" @click="open = !open"
+          :aria-expanded="open ? 'true' : 'false'" aria-controls="column-options">
     {{ icon('settings', 'h-4 w-4') }} Columns
   </button>
-  <div x-show="open" x-cloak @click.outside="open = false"
-       class="absolute right-0 z-30 mt-2 max-h-80 w-56 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-800 dark:bg-zinc-900">
+  <div id="column-options" role="group" aria-label="Visible columns" x-show="open" x-cloak @click.outside="open = false"
+       class="absolute left-0 sm:left-auto sm:right-0 z-30 mt-2 max-h-80 w-56 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-800 dark:bg-zinc-900">
+    <p class="px-2 py-1 text-xs text-zinc-600 dark:text-zinc-400">Keep Name{% if columns[0].key == 'tag' %} or Tag{% endif %} visible to open records.</p>
     {% for col in columns %}
     <label class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-800">
       <input type="checkbox"
              class="h-4 w-4 rounded border-zinc-300 accent-brand-600 dark:border-zinc-700"
-             :checked="cols['{{ col.key }}']"
+             :checked="cols['{{ col.key }}']" :disabled="required('{{ col.key }}')"
              @change="setCol('{{ col.key }}', $event.target.checked)">
       {{ col.label }}
     </label>

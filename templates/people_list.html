@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/_macros.html" import icon %}
-{% from "partials/column_picker.html" import column_prefs_script, columns_menu %}
+{% from "partials/column_picker.html" import export_button, columns_menu %}
 
 {% block title %}People · Asset Manager{% endblock %}
 {% block page_title %}People{% endblock %}
@@ -15,21 +15,21 @@
 {% endblock %}
 
 {% block content %}
-{{ column_prefs_script() }}
+<script src="/static/js/lists.js?v={{ app_version }}"></script>
 {# x-data wraps both the filter bar and the table: #people-table is replaced
    wholesale by htmx on every filter and page change, so the column state has to
    live outside it to survive the swap (see partials/column_picker.html). #}
 <div x-data='columnPrefs("am_columns_people", {{ column_defaults | tojson }})'>
-<form id="people-filters" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
-  <div class="relative">
+<form id="people-filters" hx-history="false" class="mb-4 flex flex-wrap items-center gap-3" onsubmit="return false">
+  <div class="relative min-w-0 w-full sm:w-72">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
-    <input type="search" name="q" value="{{ q }}" placeholder="Search name or email…"
-           class="input w-72 pl-9"
+    <input type="search" name="q" aria-label="Search people" value="{{ q }}" placeholder="Search name or email…"
+           class="input pl-9"
            hx-get="/people" hx-trigger="input changed delay:300ms, search"
            hx-include="closest form" hx-target="#people-table" hx-swap="outerHTML"
            hx-sync="#people-filters:replace" hx-indicator="#people-table, #people-spinner">
   </div>
-  <select name="contract_type" class="input w-44"
+  <select name="contract_type" aria-label="Contract type" class="input w-44"
           hx-get="/people" hx-trigger="change" hx-include="closest form"
           hx-target="#people-table" hx-swap="outerHTML"
           hx-sync="#people-filters:replace" hx-indicator="#people-table, #people-spinner">
@@ -39,14 +39,9 @@
     {% endfor %}
   </select>
   <span id="people-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
-  <div class="ml-auto flex items-center gap-3">
+  <div class="ml-auto flex flex-wrap items-center gap-2">
     {{ columns_menu(columns) }}
-    {# Navigates by hand so the chosen columns ride along: exportUrl() reads the
-       href at click time, which is whatever the last OOB swap left there. #}
-    <a id="people-export-link" href="/api/v1/export/people.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary"
-       @click.prevent="window.location = exportUrl($el.getAttribute('href'))">
-      {{ icon('download', 'h-4 w-4') }} Export CSV
-    </a>
+    {{ export_button('people', 'people-filters') }}
   </div>
 </form>
 

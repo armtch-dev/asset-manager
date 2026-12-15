@@ -78,9 +78,22 @@ def _computed_total(data: dict) -> Decimal | None:
     ):
         total = Decimal(str(data["cost_per_user"])) * data["seat_count"]
         if total > Decimal("9999999999.99"):
-            problem(422, "Computed total_cost exceeds 9999999999.99.")
+            problem(422, "seat_count: Reduce the seats or price to keep the total under 10 billion.")
         return total
     return None
+
+
+def has_manual_total(license: License) -> bool:
+    """Only show a per-user calculation if it explains the saved amount."""
+    return (
+        license.license_model == "per_user"
+        and license.total_cost is not None
+        and (
+            license.cost_per_user is None
+            or license.seat_count is None
+            or license.cost_per_user * license.seat_count != license.total_cost
+        )
+    )
 
 
 def create_license(db: Session, payload: LicenseCreate, actor: Actor) -> License:
@@ -100,15 +113,19 @@ def update_license(db: Session, license_id: int, payload: LicenseUpdate, actor: 
     license = get_license(db, license_id)
     data = payload.model_dump(exclude_unset=True)
     validate_references(db, data, company_id=Company, provider_id=Vendor)
-    if "total_cost" not in data and {"license_model", "cost_per_user", "seat_count"} & set(data):
-        effective = {
-            "license_model": data.get("license_model", license.license_model),
-            "cost_per_user": data.get("cost_per_user", license.cost_per_user),
-            "seat_count": data.get("seat_count", license.seat_count),
-        }
-        computed = _computed_total(effective)
-        if computed is not None:
-            data["total_cost"] = computed
+    model = data.get("license_model", license.license_model)
+    if model == "per_license" and model != license.license_model:
+        data.update(cost_per_user=None, seat_count=None)
+        data.setdefault("total_cost", None)
+    elif model == "per_user" and "total_cost" not in data:
+        cost = data.get("cost_per_user", license.cost_per_user)
+        seats = data.get("seat_count", license.seat_count)
+        cost = Decimal(str(cost)) if cost is not None else None
+        # Full HTML forms resubmit unchanged prices. Keep an explicit total until inputs change.
+        if (model, seats, cost) != (license.license_model, license.seat_count, license.cost_per_user):
+            data["total_cost"] = _computed_total({
+                "license_model": model, "cost_per_user": cost, "seat_count": seats,
+            })
     before = {key: getattr(license, key) for key in data}
     for key, value in data.items():
         setattr(license, key, value)

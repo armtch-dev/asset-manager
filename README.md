@@ -38,7 +38,8 @@ by the same process on a single port (8080); there is no separate frontend servi
 - **Dashboard** — EOL forecast and a needs-attention view over rolling 90-day windows.
 - **Search, filters, exports** — filter assets by status, category, location, company,
   vendor, condition, source, brand, and assignee; customizable table columns with
-  column-aware CSV export; 25/50/100 rows per page.
+  column-aware CSV export; 25/50/100 rows per page. Export CSV uses the current filters
+  across all pages, not just checked rows. Asset exports always include the asset tag.
 - **Software license tracking** — per-user or per-license billing with computed totals,
   renewal-date warnings, agreement and invoice attachments.
 - **People directory** — contract types, departments, locations, current and past assets.
@@ -130,7 +131,7 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
 | `UPDATE_CHECK_URL` | `https://api.github.com/repos/armtch-dev/asset-manager/releases/latest` | Releases endpoint to check. |
 | `ASSET_TAG_PREFIX` | `AT` | Prefix for auto-generated asset tags (`AT-1A2B3C4D`). 1-8 alphanumeric characters, uppercased; invalid values fall back to `AT`. Existing tags are never rewritten. |
-| `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. Empty falls back to a generic "its registered owner". |
+| `ORG_NAME` | — | Organization name shown on the public QR "found device" page and print labels when an asset has no company set. If neither is set, the public page omits the ownership line. |
 | `MCP_ENABLED` | `false` | Serve the built-in [MCP](#mcp-connector) connector at `/mcp`, plus the OAuth endpoints that let claude.ai / Claude Desktop sign in to it. Off by default; when off all of those paths 404. Every request needs credentials — an OAuth sign-in or an API token — and the role behind them decides read-only (viewer) vs. read-write (admin). |
 | `S3_BUCKET` | — (local disk) | Bucket for attachment storage. Set together with `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to store uploads in S3-compatible object storage instead of `$DATA_DIR/files`. |
 | `S3_ACCESS_KEY_ID` | — | Access key (Backblaze B2: the application key ID). |
@@ -343,7 +344,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.2.7
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.0
 ```
 
 ## Backups (SQLite)

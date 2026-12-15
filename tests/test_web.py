@@ -205,6 +205,23 @@ def test_viewer_gets_403_page_on_admin_get(web_viewer):
     assert "Error 403" in response.text
 
 
+def test_admin_creation_forms_default_to_viewer(web_admin):
+    for path in ("/admin", "/admin?tab=tokens"):
+        body = web_admin.get(path).text
+        role = body.split('id="new-role"', 1)[1].split("</select>", 1)[0]
+        assert 'value="viewer" selected' in role
+        assert 'value="admin"' in role and role.count("selected") == 1
+
+
+def test_empty_search_recovery(web_viewer):
+    for path in ("/assets", "/people", "/licenses"):
+        assert "Clear search and filters" not in web_viewer.get(path).text
+        result = web_viewer.get(path + "?q=missing", headers={"HX-Request": "true"})
+        assert result.status_code == 200
+        assert 'role="region"' in result.text and 'tabindex="0"' in result.text
+        assert f'href="{path}"' in result.text and "Clear search and filters" in result.text
+
+
 def test_sidebar_admin_group_only_for_admins(web_admin, web_viewer):
     admin_home = web_admin.get("/")
     assert 'href="/admin"' in admin_home.text
@@ -433,7 +450,9 @@ def _assert_catalog_renders(body: str, shown: tuple[str, ...], hidden: tuple[str
             # before Alpine boots; default columns must not be pre-hidden.
             assert ('style="display: none"' in cell) is (key in hidden), cell
     # The Columns menu itself: one checkbox per catalog entry plus the reset.
-    assert 'aria-haspopup="true"' in body
+    assert 'aria-controls="column-options"' in body
+    assert 'id="column-options" role="group"' in body
+    assert ':aria-expanded="open' in body
     assert "Columns" in body
     for key in shown + hidden:
         assert f"setCol('{key}', $event.target.checked)" in body
@@ -477,24 +496,17 @@ def test_people_column_state_lives_outside_the_swapped_table(web_admin):
     assert 'data-col="title"' in fragment
 
 
-def test_export_links_append_the_visible_columns(web_admin):
-    """Both the filter-bar copy and the OOB refresh copy read the href at click
-    time, so the chosen columns compose with the filter query string."""
-    handler = "@click.prevent=\"window.location = exportUrl($el.getAttribute('href'))\""
-    assets = _column_page(web_admin.get("/assets?status=in_stock"))
-    assert 'href="/api/v1/export/assets.csv?status=in_stock' in assets
-    assert handler in assets
-    oob = web_admin.get("/assets?status=in_stock", headers={"HX-Request": "true"}).text
-    assert 'id="assets-export-link" hx-swap-oob="true"' in oob
-    assert handler in oob
-
-    people = _column_page(web_admin.get("/people?contract_type=contractor"))
-    assert 'href="/api/v1/export/people.csv?contract_type=contractor"' in people
-    assert handler in people
-    people_oob = web_admin.get("/people?contract_type=contractor",
-                               headers={"HX-Request": "true"}).text
-    assert 'id="people-export-link" hx-swap-oob="true"' in people_oob
-    assert handler in people_oob
+@pytest.mark.parametrize("resource,form", [
+    ("assets", "asset-filters"), ("people", "people-filters"), ("licenses", "license-filters"),
+])
+def test_export_reads_live_filters_outside_table_swaps(web_admin, resource, form):
+    page = _column_page(web_admin.get(f"/{resource}?q=Test"))
+    assert f'form="{form}" data-export="/api/v1/export/{resource}.csv"' in page
+    assert '/static/js/lists.js' in page
+    assert ('exportCsv($el, exportColumns())' if resource != "licenses" else 'exportCsv($el)') in page
+    fragment = web_admin.get(f"/{resource}?q=Other", headers={"HX-Request": "true"})
+    assert "data-export=" not in fragment.text
+    assert "q=Other" in fragment.headers["HX-Push-Url"]
 
 
 def test_wide_tables_scroll_inside_their_card(web_admin):

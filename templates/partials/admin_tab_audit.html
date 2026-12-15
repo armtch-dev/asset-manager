@@ -1,7 +1,7 @@
 {% from "partials/_macros.html" import icon, action_badge, pagination, entity_link, diff_fields %}
 <div id="audit-wrap">
   <div class="mb-4 flex items-center gap-3">
-    <select name="entity_type" class="input w-48"
+    <select name="entity_type" aria-label="Entity type" class="input w-48"
             hx-get="/admin/tabs/audit" hx-trigger="change"
             hx-target="#admin-panel" hx-swap="innerHTML"
             hx-push-url="false"

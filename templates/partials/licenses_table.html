@@ -1,10 +1,6 @@
-{% from "partials/_macros.html" import cycle_badge, soft_badge, license_status_badge, pagination, icon %}
-{% if request.headers.get('HX-Request') %}
-<a id="licenses-export-link" hx-swap-oob="outerHTML"
-   href="/api/v1/export/licenses.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary">{{ icon('download', 'h-4 w-4') }} Export CSV</a>
-{% endif %}
+{% from "partials/_macros.html" import cycle_badge, renewal, license_status_badge, pagination, icon %}
 <div id="licenses-table" class="card overflow-hidden busy-dim">
-  <div class="overflow-x-auto">
+  <div role="region" aria-label="Software results" tabindex="0" class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
@@ -13,7 +9,7 @@
           <th class="th">Company</th>
           <th class="th">Billing</th>
           <th class="th">Model</th>
-          <th class="th">Total cost</th>
+          <th class="th text-right">Total cost</th>
           <th class="th">Renewal</th>
           <th class="th">Status</th>
         </tr>
@@ -29,30 +25,25 @@
           <td class="td text-zinc-500">{{ license.company.name if license.company else '—' }}</td>
           <td class="td">{{ cycle_badge(license.billing_cycle) }}</td>
           <td class="td text-zinc-500">
-            {% if license.license_model == 'per_user' %}Per user{% if license.seat_count %} × {{ license.seat_count }}{% endif %}{% else %}Per license{% endif %}
+            {% if license.license_model == 'per_user' %}Per user{% if license.seat_count is not none %} × {{ license.seat_count }}{% endif %}{% else %}Per license{% endif %}
           </td>
-          <td class="td whitespace-nowrap font-mono text-xs">{% if license.total_cost is not none %}{{ license.total_cost | money }} {{ license.currency }}{% else %}—{% endif %}</td>
+          <td class="td whitespace-nowrap text-right font-mono text-xs">{% if license.total_cost is not none %}{{ license.total_cost | money }} {{ license.currency }}{% else %}—{% endif %}</td>
           <td class="td whitespace-nowrap">
-            {% if license.renewal_date %}
-              {% if (license.renewal_date - today()).days <= RENEWAL_WARN_DAYS %}
-                {{ soft_badge('amber', license.renewal_date | dateformat) }}
-              {% else %}
-                <span class="text-zinc-500">{{ license.renewal_date | dateformat }}</span>
-              {% endif %}
-            {% else %}<span class="text-zinc-400 dark:text-zinc-600">—</span>{% endif %}
+            {{ renewal(license) }}
           </td>
           <td class="td">{{ license_status_badge(license.status) }}</td>
-        </tr>
-        {% else %}
-        <tr>
-          <td colspan="8" class="px-4 py-14 text-center">
-            <span class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600">{{ icon('key', 'h-5 w-5') }}</span>
-            <p class="text-sm text-zinc-500">No software found.</p>
-          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if not licenses %}
+  <div class="px-4 py-10 text-center">
+    <p class="text-sm text-zinc-600 dark:text-zinc-300">No software found.</p>
+    {% if q or billing_cycle or renewals_due %}
+    <a href="/licenses" class="inline-block py-3 font-medium text-brand-600 hover:underline dark:text-brand-300">Clear search and filters</a>
+    {% endif %}
+  </div>
+  {% endif %}
   {{ pagination(page, per_page, total, '/licenses', base_qs, 'licenses-table', sync='#license-filters', indicator='#licenses-table, #licenses-spinner') }}
 </div>

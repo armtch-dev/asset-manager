@@ -1,6 +1,7 @@
 {% from "partials/_macros.html" import icon, role_badge, soft_badge, error_banner, success_banner %}
 <div class="max-w-3xl">
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set creating = error and request.url.path == '/admin/tokens' %}
+  {% if error %}<div id="token-error" role="alert"{% if not creating %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
   {% if notice %}{{ success_banner(notice) }}{% endif %}
 
   {% if new_token %}
@@ -23,19 +24,19 @@
   <form hx-post="/admin/tokens" hx-target="#admin-panel" hx-swap="innerHTML"
         class="mb-4 flex flex-wrap items-end gap-3">
     <div class="w-64">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Token name <span class="text-red-500">*</span></label>
-      <input name="name" required class="input" placeholder="ci-read-only">
+      <label for="token-name" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Token name <span class="text-red-500">*</span></label>
+      <input id="token-name" name="name" {% if creating %}aria-invalid="true" aria-describedby="token-error" autofocus{% endif %} required class="input" placeholder="ci-read-only">
     </div>
     <div class="w-32">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Role</label>
-      <select name="role" class="input">
-        {% for r in ROLES %}<option value="{{ r }}">{{ r | humanize }}</option>{% endfor %}
+      <label for="new-role" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Role</label>
+      <select id="new-role" name="role" class="input">
+        {% for r in ROLES %}<option value="{{ r }}" {% if r == 'viewer' %}selected{% endif %}>{{ r | humanize }}</option>{% endfor %}
       </select>
     </div>
     <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Create token</button>
   </form>
 
-  <div class="card overflow-hidden">
+  <div class="card overflow-x-auto" tabindex="0" role="region" aria-label="API tokens">
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
@@ -100,7 +101,7 @@
   </div>
   {% endif %}
 
-  <div class="card overflow-hidden">
+  <div class="card overflow-x-auto" tabindex="0" role="region" aria-label="Connected applications">
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">

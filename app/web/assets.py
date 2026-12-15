@@ -26,6 +26,7 @@ from app.services import attachments as attachments_service
 from app.services import branding, lookups, reports
 from app.services import warranty as warranty_service
 from app.services.export import ASSET_TABLE_COLUMNS, default_visibility
+from app.services.stats import EXPIRY_WINDOW_DAYS
 from app.services.sync import provider_label
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
@@ -167,6 +168,8 @@ def _assets_table_context(request: Request, db: DbSession, user) -> dict:
         "page": page, "per_page": per_page, "per_page_choices": PER_PAGE_CHOICES,
         **filters,
         "base_qs": _query_string(**filters, per_page=per_page),
+        "expiry_days": EXPIRY_WINDOW_DAYS,
+        "ai_available": ai_service.is_configured(),
         "sources": SOURCES, "people": _active_people(db) if user.role == "admin" else [],
         **_COLUMN_CONTEXT, **_select_options(db),
     }
@@ -193,8 +196,10 @@ def assets_list(
     return _table_response(request, _assets_table_context(request, db, user))
 
 
-def _bulk_table_context(request: Request, db: DbSession, user) -> dict:
-    return {**_assets_table_context(request, db, user), "bulk_cleared": True}
+def _bulk_success(request: Request, db: DbSession, user, message: str) -> Response:
+    context = _assets_table_context(request, db, user)
+    context["bulk_message"] = message
+    return _table_response(request, context, bulk=True)
 
 
 def _bulk_ids(form) -> list[int]:
@@ -217,7 +222,7 @@ def _bulk_error(request: Request, exc: HTTPException) -> Response:
 def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     ids = _bulk_ids(form)
     try:
-        service.bulk_update(
+        result = service.bulk_update(
             db,
             ids,
             actor_for(user),
@@ -229,16 +234,20 @@ def assets_bulk_update(request: Request, db: DbSession, user: WebAdmin, form: Pa
         )
     except HTTPException as exc:
         return _bulk_error(request, exc)
-    return _table_response(request, _bulk_table_context(request, db, user), bulk=True)
+    count = result["updated"]
+    message = f"Updated {count} asset{'' if count == 1 else 's'}."
+    if result["skipped"]:
+        message += f" {result['skipped']} unchanged."
+    return _bulk_success(request, db, user, message)
 
 
 @router.post("/bulk-delete")
 def assets_bulk_delete(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
     try:
-        service.bulk_soft_delete(db, _bulk_ids(form), actor_for(user))
+        count = service.bulk_soft_delete(db, _bulk_ids(form), actor_for(user))["deleted"]
     except HTTPException as exc:
         return _bulk_error(request, exc)
-    return _table_response(request, _bulk_table_context(request, db, user), bulk=True)
+    return _bulk_success(request, db, user, f"Deleted {count} asset{'' if count == 1 else 's'}.")
 
 
 @router.post("/bulk-assign")
@@ -256,11 +265,9 @@ def assets_bulk_assign(request: Request, db: DbSession, user: WebAdmin, form: Pa
         return _bulk_error(request, exc)
     person = db.get(Person, person_id)
     count = result["assigned"]
-    context = _bulk_table_context(request, db, user)
-    context["bulk_message"] = (
-        f"{count} asset{'' if count == 1 else 's'} assigned to {person.full_name}."
+    return _bulk_success(
+        request, db, user, f"{count} asset{'' if count == 1 else 's'} assigned to {person.full_name}."
     )
-    return _table_response(request, context, bulk=True)
 
 
 def _form_page(
@@ -298,12 +305,12 @@ def _form_page(
 
 
 def _ai_modal(
-    request: Request, user, *, error: str | None = None, status_code: int = 200
+    request: Request, user, *, text: str = "", error: str | None = None, status_code: int = 200
 ) -> Response:
     return templates.TemplateResponse(
         request,
         "partials/ai_import_modal.html",
-        {"user": user, "error": error, "ai_configured": ai_service.is_configured()},
+        {"user": user, "error": error, "text": text, "ai_available": ai_service.is_configured()},
         status_code=status_code,
     )
 
@@ -342,17 +349,22 @@ def ai_import_submit(request: Request, db: DbSession, user: WebAdmin, form: Pars
     """Generate an asset proposal from pasted text and open the editable review
     form inside the modal. Nothing is saved until the review form is submitted
     through its own save endpoint (normal create validation, audit, webhooks)."""
-    text = str(form.get("text", "")).strip()
-    if not text:
-        return _ai_modal(request, user, error="Paste some text first.", status_code=422)
+    if not ai_service.is_configured():
+        return _ai_modal(request, user, status_code=404)
+    text = str(form.get("text", ""))
+    if not text.strip():
+        return _ai_modal(request, user, text=text, error="Paste some text first.", status_code=422)
     try:
-        proposal, warnings = ai_service.asset_import_proposal(db, text, actor_for(user))
+        proposal, warnings = ai_service.asset_import_proposal(db, text.strip(), actor_for(user))
     except HTTPException as exc:
-        return _ai_modal(request, user, error=str(exc.detail), status_code=exc.status_code)
+        return _ai_modal(
+            request, user, text=text, error=str(exc.detail), status_code=exc.status_code
+        )
     if not proposal:
         return _ai_modal(
             request,
             user,
+            text=text,
             error="No asset fields could be extracted from that text. "
                   "Try pasting more context (brand, model, serial, dates).",
             status_code=422,
@@ -362,6 +374,8 @@ def ai_import_submit(request: Request, db: DbSession, user: WebAdmin, form: Pars
 
 @router.post("/ai-import/save")
 def ai_import_save(request: Request, db: DbSession, user: WebAdmin, form: ParsedForm) -> Response:
+    if not ai_service.is_configured():
+        return _ai_modal(request, user, status_code=404)
     data = form_to_dict(form, drop_empty=True)
     payload, errors = validate(AssetCreate, data)
     if payload is None:
@@ -536,7 +550,7 @@ def warranty_paste_modal(
     return templates.TemplateResponse(
         request,
         "partials/warranty_paste_modal.html",
-        {"user": user, "asset_id": asset_id, "error": None},
+        {"user": user, "asset_id": asset_id, "ai_available": ai_service.is_configured()},
     )
 
 
@@ -545,27 +559,19 @@ def warranty_paste_submit(
     request: Request, db: DbSession, user: WebUser, asset_id: int, form: ParsedForm
 ) -> Response:
     """LLM date extraction from pasted vendor text; renders the same proposal card."""
-    text = str(form.get("text", "")).strip()
-    if not text:
-        return templates.TemplateResponse(
-            request,
-            "partials/warranty_paste_modal.html",
-            {"user": user, "asset_id": asset_id, "error": "Paste some text first."},
-            status_code=422,
-        )
+    service.get_asset(db, asset_id)
+    text = str(form.get("text", ""))
+    context = {"user": user, "asset_id": asset_id, "ai_available": ai_service.is_configured()}
+    status_code = 200
     try:
-        proposal = ai_service.warranty_extract(text)
+        if not text.strip():
+            problem(422, "Paste some text first.")
+        context["proposal"] = ai_service.warranty_extract(text.strip())
     except HTTPException as exc:
-        return templates.TemplateResponse(
-            request,
-            "partials/warranty_paste_modal.html",
-            {"user": user, "asset_id": asset_id, "error": str(exc.detail)},
-            status_code=exc.status_code,
-        )
+        context.update(error=str(exc.detail), text=text)
+        status_code = exc.status_code
     return templates.TemplateResponse(
-        request,
-        "partials/warranty_proposal.html",
-        {"user": user, "asset_id": asset_id, "proposal": proposal},
+        request, "partials/warranty_paste_modal.html", context, status_code=status_code
     )
 
 
@@ -714,6 +720,8 @@ def _assignment_submit(
                 "user": user,
                 "asset": asset,
                 "people": _active_people(db),
+                "person_id": person_id,
+                "note": note,
                 "error": error,
                 "reassign": reassign,
             },

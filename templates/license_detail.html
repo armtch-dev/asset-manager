@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import icon, cycle_badge, license_status_badge, soft_badge %}
+{% from "partials/_macros.html" import icon, cycle_badge, license_status_badge, renewal, list_back %}
 
 {% block title %}{{ license.software_name }} · Asset Manager{% endblock %}
 {% block page_title %}
-<span class="flex items-center gap-3">
-  <a href="/licenses" class="text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200" aria-label="Back to licenses">{{ icon('arrow-left', 'h-4 w-4') }}</a>
-  <span>{{ license.software_name }}</span>
+<span class="flex flex-wrap items-center gap-3">
+  <a href="/licenses" {{ list_back() }} class="text-zinc-600 dark:text-zinc-400 transition-colors hover:text-zinc-700 dark:hover:text-zinc-200" aria-label="Back to licenses">{{ icon('arrow-left', 'h-4 w-4') }}</a>
+  <span class="min-w-0 break-words">{{ license.software_name }}</span>
   {{ license_status_badge(license.status) }}
   {{ cycle_badge(license.billing_cycle) }}
 </span>
@@ -15,7 +15,7 @@
 {% if user.role == 'admin' %}
   <a href="/licenses/{{ license.id }}/edit" class="btn-secondary">{{ icon('pencil', 'h-4 w-4') }} Edit</a>
   <form method="post" action="/licenses/{{ license.id }}/delete"
-        onsubmit="return confirm('Delete {{ license.software_name }}?')">
+        onsubmit='return confirm({{ ("Delete " ~ license.software_name ~ "?") | tojson }})'>
     <button type="submit" class="btn-danger">{{ icon('trash', 'h-4 w-4') }} Delete</button>
   </form>
 {% endif %}
@@ -48,29 +48,29 @@
         <div class="flex items-center justify-between gap-4 py-2.5">
           <dt class="shrink-0 text-xs text-zinc-500">Renewal date</dt>
           <dd class="text-right text-sm">
-            {% if license.renewal_date %}
-              {% if (license.renewal_date - today()).days <= RENEWAL_WARN_DAYS %}
-                {{ soft_badge('amber', (license.renewal_date | dateformat) ~ ' · ' ~ (license.renewal_date - today()).days ~ 'd') }}
-              {% else %}
-                <span class="text-zinc-800 dark:text-zinc-200">{{ license.renewal_date | dateformat }}</span>
-              {% endif %}
-            {% else %}—{% endif %}
+            {{ renewal(license) }}
           </dd>
         </div>
       </dl>
     </div>
 
     <div class="card p-5">
-      <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Cost breakdown</p>
-      {% if license.license_model == 'per_user' and license.cost_per_user is not none %}
+      <h2 class="text-sm font-semibold">Cost breakdown</h2>
+      {% if manual_total %}
+      <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">Saved total, not calculated from seats</p>
+      {% elif license.license_model == 'per_user' and license.total_cost is not none %}
       <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
         <span class="font-mono">{{ license.cost_per_user | money }}</span> / user
-        &times; <span class="font-mono">{{ license.seat_count or 0 }}</span> seats
+        &times; <span class="font-mono">{{ license.seat_count }}</span> {{ 'seat' if license.seat_count == 1 else 'seats' }}
       </p>
       {% endif %}
-      <p class="mt-1.5 text-2xl font-semibold tracking-tight">
-        {{ license.total_cost | money }} <span class="text-sm font-normal text-zinc-500">{{ license.currency }} / {{ 'month' if license.billing_cycle == 'monthly' else ('year' if license.billing_cycle == 'yearly' else 'one-time') }}</span>
+      {% if license.total_cost is none %}
+      <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{{ 'Not calculated' if license.license_model == 'per_user' else 'No total entered' }}</p>
+      {% else %}
+      <p class="mt-1.5 text-2xl font-semibold tabular-nums tracking-tight">
+        {{ license.total_cost | money }} <span class="text-sm font-normal text-zinc-500 dark:text-zinc-400">{{ license.currency }} / {{ 'month' if license.billing_cycle == 'monthly' else ('year' if license.billing_cycle == 'yearly' else 'one-time') }}</span>
       </p>
+      {% endif %}
     </div>
 
     {% if license.notes %}

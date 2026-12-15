@@ -7,7 +7,7 @@ import pytest
 
 from app.config import Settings, get_settings
 from app.services import ai as ai_service
-from tests.helpers import category_id
+from tests.helpers import category_id, create_asset, create_person
 
 PROVIDER_JSON = {
     "choices": [
@@ -232,7 +232,65 @@ def test_ai_settings_validation():
         normalize_ai_base_url("ftp://nope.example")
 
 
-def test_slow_ai_form_does_not_block_other_requests(admin_client, monkeypatch):
+def test_assignment_dialog_preserves_draft_but_excludes_current_holder(admin_client):
+    asset = create_asset(admin_client)
+    owner = create_person(admin_client)
+    other = create_person(admin_client, email="other@example.com")
+    url = f"/assets/{asset['id']}"
+    admin_client.post(f"{url}/assign", data={"person_id": owner["id"]})
+    # Simulate a stale picker: this person already holds the asset.
+    conflict = admin_client.post(
+        f"{url}/reassign", data={"person_id": owner["id"], "note": "replace <cable>"}
+    )
+    assert conflict.status_code == 409
+    assert 'role="alert"' in conflict.text
+    assert "replace &lt;cable&gt;</textarea>" in conflict.text
+    assert f'<option value="{owner["id"]}"' not in conflict.text
+    assert f'<option value="{other["id"]}"' in conflict.text
+    # A competing assignment keeps the still-eligible selection.
+    conflict = admin_client.post(f"{url}/assign", data={"person_id": other["id"]})
+    assert conflict.status_code == 409
+    assert f'<option value="{other["id"]}" selected>' in conflict.text
+
+
+def test_disabled_ai_has_no_source_form_or_action(admin_client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_enabled", False)
+    assert '/assets/ai-import' not in admin_client.get("/assets").text
+    modal = admin_client.get("/assets/ai-import")
+    assert "AI is not enabled" in modal.text
+    assert "<textarea" not in modal.text
+    for suffix in ("", "/save"):
+        response = admin_client.post(f"/assets/ai-import{suffix}", data={"text": "invoice"})
+        assert response.status_code == 404
+        assert "Generate draft" not in response.text
+        assert "invoice" not in response.text
+
+
+def test_ai_source_can_be_corrected_and_retried(admin_client, ai_configured, monkeypatch):
+    assert 'hx-get="/assets/ai-import"' in admin_client.get("/assets").text
+    asset = create_asset(admin_client)
+    monkeypatch.setattr(ai_configured, "ai_max_input_chars", 5)
+    for url in ("/assets/ai-import", f"/assets/{asset['id']}/warranty/paste"):
+        response = admin_client.post(url, data={"text": "invoice </textarea>"})
+        assert response.status_code == 422
+        assert 'role="alert"' in response.text
+        assert response.text.index("configured AI provider") < response.text.index("<textarea")
+        assert "invoice &lt;/textarea&gt;</textarea>" in response.text
+        assert f'hx-post="{url}"' in response.text
+
+
+def test_ai_review_shows_inline_errors_without_losing_fields(admin_client, ai_configured):
+    response = admin_client.post(
+        "/assets/ai-import/save",
+        data={"name": "Desk", "category_id": category_id(admin_client), "model": "m" * 151},
+    )
+    assert response.status_code == 422
+    assert 'value="Desk"' in response.text
+    assert 'aria-invalid="true" aria-describedby="model-error"' in response.text
+    assert 'id="model-error"' in response.text
+
+
+def test_slow_ai_form_does_not_block_other_requests(admin_client, monkeypatch, ai_configured):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 

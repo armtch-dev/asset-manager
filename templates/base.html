@@ -21,8 +21,49 @@
         },
       };
     }
+    // HTMX replaces the contents, not the native dialog or its return-focus target.
+    document.addEventListener('htmx:afterSwap', ({ target, detail }) => {
+      if (target.id !== 'modal') return;
+      if (!target.open) {
+        detail.requestConfig.elt.focus({ preventScroll: true });
+        target.showModal();
+      }
+      target.scrollTop = 0;
+      const invalid = target.querySelector('[aria-invalid="true"], [role="alert"][tabindex]');
+      const initial = target.querySelector('[autofocus], input:not([type="hidden"]), select, form textarea');
+      // Don't skip the title or provider disclosure to focus a field below the fold.
+      if (invalid) invalid.focus();
+      else if (initial && initial.getBoundingClientRect().top < target.getBoundingClientRect().bottom) {
+        initial.focus({ preventScroll: true });
+      } else target.querySelector('[data-modal-close]')?.focus();
+    });
+    document.addEventListener('click', event => {
+      const close = event.target.closest('[data-modal-close]');
+      if (close) close.closest('dialog').close();
+    });
+    document.addEventListener('close', ({ target }) => {
+      if (target.id === 'modal' && !target.open) target.replaceChildren();
+    }, true);
+    // Admin saves send an out-of-band clear alongside a fresh panel. Keep the outlet.
+    document.addEventListener('htmx:oobBeforeSwap', event => {
+      if (event.target.id !== 'modal') return;
+      event.preventDefault();
+      event.target.close();
+      // The panel swap also replaces the original trigger.
+      const trigger = document.activeElement.getAttribute('hx-get');
+      requestAnimationFrame(() => {
+        const panel = document.getElementById('admin-panel');
+        const replacement = panel?.querySelector('[hx-get="' + CSS.escape(trigger) + '"]');
+        (replacement || panel)?.focus();
+      });
+    });
     // Let htmx swap error partials (inline banners, modals with 409s) into the page.
     document.addEventListener('htmx:beforeSwap', function (evt) {
+      // A late response must not resurrect a dismissed form or replace a new one.
+      if (evt.target.id === 'modal' && !evt.detail.requestConfig.elt.isConnected) {
+        evt.preventDefault();
+        return;
+      }
       var status = evt.detail.xhr.status;
       if (status === 401) { window.location.href = '/login'; return; }
       if (status >= 400) { evt.detail.shouldSwap = true; evt.detail.isError = false; }
@@ -38,6 +79,7 @@
 </head>
 <body class="min-h-full bg-brand-50 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
 
+  <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:bg-white focus:p-3 focus:text-brand-700">Skip to content</a>
   {% set nav_items = [
     ('dashboard', '/', 'dashboard', 'Dashboard'),
     ('assets', '/assets', 'laptop', 'Assets'),
@@ -52,25 +94,32 @@
       <a href="{{ href }}"
          class="sidebar-nav-link mx-2 flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors lg:mx-3
                 {% if active_nav == key %}bg-brand-100/60 font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300{% else %}text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100{% endif %}"
-         {% if active_nav == key %}aria-current="page"{% endif %} title="{{ label }}">
+         {% if active_nav == key %}aria-current="page"{% endif %} aria-label="{{ label }}" title="{{ label }}">
         {{ icon(icon_name, 'h-[18px] w-[18px] shrink-0') }}
-        <span class="hidden lg:block">{{ label }}</span>
+        <span class="sm:max-lg:hidden">{{ label }}</span>
       </a>
   {% endmacro %}
 
-  <aside class="app-sidebar fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[210px]">
-    <a href="/" aria-label="Asset Manager home" class="flex h-20 shrink-0 items-center gap-2.5 px-4 lg:px-5">
+  <aside class="app-sidebar relative z-30 flex border-b sm:fixed sm:inset-y-0 sm:left-0 sm:w-16 sm:border-b-0 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[210px]" x-data="{ expanded: false }"
+         @keydown.escape.window="if (expanded && $refs.toggle.offsetWidth) { expanded = false; $refs.toggle.focus() }">
+    <div class="flex items-center justify-between">
+    <a href="/" aria-label="Asset Manager home" class="flex h-14 sm:h-16 shrink-0 items-center gap-2.5 px-4 lg:px-5">
       <img src="/static/logo.png" alt="" class="h-7 w-7 shrink-0 rounded-lg">
-      <span class="hidden text-[15px] font-semibold tracking-tight lg:block">Asset Manager</span>
+      <span class="sm:max-lg:hidden text-[15px] font-semibold tracking-tight lg:block">Asset Manager</span>
     </a>
+    <button type="button" x-ref="toggle" class="mr-2 grid h-11 w-11 place-items-center rounded-md sm:hidden"
+            aria-label="Toggle navigation" aria-controls="navigation" :aria-expanded="expanded" @click="expanded = !expanded">
+      <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    </div>
+    <div id="navigation" :class="{ '!flex': expanded }" class="hidden min-h-0 flex-1 flex-col sm:flex">
 
     <nav aria-label="Main navigation" class="flex-1 space-y-1 overflow-y-auto py-3">
       {% for key, href, icon_name, label in nav_items %}
       {{ nav_link(key, href, icon_name, label) }}
       {% endfor %}
       {% if user and user.role == 'admin' %}
-      <p class="mt-5 mb-1 hidden px-5 text-xs font-medium uppercase tracking-wider text-zinc-500 lg:block">Admin</p>
-      <div class="mt-5 border-t border-zinc-200 pt-3 dark:border-zinc-800 lg:mt-0 lg:border-0 lg:pt-0"></div>
+      <hr class="!my-3 border-zinc-200 dark:border-zinc-800">
       {% for key, href, icon_name, label in admin_nav_items %}
       {{ nav_link(key, href, icon_name, label) }}
       {% endfor %}
@@ -78,12 +127,12 @@
     </nav>
 
     <div class="border-t border-zinc-200 p-3 dark:border-zinc-800">
-      <a href="/account" title="Account settings"
+      <a href="/account" title="Account settings" aria-label="Account settings" {% if active_nav == 'account' %}aria-current="page"{% endif %}
          class="flex items-center gap-2.5 rounded-lg px-1 py-1 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold uppercase text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
           {{ (user.full_name or user.email)[:1] if user else '?' }}
         </span>
-        <div class="hidden min-w-0 flex-1 lg:block">
+        <div class="min-w-0 flex-1 sm:max-lg:hidden">
           <p class="truncate text-xs font-medium text-zinc-700 dark:text-zinc-300" title="{{ user.email if user }}">{{ (user.full_name or user.email) if user }}</p>
           {% if user and user.full_name %}
           <p class="truncate text-xs text-zinc-500">{{ user.email }}</p>
@@ -91,25 +140,25 @@
           <div class="mt-0.5 text-xs text-zinc-500">{{ 'Administrator' if user and user.role == 'admin' else 'Viewer' }}</div>
         </div>
       </a>
-      <div class="mt-2.5 flex items-center gap-1 lg:justify-between">
+      <div class="mt-2 flex items-center justify-between gap-1 sm:max-lg:flex-col">
         <button type="button" x-data="themeToggle()" @click="flip()"
-                class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                class="inline-flex h-10 w-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                 aria-label="Toggle dark mode">
           <span x-show="!dark">{{ icon('moon', 'h-4 w-4') }}</span>
           <span x-show="dark" x-cloak>{{ icon('sun', 'h-4 w-4') }}</span>
         </button>
         <form method="post" action="/logout">
           <button type="submit"
-                  class="inline-flex h-8 items-center gap-2 rounded-lg px-2 text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                  title="Sign out">
+                  class="inline-flex h-10 min-w-10 justify-center items-center gap-2 rounded-lg px-2 text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                  title="Sign out" aria-label="Sign out">
             {{ icon('logout', 'h-4 w-4') }}
-            <span class="hidden lg:inline">Sign out</span>
+            <span class="sm:max-lg:hidden">Sign out</span>
           </button>
         </form>
       </div>
       {% set upd = get_update_status() %}
       <div class="mt-2.5 flex items-center justify-center gap-1.5 border-t border-zinc-100 pt-2.5 text-xs text-zinc-500 dark:border-zinc-800/60 lg:justify-start">
-        <span class="hidden text-zinc-400 dark:text-zinc-600 lg:inline">v{{ upd.current }}</span>
+        <span class="text-zinc-500 dark:text-zinc-400 sm:max-lg:hidden">v{{ upd.current }}</span>
         {% if upd.state == 'up_to_date' %}
         <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Up to date">
           {{ icon('check', 'h-3 w-3') }}
@@ -125,21 +174,20 @@
         {% endif %}
       </div>
     </div>
+    </div>
   </aside>
 
-  <div class="pl-16 lg:pl-[210px]">
-    <header class="bg-brand-50 dark:bg-zinc-950">
-      <div class="mx-auto flex max-w-[1500px] flex-wrap items-start justify-between gap-4 px-4 pb-2 pt-7 sm:px-7 lg:pt-9">
+  <div class="sm:pl-16 lg:pl-[210px]">
+    <header>
+      <div class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 pt-5 sm:px-7 sm:pt-7">
         <div class="min-w-0"><h1 class="page-title break-words">{% block page_title %}{% endblock %}</h1>
-          {% set descriptions = {'dashboard': 'Inventory, upcoming dates and recent changes.', 'assets': 'Track equipment, ownership and lifecycle.', 'people': 'Your people and the equipment they use.', 'licenses': 'Software, costs and upcoming renewals.', 'integrations': 'Keep your inventory connected.', 'admin': 'Manage access and workspace settings.', 'account': 'Your profile, security and display preferences.'} %}
-          {% block page_description %}{% if descriptions.get(active_nav) %}<p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{{ descriptions[active_nav] }}</p>{% endif %}{% endblock %}
         </div>
-        <div class="flex flex-wrap items-center gap-2">{% block page_actions %}{% endblock %}</div>
+        <div class="flex flex-wrap items-center gap-2 empty:hidden">{% block page_actions %}{% endblock %}</div>
       </div>
     </header>
 
-    <main class="mx-auto max-w-[1500px] px-4 py-6 sm:px-7">
-      <div id="page-alert"></div>
+    <main id="main" tabindex="-1" class="mx-auto max-w-[1500px] px-4 py-6 sm:px-7">
+      <div id="page-alert" role="status"></div>
       {# S3 outage banner: admins only (nobody else can fix it), and only when the
          cached health verdict says the bucket is unreachable. Dismissal is
          per page load — the problem outlives a click. #}
@@ -161,7 +209,8 @@
     </main>
   </div>
 
-  <div id="modal"></div>
+  <dialog id="modal" aria-labelledby="modal-title" closedby="any"
+          class="m-auto max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-1.5rem)] overflow-auto overscroll-contain rounded-lg border border-zinc-200 bg-white p-0 text-inherit shadow-xl backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-zinc-950/40 dark:border-zinc-800 dark:bg-zinc-900"></dialog>
 
   <style>[x-cloak]{display:none!important}</style>
 </body>

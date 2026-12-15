@@ -4,26 +4,32 @@
 {% block title %}Dashboard · Asset Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
 
+{% block page_actions %}
+  {% if user.role == 'admin' %}<a href="/assets/new" class="btn-primary">{{ icon('plus') }} New asset</a>{% endif %}
+{% endblock %}
+
 {% block content %}
 {% set a = stats.assets %}
-<div class="grid grid-cols-2 gap-5 border-b border-zinc-200 pb-6 dark:border-zinc-800 sm:grid-cols-4">
-  {% for label, value, href in [
-    ('Total assets', a.total, '/assets'),
-    ('Assigned', a.assigned, '/assets?status=assigned'),
-    ('In stock', a.in_stock, '/assets?status=in_stock'),
-    ('In repair', a.in_repair, '/assets?status=in_repair')
+<div class="card grid grid-cols-2 gap-1 p-2 sm:grid-cols-5">
+  {% for label, value, href, color in [
+    ('Total assets', a.total, '/assets', ''),
+    ('Assigned', a.assigned, '/assets?status=assigned', 'bg-blue-500'),
+    ('In stock', a.in_stock, '/assets?status=in_stock', 'bg-emerald-500'),
+    ('In repair', a.in_repair, '/assets?status=in_repair', 'bg-amber-500'),
+    ('Retired', a.retired, '/assets?status=retired', 'bg-zinc-400')
   ] %}
-  <a href="{{ href }}" class="group rounded-md">
-    <span class="text-xs text-zinc-500 dark:text-zinc-400 group-hover:underline">{{ label }}</span>
-    <span class="mt-1 block text-3xl font-semibold tabular-nums tracking-tight">{{ value }}</span>
+  <a href="{{ href }}" class="rounded-md px-3 py-3 transition-colors {% if loop.first %}col-span-2 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25 sm:col-span-1{% else %}hover:bg-zinc-50 dark:hover:bg-zinc-800{% endif %}">
+    <span class="flex items-center gap-2 text-xs font-medium {% if color %}text-zinc-600 dark:text-zinc-300{% endif %}">
+      {% if color %}<span class="h-2 w-2 rounded-full {{ color }}" aria-hidden="true"></span>{% endif %}{{ label }}
+    </span>
+    <span class="mt-1 block text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">{{ value }}</span>
   </a>
   {% endfor %}
 </div>
-<div class="mt-3 text-right text-xs text-zinc-500 dark:text-zinc-400">
-  <a href="/assets?status=retired" class="hover:underline">Retired <span class="ml-1 tabular-nums">{{ a.retired }}</span></a>
-</div>
 
-<section class="card mt-5 px-5" aria-labelledby="attention-heading">
+<div class="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+  <div class="min-w-0 space-y-5">
+<section class="card px-5" aria-labelledby="attention-heading">
   <h2 id="attention-heading" class="pt-5 text-sm font-semibold">Needs attention</h2>
   <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
     {% for label, value, href, detail in [
@@ -32,18 +38,16 @@
       ('Renewals ≤ 90d', stats.license_renewals_within_90_days, '/licenses?renewals_due=true', 'Active software licenses due for renewal')
     ] %}
     <li>
-      <a href="{{ href }}" class="flex items-center gap-3 rounded-md py-4 group">
-        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold tabular-nums {% if value %}bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400{% else %}bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400{% endif %}">{{ value }}</span>
+      <a href="{{ href }}" class="flex items-center gap-3 rounded-md py-3 group">
+        <span class="flex h-8 min-w-8 px-1.5 shrink-0 items-center justify-center rounded-md text-sm font-semibold tabular-nums {% if value %}bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400{% else %}bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400{% endif %}">{{ value }}</span>
         <span class="min-w-0 flex-1"><span class="block text-sm font-medium group-hover:underline">{{ label }}</span><span class="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{{ detail }}</span></span>
-        <span class="shrink-0 text-xs text-brand-600 dark:text-brand-300">View <span aria-hidden="true">→</span></span>
+        {{ icon('chevron-right', 'h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400') }}
       </a>
     </li>
     {% endfor %}
   </ul>
 </section>
 
-<div class="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-  <div class="min-w-0 space-y-5">
     <section class="card p-5" aria-labelledby="category-heading">
       <h2 id="category-heading" class="text-sm font-semibold">Assets by category</h2>
       {% if stats.assets_by_category %}
@@ -51,7 +55,7 @@
       <ul class="mt-3 space-y-1">
         {% for category in stats.assets_by_category %}
         <li>
-          <a href="/assets?category_id={{ category_ids.get(category.name) }}" class="group grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_2rem] items-center gap-3 rounded-md py-3 text-xs">
+          <a href="/assets?category_id={{ category_ids.get(category.name) }}" class="group grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_2rem] items-center gap-3 rounded-md py-2 text-sm">
             <span class="truncate text-zinc-600 dark:text-zinc-300 group-hover:underline" title="{{ category.name }}">{{ category.name }}</span>
             <span class="h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true"><span class="block h-full rounded-full bg-brand-500 dark:bg-brand-300" style="width: {{ (category.count / maximum * 100) | round(2) }}%"></span></span>
             <span class="text-right tabular-nums">{{ category.count }}</span>
@@ -67,7 +71,7 @@
     <div class="flex items-baseline justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
       <h2 class="text-sm font-semibold">End of life</h2>
       {# Names the window, so the rows read as a forecast rather than a table. #}
-      <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ stats.end_of_life_by_year | length }}-year forecast</span>
+      <span class="text-xs text-zinc-500 dark:text-zinc-400">{{ stats.end_of_life_by_year | length }}-year forecast</span>
     </div>
     <ul class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
       {% for row in stats.end_of_life_by_year %}
@@ -77,9 +81,9 @@
       <li class="flex items-baseline justify-between gap-3 px-5 py-2.5 text-sm">
         <span class="flex items-baseline gap-2">
           <span class="font-mono tabular-nums {% if now %}font-semibold text-amber-600 dark:text-amber-400{% else %}text-zinc-600 dark:text-zinc-400{% endif %}">{{ row.year }}</span>
-          {% if loop.first %}<span class="text-[11px] uppercase tracking-wider {% if now %}text-amber-600/80 dark:text-amber-400/80{% else %}text-zinc-400 dark:text-zinc-500{% endif %}">this year</span>{% endif %}
+          {% if loop.first %}<span class="text-[11px] uppercase tracking-wider {% if now %}text-amber-600/80 dark:text-amber-400/80{% else %}text-zinc-500 dark:text-zinc-400{% endif %}">this year</span>{% endif %}
         </span>
-        <span class="font-mono tabular-nums {% if now %}font-semibold text-amber-600 dark:text-amber-400{% elif row.count %}text-zinc-700 dark:text-zinc-300{% else %}text-zinc-400 dark:text-zinc-600{% endif %}">{{ row.count }}</span>
+        <span class="font-mono tabular-nums {% if now %}font-semibold text-amber-600 dark:text-amber-400{% elif row.count %}text-zinc-700 dark:text-zinc-300{% else %}text-zinc-500 dark:text-zinc-400{% endif %}">{{ row.count }}</span>
       </li>
       {% endfor %}
     </ul>
@@ -99,14 +103,13 @@
     {% set actions = {'create': 'Added', 'update': 'Updated', 'delete': 'Deleted', 'assign': 'Assigned', 'return': 'Returned', 'sync': 'Synced', 'import': 'Imported', 'warranty_update': 'Updated warranty'} %}
     <ul class="divide-y divide-zinc-100 px-5 dark:divide-zinc-800">
       {% for entry in stats.recent_activity %}
-      <li class="py-3.5">
+      <li class="py-3">
         <p class="break-words text-sm text-zinc-700 dark:text-zinc-300">
           {{ actions.get(entry.action, entry.action | humanize) }} {{ entity_link(entity_labels, entry) }}
         </p>
         <p class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
           <span class="break-all">{{ entry.actor.split(':', 1) | last }}</span>
-          <span aria-hidden="true">·</span>
-          <span class="tabular-nums">{{ entry.created_at | timeago }}</span>
+          <span class="ml-auto tabular-nums">{{ entry.created_at | timeago }}</span>
         </p>
       </li>
       {% else %}

@@ -2,7 +2,7 @@
 
 Mounted alongside the login page in the public area (no session dependency).
 A single asset tag maps to a mobile-first card that names the owner and lets a
-finder file a one-tap stolen/found report. The only mutation an anonymous
+finder file a stolen/found report. The only mutation an anonymous
 visitor can trigger is setting the fixed ``stolen_report`` flag; the finder
 may optionally attach a name, email, and/or phone number so the owner can
 reach them. Submitted values are sanitized (stripped, length-capped, empty
@@ -47,10 +47,8 @@ def _lookup(db: DbSession, asset_tag: str) -> Asset:
 
 
 def _owner_name(asset: Asset) -> str:
-    if asset.company and asset.company.name:
-        return asset.company.name
-    org_name = (get_settings().org_name or "").strip()
-    return org_name or "its registered owner"
+    company = asset.company.name.strip() if asset.company else ""
+    return company or (get_settings().org_name or "").strip()
 
 
 def _render(request: Request, asset: Asset, *, state: str | None = None) -> Response:
@@ -63,7 +61,9 @@ def _render(request: Request, asset: Asset, *, state: str | None = None) -> Resp
 
 @router.get("/t/{asset_tag}")
 def public_asset_page(request: Request, db: DbSession, asset_tag: str) -> Response:
-    return _render(request, _lookup(db, asset_tag))
+    asset = _lookup(db, asset_tag)
+    state = "already" if STOLEN_FLAG in (asset.custom_fields or {}) else None
+    return _render(request, asset, state=state)
 
 
 def _clean(value: str | None, max_len: int) -> str | None:

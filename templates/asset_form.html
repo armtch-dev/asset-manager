@@ -12,8 +12,10 @@
 {%- endmacro %}
 
 {% block content %}
-<form method="post" action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="mx-auto max-w-3xl space-y-6">
-  {% if errors.get('__all__') %}{{ error_banner(errors['__all__']) }}{% endif %}
+<form method="post" {% if errors %}x-init="$el.querySelector('[aria-invalid=true]')?.focus()"{% endif %} action="{{ '/assets/' ~ asset.id ~ '/edit' if editing else '/assets/new' }}" class="mx-auto max-w-3xl space-y-6">
+  {% if errors.get('__all__') %}
+  <div role="alert" tabindex="-1" autofocus>{{ error_banner(errors['__all__']) }}</div>
+  {% endif %}
   {% if warnings %}
   <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
     <p class="text-xs font-medium">Review these suggestions before saving:</p>
@@ -28,12 +30,12 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('name', 'Name', true) }}
-        <input id="name" name="name" required value="{{ val('name') }}" class="input" placeholder="MacBook Pro 14&quot;">
+        <input id="name" name="name" {{ field_error(errors, 'name', attrs=true) }} required value="{{ val('name') }}" class="input" placeholder="MacBook Pro 14&quot;">
         {{ field_error(errors, 'name') }}
       </div>
       <div>
         {{ label('category_id', 'Category', true) }}
-        <select id="category_id" name="category_id" required class="input">
+        <select id="category_id" name="category_id" {{ field_error(errors, 'category_id', attrs=true) }} required class="input">
           <option value="">Choose a category…</option>
           {% for cat in categories %}
           <option value="{{ cat.id }}" {{ sel('category_id', cat.id) }}>{{ cat.name }}</option>
@@ -43,17 +45,17 @@
       </div>
       <div>
         {{ label('asset_tag', 'Asset tag') }}
-        <input id="asset_tag" name="asset_tag" value="{{ val('asset_tag') }}" class="input font-mono" placeholder="Auto-generated if left empty">
+        <input id="asset_tag" name="asset_tag" {{ field_error(errors, 'asset_tag', attrs=true) }} value="{{ val('asset_tag') }}" class="input font-mono" placeholder="Auto-generated if left empty">
         {{ field_error(errors, 'asset_tag') }}
       </div>
       <div>
         {{ label('serial_number', 'Serial number') }}
-        <input id="serial_number" name="serial_number" value="{{ val('serial_number') }}" class="input font-mono">
+        <input id="serial_number" name="serial_number" {{ field_error(errors, 'serial_number', attrs=true) }} value="{{ val('serial_number') }}" class="input font-mono">
         {{ field_error(errors, 'serial_number') }}
       </div>
       <div>
         {{ label('status', 'Status') }}
-        <select id="status" name="status" class="input">
+        <select id="status" name="status" {{ field_error(errors, 'status', attrs=true) }} class="input">
           {% set held = asset and asset.open_assignment %}
           {% for s in ASSET_STATUSES if (s in ('assigned', 'in_repair') if held else s != 'assigned') %}
           <option value="{{ s }}" {{ sel('status', s) }}>{{ s | humanize }}</option>
@@ -63,7 +65,7 @@
       </div>
       <div>
         {{ label('condition', 'Condition') }}
-        <select id="condition" name="condition" class="input">
+        <select id="condition" name="condition" {{ field_error(errors, 'condition', attrs=true) }} class="input">
           <option value="">No condition</option>
           {% for c in ASSET_CONDITIONS %}
           <option value="{{ c }}" {{ sel('condition', c) }}>{{ c | humanize }}</option>
@@ -79,34 +81,34 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('brand', 'Brand') }}
-        <input id="brand" name="brand" value="{{ val('brand') }}" class="input" placeholder="Apple">
+        <input id="brand" name="brand" {{ field_error(errors, 'brand', attrs=true) }} value="{{ val('brand') }}" class="input" placeholder="Apple">
         {{ field_error(errors, 'brand') }}
       </div>
       <div>
         {{ label('model', 'Model') }}
-        <input id="model" name="model" value="{{ val('model') }}" class="input" placeholder="A2918">
+        <input id="model" name="model" {{ field_error(errors, 'model', attrs=true) }} value="{{ val('model') }}" class="input" placeholder="A2918">
         {{ field_error(errors, 'model') }}
       </div>
       <div>
         {{ label('purchase_date', 'Purchase date') }}
-        <input id="purchase_date" name="purchase_date" type="date" value="{{ val('purchase_date') }}" class="input">
+        <input id="purchase_date" name="purchase_date" {{ field_error(errors, 'purchase_date', attrs=true) }} type="date" value="{{ val('purchase_date') }}" class="input">
         {{ field_error(errors, 'purchase_date') }}
       </div>
       <div class="grid grid-cols-3 gap-3">
         <div class="col-span-2">
           {{ label('cost', 'Cost') }}
-          <input id="cost" name="cost" type="number" step="0.01" min="0" value="{{ val('cost') }}" class="input">
+          <input id="cost" name="cost" {{ field_error(errors, 'cost', attrs=true) }} type="number" step="0.01" min="0" value="{{ val('cost') }}" class="input">
           {{ field_error(errors, 'cost') }}
         </div>
         <div>
           {{ label('currency', 'Currency') }}
-          <input id="currency" name="currency" maxlength="3" value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
+          <input id="currency" name="currency" {{ field_error(errors, 'currency', attrs=true) }} maxlength="3" value="{{ val('currency') or 'USD' }}" class="input font-mono uppercase">
           {{ field_error(errors, 'currency') }}
         </div>
       </div>
       <div>
         {{ label('vendor_id', 'Vendor') }}
-        <select id="vendor_id" name="vendor_id" class="input">
+        <select id="vendor_id" name="vendor_id" {{ field_error(errors, 'vendor_id', attrs=true) }} class="input">
           <option value="">No vendor</option>
           {% for v in vendors %}
           <option value="{{ v.id }}" {{ sel('vendor_id', v.id) }}>{{ v.name }}</option>
@@ -122,17 +124,17 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         {{ label('warranty_expires', 'Warranty expires') }}
-        <input id="warranty_expires" name="warranty_expires" type="date" value="{{ val('warranty_expires') }}" class="input">
+        <input id="warranty_expires" name="warranty_expires" {{ field_error(errors, 'warranty_expires', attrs=true) }} type="date" value="{{ val('warranty_expires') }}" class="input">
         {{ field_error(errors, 'warranty_expires') }}
       </div>
       <div>
         {{ label('end_of_life_date', 'End of life') }}
-        <input id="end_of_life_date" name="end_of_life_date" type="date" value="{{ val('end_of_life_date') }}" class="input">
+        <input id="end_of_life_date" name="end_of_life_date" {{ field_error(errors, 'end_of_life_date', attrs=true) }} type="date" value="{{ val('end_of_life_date') }}" class="input">
         {{ field_error(errors, 'end_of_life_date') }}
       </div>
       <div>
         {{ label('location_id', 'Location') }}
-        <select id="location_id" name="location_id" class="input">
+        <select id="location_id" name="location_id" {{ field_error(errors, 'location_id', attrs=true) }} class="input">
           <option value="">No location</option>
           {% for l in locations %}
           <option value="{{ l.id }}" {{ sel('location_id', l.id) }}>{{ l.name }}</option>
@@ -142,7 +144,7 @@
       </div>
       <div>
         {{ label('company_id', 'Company') }}
-        <select id="company_id" name="company_id" class="input">
+        <select id="company_id" name="company_id" {{ field_error(errors, 'company_id', attrs=true) }} class="input">
           <option value="">No company</option>
           {% for c in companies %}
           <option value="{{ c.id }}" {{ sel('company_id', c.id) }}>{{ c.name }}</option>
@@ -152,7 +154,7 @@
       </div>
       <div class="sm:col-span-2">
         {{ label('notes', 'Notes') }}
-        <textarea id="notes" name="notes" rows="3" class="input">{{ val('notes') }}</textarea>
+        <textarea id="notes" name="notes" {{ field_error(errors, 'notes', attrs=true) }} rows="3" class="input">{{ val('notes') }}</textarea>
         {{ field_error(errors, 'notes') }}
       </div>
     </div>

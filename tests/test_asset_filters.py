@@ -97,15 +97,11 @@ def test_pagination_preserves_filters_and_per_page(web_admin):
     assert ";page=2" in response.text
 
 
-def test_export_csv_link_carries_applied_filters(web_admin):
+def test_live_export_form_includes_location(web_admin):
     location_id = _location_id(web_admin, "Export HQ")
-    create_asset(web_admin, name="Exportable", location_id=location_id)
-
-    response = web_admin.get(
-        "/assets", params={"location_id": location_id}, headers={"HX-Request": "true"}
-    )
-    assert response.status_code == 200
-    assert f'/api/v1/export/assets.csv?location_id={location_id}' in response.text
+    body = web_admin.get("/assets", params={"location_id": location_id}).text
+    assert 'form="asset-filters" data-export="/api/v1/export/assets.csv"' in body
+    assert f'<option value="{location_id}" selected>Export HQ</option>' in body
 
 
 # --- ux-review-2026-07 C2/C3: filter race fix + loading feedback -----------------
@@ -218,7 +214,7 @@ def test_status_tabs_keep_secondary_filters_and_page_size(web_admin):
     assert "Workspace match" in response.text and "Workspace elsewhere" not in response.text
     pushed = parse_qs(urlsplit(response.headers["HX-Push-Url"]).query)
     assert all(pushed[key] == [value] for key, value in params.items())
-    assert 'id="assets-export-link" hx-swap-oob="true"' in response.text
+    assert 'data-export=' not in response.text
 
 
 def test_secondary_filters_collapsed_until_needed_and_asset_identity_grouped(web_admin):

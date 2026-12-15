@@ -2,19 +2,8 @@
 {# Full view of one lost/stolen report. The Reports table truncates its contact
    cell to keep the row a single line; this window shows every field in full and
    carries the admin follow-up notes. #}
-<div class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-sm"
-     x-data @keydown.escape.window="document.getElementById('modal').innerHTML = ''"
-     @click.self="document.getElementById('modal').innerHTML = ''">
-  <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
-    <div class="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
-      <h2 class="min-w-0 truncate text-sm font-semibold">
-        Report · {{ report.asset.asset_tag if report.asset else 'asset #' ~ report.asset_id }}
-      </h2>
-      <button type="button" class="shrink-0 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-              @click="document.getElementById('modal').innerHTML = ''" aria-label="Close">
-        {{ icon('x', 'h-4 w-4') }}
-      </button>
-    </div>
+{% from "partials/_modal.html" import modal %}
+{% call modal('Report · ' ~ (report.asset.asset_tag if report.asset else 'asset #' ~ report.asset_id)) %}
 
     <div class="space-y-4 p-5">
       {% if notice %}{{ success_banner(notice) }}{% endif %}
@@ -86,7 +75,7 @@
           <textarea id="report-notes" name="notes" rows="4" maxlength="{{ notes_max_length }}" class="input"
                     placeholder="Follow-up for this report — police reference, who was contacted, whether the device turned up…">{{ report.notes or '' }}</textarea>
         </div>
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             {% if report.status == 'open' %}
             <button type="button" class="btn-secondary"
@@ -101,5 +90,4 @@
         </div>
       </form>
     </div>
-  </div>
-</div>
+{% endcall %}

@@ -107,7 +107,7 @@ def test_public_page_shows_company_name(admin_client, client):
     assert page.status_code == 200
     assert "This device is owned by Globex Corp." in page.text
     assert tag in page.text
-    assert "please contact the owner" in page.text
+    assert "Report as stolen or found" in page.text
 
 
 def test_public_page_falls_back_to_org_name(admin_client, client, monkeypatch):
@@ -118,12 +118,17 @@ def test_public_page_falls_back_to_org_name(admin_client, client, monkeypatch):
     assert "owned by Initech." in page.text
 
 
-def test_public_page_falls_back_to_registered_owner(admin_client, client, monkeypatch):
+def test_public_page_omits_unknown_owner(admin_client, client, monkeypatch):
     monkeypatch.setattr(get_settings(), "org_name", "")
     tag = create_asset(admin_client)["asset_tag"]
     page = client.get(f"/t/{tag}")
     assert page.status_code == 200
-    assert "owned by its registered owner." in page.text
+    assert "owned by" not in page.text
+    assert "Report as stolen or found" in page.text
+    assert "Staff sign in" in page.text
+    for field in ("name", "email", "phone"):
+        assert f'<label for="reporter-{field}"' in page.text
+        assert f'<input id="reporter-{field}"' in page.text
 
 
 def test_public_page_unknown_tag_404(client):
@@ -136,6 +141,16 @@ def test_public_page_needs_no_auth(admin_client):
     anon = TestClient(app)  # fresh client, no session cookie
     assert "session" not in anon.cookies
     assert anon.get(f"/t/{tag}").status_code == 200
+
+    # A stored report does not imply a webhook was configured or delivered.
+    response = anon.post(f"/t/{tag}/report", data={"reporter_email": "finder@example.com"})
+    assert response.status_code == 200
+    assert "Report received." in response.text
+    assert "notified" not in response.text
+    rescan = anon.get(f"/t/{tag}")
+    assert "already been reported" in rescan.text
+    assert "finder@example.com" not in rescan.text
+    assert f'/t/{tag}/report' not in rescan.text
 
 
 # --- Public report POST --------------------------------------------------------------

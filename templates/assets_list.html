@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/_macros.html" import icon %}
-{% from "partials/column_picker.html" import column_prefs_script, columns_menu %}
+{% from "partials/column_picker.html" import export_button, columns_menu %}
 
 {% block title %}Assets · Asset Manager{% endblock %}
 {% block page_title %}Assets{% endblock %}
@@ -10,22 +10,24 @@
   <button type="button" class="btn-secondary" hx-get="/import/assets" hx-target="#modal" hx-swap="innerHTML">
     <span class="spinner htmx-indicator"></span>{{ icon('upload', 'h-4 w-4') }} Import CSV
   </button>
+  {% if ai_available %}
   <button type="button" class="btn-secondary" hx-get="/assets/ai-import" hx-target="#modal" hx-swap="innerHTML">
     <span class="spinner htmx-indicator"></span>{{ icon('sparkles', 'h-4 w-4') }} AI import
   </button>
+  {% endif %}
   <a href="/assets/new" class="btn-primary">{{ icon('plus', 'h-4 w-4') }} New asset</a>
   {% endif %}
 {% endblock %}
 
 {% block content %}
-{{ column_prefs_script() }}
+<script src="/static/js/lists.js?v={{ app_version }}"></script>
 {# The column-visibility state deliberately wraps BOTH the filter bar and the
    table: #assets-table is replaced wholesale by htmx on every filter, page and
    bulk action, so the x-data has to sit outside it to survive those swaps. The
    freshly inserted <th>/<td> land inside this ancestor and bind their x-show to
    the state that was already there. #}
 <div x-data='columnPrefs("am_columns_assets", {{ column_defaults | tojson }})'>
-<form id="asset-filters" class="mb-5" onsubmit="return false">
+<form id="asset-filters" hx-history="false" class="mb-5" onsubmit="return false">
   <fieldset class="asset-status-tabs" aria-label="Filter assets by status">
     <legend class="sr-only">Asset status</legend>
     {% for value, label in [('', 'All assets'), ('assigned', 'Assigned'), ('in_stock', 'In stock'), ('in_repair', 'In repair'), ('retired', 'Retired'), ('disposed', 'Disposed'), ('lost', 'Lost')] %}
@@ -38,7 +40,7 @@
     </label>
     {% endfor %}
   </fieldset>
-  <div class="asset-toolbar flex flex-wrap items-center gap-3">
+  <div class="asset-toolbar">
   <div class="relative min-w-[200px] flex-1">
     <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">{{ icon('search', 'h-4 w-4') }}</span>
     <input type="search" name="q" aria-label="Search assets" value="{{ q }}" placeholder="Search tag, serial, name, hostname…"
@@ -48,17 +50,12 @@
            hx-sync="#asset-filters:replace" hx-indicator="#assets-table, #assets-spinner">
   </div>
   <span id="assets-spinner" class="spinner htmx-indicator text-zinc-400" aria-hidden="true"></span>
-  <div class="ml-auto flex flex-wrap items-center gap-3">
+  <div class="ml-auto flex flex-wrap items-center gap-2">
     {{ columns_menu(columns) }}
-    {# Navigates by hand so the chosen columns ride along: exportUrl() reads the
-       href at click time, which is whatever the last OOB swap left there. #}
-    <a id="assets-export-link" href="/api/v1/export/assets.csv{{ '?' ~ base_qs if base_qs }}" class="btn-secondary"
-       @click.prevent="window.location = exportUrl($el.getAttribute('href'))">
-      {{ icon('download', 'h-4 w-4') }} Export CSV
-    </a>
+    {{ export_button('assets', 'asset-filters') }}
   </div>
   </div>
-  <details class="secondary-filters" {% if category_id or location_id or company_id or source or condition or brand or attention %}open{% endif %}>
+  <details class="secondary-filters" {% if category_id or location_id or company_id or source or condition or brand %}open{% endif %}>
     <summary>Filters</summary>
     <div class="asset-filter-grid">
   <select name="category_id" aria-label="Category" class="input w-40"
@@ -119,11 +116,12 @@
     <option value="past_eol" {% if attention == 'past_eol' %}selected{% endif %}>Past end of life</option>
     <option value="expiring" {% if attention == 'expiring' %}selected{% endif %}>Warranty / EOL ≤ 90d</option>
   </select>
+      <a href="/assets" class="flex min-h-10 items-center px-3 text-sm font-medium text-brand-600 hover:underline dark:text-brand-300">Reset all filters</a>
     </div>
   </details>
 </form>
 
-<div id="bulk-banner" class="empty:hidden"></div>
+<div id="bulk-status" role="status"></div>
 
 {% include "partials/assets_table.html" %}
 </div>

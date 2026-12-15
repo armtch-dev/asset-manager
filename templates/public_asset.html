@@ -15,10 +15,9 @@
   <link rel="icon" href="/static/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <script defer src="/static/js/alpine.min.js?v={{ app_version }}"></script>
 </head>
 <body class="flex min-h-full items-center justify-center bg-brand-50 px-4 py-10 font-sans text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
-  <div class="w-full max-w-sm">
+  <main class="w-full max-w-sm">
     <div class="mb-6 flex flex-col items-center gap-3">
       <img src="/static/logo.png" alt="" class="h-11 w-11 rounded-xl">
       <h1 class="text-lg font-semibold tracking-tight">Asset Manager</h1>
@@ -26,7 +25,7 @@
 
     <div class="rounded-lg border border-zinc-200 bg-white p-6 text-center dark:border-zinc-800 dark:bg-zinc-900">
       {% if state == 'reported' %}
-        {{ success_banner('Report received. The IT team has been notified.') }}
+        {{ success_banner('Report received.') }}
       {% elif state == 'already' %}
         <div class="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-left text-sm text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400">
           {{ icon('alert', 'h-4 w-4 mt-0.5 shrink-0') }}
@@ -34,40 +33,38 @@
         </div>
       {% endif %}
 
-      <p class="text-base font-medium text-zinc-900 dark:text-zinc-100">
+      {% if owner %}
+      <p class="break-words text-base font-medium text-zinc-900 dark:text-zinc-100">
         This device is owned by {{ owner }}{% if not owner.endswith('.') %}.{% endif %}
       </p>
-      <p class="mt-3 font-mono text-sm text-zinc-500">{{ asset.asset_tag }}</p>
-      <p class="mt-4 text-sm text-zinc-500">
-        If you've found this device, please contact the owner.
-      </p>
+      {% endif %}
+      <p class="break-all font-mono text-sm text-zinc-600 dark:text-zinc-400{% if owner %} mt-2{% endif %}">{{ asset.asset_tag }}</p>
 
-      <div class="mt-6 space-y-2.5">
+      <div class="mt-5 space-y-3">
         {% if state is none %}
-        <form method="post" action="/t/{{ asset.asset_tag }}/report" x-data="{ expanded: false }" class="text-left">
-          <div x-show="expanded" class="mb-3 space-y-2">
-            <p class="text-xs text-zinc-500">
-              Optional — leave your details so the owner can reach you about this device.
+        <details class="group" ontoggle="if (this.open) this.querySelector('input').focus()">
+          <summary class="btn-primary w-full cursor-pointer justify-center group-open:btn-secondary">
+            Report as stolen or found {{ icon('chevron-right', 'h-4 w-4 group-open:rotate-90') }}
+          </summary>
+          <form method="post" action="/t/{{ asset.asset_tag }}/report" class="mt-4 space-y-3 text-left">
+            <p id="contact-hint" class="text-sm text-zinc-600 dark:text-zinc-400">
+              Leave an email or phone number so the owner can follow up, or submit without contact details.
             </p>
-            <input type="text" name="reporter_name" maxlength="200" autocomplete="name"
-                   placeholder="Your name (optional)" class="input">
-            <input type="email" name="reporter_email" maxlength="200" autocomplete="email"
-                   placeholder="Your email (optional)" class="input">
-            <input type="tel" name="reporter_phone" maxlength="50" autocomplete="tel"
-                   placeholder="Your phone (optional)" class="input">
-          </div>
-          <button type="submit" class="btn-danger w-full justify-center"
-                  x-on:click="if (!expanded) { $event.preventDefault(); expanded = true }">
-            {{ icon('alert', 'h-4 w-4') }}
-            <span x-text="expanded ? 'Submit report' : 'Report as stolen or found'">Report as stolen or found</span>
-          </button>
-        </form>
+            {% for field, label, type in [('name', 'Name', 'text'), ('email', 'Email', 'email'), ('phone', 'Phone', 'tel')] %}
+            <div>
+              <label for="reporter-{{ field }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ label }} (optional)</label>
+              <input id="reporter-{{ field }}" type="{{ type }}" name="reporter_{{ field }}"
+                     maxlength="{{ 50 if field == 'phone' else 200 }}" autocomplete="{{ 'name' if field == 'name' else type }}"
+                     {% if loop.first %}aria-describedby="contact-hint"{% endif %} class="input">
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn-primary w-full justify-center">Submit report</button>
+          </form>
+        </details>
         {% endif %}
-        <a href="/assets/{{ asset.id }}" class="btn-secondary w-full justify-center">
-          Asset page
-        </a>
+        <a href="/assets/{{ asset.id }}" class="btn-secondary w-full justify-center">Staff sign in</a>
       </div>
     </div>
-  </div>
+  </main>
 </body>
 </html>

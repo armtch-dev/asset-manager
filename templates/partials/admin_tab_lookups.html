@@ -12,14 +12,17 @@
     {% endfor %}
   </div>
 
-  {% if error %}{{ error_banner(error) }}{% endif %}
+  {% set adding = error and request.url.path.endswith('/' ~ kind) %}
+  {% set editing_id = request.path_params.get('item_id') if error and request.url.path.endswith('/edit') else none %}
+  {% if error %}<div id="lookup-error" role="alert"{% if not adding and not editing_id %} tabindex="-1" autofocus{% endif %}>{{ error_banner(error) }}</div>{% endif %}
 
   <form hx-post="/admin/lookups/{{ kind }}" hx-target="#admin-panel" hx-swap="innerHTML"
         class="mb-4 flex flex-wrap items-end gap-3">
     {% for field in meta.fields %}
     <div class="{{ 'w-56' if loop.first else 'w-44' }}">
-      <label class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ field | humanize }}{% if loop.first %} <span class="text-red-500">*</span>{% endif %}</label>
-      <input name="{{ field }}" {% if loop.first %}required{% endif %} class="input" placeholder="New {{ meta.singular }} {{ field }}">
+      <label for="lookup-{{ field }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ field | humanize }}{% if loop.first %} <span class="text-red-500">*</span>{% endif %}</label>
+      <input id="lookup-{{ field }}" name="{{ field }}" {% if loop.first %}required{% endif %} class="input"
+             {% if adding and loop.first %}aria-invalid="true" aria-describedby="lookup-error" autofocus{% endif %}>
     </div>
     {% endfor %}
     {% for box in meta.checkboxes %}
@@ -31,7 +34,7 @@
     <button type="submit" class="btn-primary"><span class="spinner htmx-indicator"></span>{{ icon('plus', 'h-4 w-4') }} Add</button>
   </form>
 
-  <div class="card overflow-hidden">
+  <div class="card overflow-x-auto" tabindex="0" role="region" aria-label="Lookup entries">
     <table class="w-full text-sm">
       <thead>
         <tr class="border-b border-zinc-200 dark:border-zinc-800">
@@ -41,7 +44,7 @@
         </tr>
       </thead>
       {% for item in items %}
-      <tbody x-data="{ editing: false }" class="border-b border-zinc-100 last:border-0 dark:border-zinc-800/60">
+      <tbody x-data="{ editing: {{ (editing_id == item.id) | tojson }} }" class="border-b border-zinc-100 last:border-0 dark:border-zinc-800/60">
         <tr x-show="!editing" class="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
           {% for field in meta.fields %}
           <td class="td {{ 'font-medium text-zinc-900 dark:text-zinc-100' if loop.first else 'text-zinc-500' }}">{{ item[field] or '—' }}</td>
@@ -64,10 +67,13 @@
           <td colspan="{{ meta.fields | length + meta.checkboxes | length + 1 }}" class="px-4 py-3">
             <form hx-post="/admin/lookups/{{ kind }}/{{ item.id }}/edit"
                   hx-target="#admin-panel" hx-swap="innerHTML"
-                  class="flex flex-wrap items-center gap-3">
+                  class="flex flex-wrap items-end gap-3">
               {% for field in meta.fields %}
-              <input name="{{ field }}" value="{{ item[field] or '' }}" {% if loop.first %}required{% endif %}
-                     class="input {{ 'w-56' if loop.first else 'w-44' }}" placeholder="{{ field | humanize }}">
+              <div class="{{ 'w-56' if loop.first else 'w-44' }}">
+                <label for="lookup-{{ item.id }}-{{ field }}" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{{ field | humanize }}</label>
+                <input id="lookup-{{ item.id }}-{{ field }}" name="{{ field }}" value="{{ item[field] or '' }}" class="input"
+                       {% if loop.first %}required{% endif %} {% if editing_id == item.id and loop.first %}aria-invalid="true" aria-describedby="lookup-error" autofocus{% endif %}>
+              </div>
               {% endfor %}
               {% for box in meta.checkboxes %}
               <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
