@@ -27,7 +27,7 @@
   {% if assignment %}
   <button type="button" class="btn-primary"
           hx-post="/assets/{{ asset.id }}/return" hx-target="#page-alert" hx-swap="innerHTML"
-          hx-confirm="Return {{ asset.asset_tag }} from {{ assignment.person.full_name }} to stock?">
+          hx-confirm="Return {{ asset.asset_tag }} from {{ assignment.person.full_name }} to stock?{% if asset.source == 'jumpcloud' and not manual_custody %} Automatic assignment will pause until you re-attach this asset.{% endif %}">
     <span class="spinner htmx-indicator"></span>{{ icon('undo', 'h-4 w-4') }} Return
   </button>
   <button type="button" class="btn-secondary"
@@ -73,7 +73,7 @@
   {% endif %}
 </div>
 {% endif %}
-{% set has_system = asset.category and asset.category.is_computer %}
+{% set has_system = (asset.category and asset.category.is_computer) or (asset.source == 'jumpcloud' and asset.computer_detail) %}
 <div class="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
 
   <div class="min-w-0 space-y-6">
@@ -98,6 +98,7 @@
         ('Purchase & lifecycle', [
           ('Cost', (asset.cost | money ~ ' ' ~ asset.currency) if asset.cost is not none else '—', false),
           ('Purchase date', asset.purchase_date | dateformat, false),
+          ('Deployment date', (asset.custom_fields or {}).get('deployed_date') or '—', false),
           ('Warranty expires', asset.warranty_expires | dateformat, false),
           ('End of life', asset.end_of_life_date | dateformat, false),
         ]),
@@ -135,7 +136,9 @@
     {% set assignment_detached = (asset.custom_fields or {}).get('assignment_sync_ignored') %}
     <div class="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
       <h3 class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Assignment sync</h3>
-      {% if assignment_detached %}
+      {% if manual_custody %}
+      <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">JumpCloud suggests a holder. Only a local handover changes custody.</p>
+      {% elif assignment_detached %}
       <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
         Assignment sync off — managed manually here
       </p>
@@ -150,7 +153,7 @@
       {% endif %}
       {% else %}
       <p class="mt-2 text-sm text-zinc-700 dark:text-zinc-300">Assignment follows {{ provider_label }}</p>
-      <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Each sync re-creates the assignment from the upstream device binding.</p>
+      <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{% if asset.source == 'jumpcloud' %}Only an active primary user can receive an in-stock asset automatically. Returning it pauses assignment sync.{% else %}Each sync re-creates the assignment from the upstream device binding.{% endif %}</p>
       {% if user.role == 'admin' %}
       <button type="button" class="btn-secondary mt-3"
               hx-post="/assets/{{ asset.id }}/assignment-sync" hx-vals='{"ignored": "true"}'

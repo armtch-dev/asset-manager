@@ -1,0 +1,38 @@
+{% from 'partials/_modal.html' import modal %}
+{% call modal('Software plans' if error else (report.application.name or report.application.id), 'max-w-2xl') %}
+<div class="space-y-5 p-5 text-sm">
+{% if error %}<p role="alert" tabindex="-1" class="text-red-700 dark:text-red-400">{{ error }}</p>
+{% else %}
+  {% set contract = report.contract %}
+  {% set currency = contract.get('currency') or 'currency unknown' %}
+  <div>
+    <h2 class="font-semibold">JumpCloud contract</h2>
+    <p class="mt-1">Annual cost: {% if 'cost' in contract %}{{ contract.cost | money }} {{ currency }}{% else %}Not reported{% endif %}</p>
+    <p>Renewal: {{ contract.get('renewal_date') or 'Not reported' }}{% if contract.term %} · {{ contract.term.removesuffix('_TERM') | humanize }}{% endif %}</p>
+  </div>
+  <ul class="divide-y divide-zinc-200 dark:divide-zinc-800">
+    {% for plan in report.plans %}
+    <li class="space-y-1 py-3">
+      <h3 class="font-medium">{{ plan.name or plan.id }}</h3>
+      <p>Assigned: {{ plan.get('assigned', '—') }} / {{ 'Unlimited' if plan.is_unlimited else plan.get('count', '—') }} · Unassigned: {{ plan.get('unassigned', '—') }}</p>
+      {% if plan.utilization is not none %}<p>Utilization: {{ plan.utilization }}%</p>{% elif plan.seat_state == 'conflict' %}<p>Reported seat counts disagree.</p>{% endif %}
+      {% if 'cost_per_license' in plan %}<p>Monthly price per seat: {{ plan.cost_per_license }} {{ currency }}</p>{% endif %}
+      {% if plan.annual_unused_estimate is not none %}<p>Annual value of unassigned seats: {{ plan.annual_unused_estimate | money }} {{ currency }} at list price</p>{% endif %}
+    </li>
+    {% else %}<li>No plans reported.</li>{% endfor %}
+  </ul>
+  <div>
+    <h2 class="font-semibold">Local records with the same title</h2>
+    <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Check the invoices before treating these as the same contract. No prices or links are saved.</p>
+    {% for item in report.candidates %}
+    <div class="mt-3 space-y-1">
+      <a class="font-medium text-brand-600 underline dark:text-brand-300" href="/licenses/{{ item.id }}">{{ item.name }} · {{ item.invoices }} {{ 'invoice' if item.invoices == 1 else 'invoices' }}</a>
+      <p>{{ item.status | humanize }} · {{ item.seat_count if item.seat_count is not none else 'Unknown' }} seats · Renewal: {{ item.renewal_date | dateformat }}</p>
+      {% if item.annual_cost is not none %}<p>Local annual cost: {{ item.annual_cost }} {{ item.currency }}</p>{% endif %}
+      {% if item.difference is not none %}<p>JumpCloud minus local: {{ item.difference }} {{ item.currency }} per year</p>{% endif %}
+    </div>
+    {% else %}<p class="mt-3">No matching local title.</p>{% endfor %}
+  </div>
+{% endif %}
+</div>
+{% endcall %}

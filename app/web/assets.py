@@ -23,7 +23,7 @@ from app.schemas.warranty import WarrantyApply
 from app.services import ai as ai_service
 from app.services import assets as service
 from app.services import attachments as attachments_service
-from app.services import branding, lookups, reports
+from app.services import branding, fleet, integrations, lookups, reports
 from app.services import warranty as warranty_service
 from app.services.export import ASSET_TABLE_COLUMNS, default_visibility
 from app.services.stats import EXPIRY_WINDOW_DAYS
@@ -448,6 +448,7 @@ def asset_detail(request: Request, db: DbSession, user: WebUser, asset_id: int) 
             # Only meaningful for connector-synced assets; the template hides the
             # assignment-sync control entirely when the source is "manual".
             "provider_label": provider_label(asset.source),
+            "manual_custody": asset.source == "jumpcloud" and integrations.local_approvals_enabled(db),
             **_history_context(db, asset_id, asset=asset),
         },
     )
@@ -648,6 +649,8 @@ def asset_tab(
     context: dict = {"user": user, "asset": asset, "tab": tab}
     if tab == "history":
         context.update(_history_context(db, asset_id, asset=asset))
+    elif tab == "system":
+        context["fleet"] = fleet.visible(asset, admin=user.role == "admin")
     elif tab == "attachments":
         context.update(_attachments_context(db, asset_id))
     return templates.TemplateResponse(request, f"partials/asset_tab_{tab}.html", context)

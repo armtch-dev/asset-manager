@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon %}
+{% set root = '/integrations/' ~ integration_id ~ '/register' %}
+{% block title %}JumpCloud asset register · Asset Manager{% endblock %}
+{% block page_title %}JumpCloud asset register{% endblock %}
+{% block page_actions %}
+  <a href="/integrations" class="btn-secondary">Integrations</a>
+  <a href="/api/v1{{ root }}/export.csv?kind={{ report.kind }}" class="btn-secondary" title="Fetch a fresh comparison of all rows">{{ icon('download') }} Export all CSV</a>
+{% endblock %}
+{% block content %}
+<div hx-history="false" x-data="{ state: 'all' }">
+  <nav aria-label="Register records" class="mb-4 flex flex-wrap gap-4 border-b border-zinc-200 dark:border-zinc-800">
+    {% for kind in ['devices', 'accessories', 'locations'] %}
+    <a href="{{ root }}?kind={{ kind }}" {% if report.kind == kind %}aria-current="page"{% endif %}
+       class="border-b-2 border-transparent py-2 font-medium text-zinc-600 aria-[current=page]:border-brand-500 aria-[current=page]:text-brand-700 dark:text-zinc-400 dark:aria-[current=page]:text-brand-300">{{ kind | capitalize }}</a>
+    {% endfor %}
+  </nav>
+  <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{% if approvals %}Review changes one field at a time. JumpCloud stays read-only.{% else %}Read-only comparison with local inventory.{% endif %} Last successful sync: {{ (report.last_sync | timeago) if report.last_sync else 'none' }}. Refresh to check the register again.</p>
+  <fieldset class="mb-4 flex flex-wrap gap-2">
+    <legend class="sr-only">Filter by comparison result</legend>
+    {% for key, label in [('all','All'), ('review','Needs review'), ('register_only','Register only'), ('system_only','Local system only'), ('linked','Linked')] %}
+    {% set count = report.rows | length if key == 'all' else report.counts.get(key, 0) %}
+    {% if count or key == 'all' %}
+    <label class="cursor-pointer"><input type="radio" x-model="state" name="state" value="{{ key }}" {% if key == 'all' %}checked{% endif %} class="peer sr-only">
+      <span class="btn-secondary tabular-nums peer-checked:!border-brand-500 peer-checked:!bg-brand-100 peer-checked:!text-brand-700 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500">{{ label }} {{ count }}</span>
+    </label>
+    {% endif %}
+    {% endfor %}
+  </fieldset>
+  {% if report.rows %}
+  <div class="card overflow-x-auto" role="region" aria-label="Register comparison" tabindex="0">
+    <table class="w-full text-sm max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-2 max-sm:[&_tr]:py-2 max-sm:[&_td]:py-1.5 max-sm:[&_th]:py-1.5">
+      <thead class="max-sm:sr-only"><tr>{% for title in ['Record', 'Local asset', 'Result', 'Register details', 'Inspect'] %}<th scope="col" class="th">{{ title }}</th>{% endfor %}</tr></thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
+      {% for row in report.rows %}
+        <tr class="align-top" x-show="state === 'all' || state === '{{ row.state }}'">
+          <th scope="row" class="td sm:min-w-40 text-left font-medium [overflow-wrap:anywhere]">{{ row.name }}
+            {% if row.serial %}<span class="mt-1 block font-mono text-xs font-normal">{{ row.serial }}</span>{% endif %}
+          </th>
+          <td class="td whitespace-nowrap">{% if row.asset_id %}<a href="/assets/{{ row.asset_id }}" class="font-mono hover:underline">{{ row.tag }}</a>{% else %}—{% endif %}</td>
+          <td class="td max-sm:col-span-2 sm:min-w-40">{% if row.issues %}<ul class="text-amber-800 dark:text-amber-300">{% for issue in row.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% else %}{{ row.state | humanize }}{% endif %}
+            {% for field, decision in (row.decisions or {}).items() %}<p class="text-xs text-zinc-600 dark:text-zinc-400">{{ field | humanize }}: {{ decision }}</p>{% endfor %}
+          </td>
+          <td class="td max-sm:col-span-2 sm:min-w-48 [overflow-wrap:anywhere] {% if not row.evidence %}max-sm:hidden{% endif %}">{% for key, value in row.evidence.items() %}<p>{{ key | humanize }}: {{ value }}</p>{% else %}—{% endfor %}</td>
+          <td class="td max-sm:col-span-2"><div class="flex flex-wrap gap-2">
+            {% if approvals and row.id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/{{ report.kind }}/{{ row.id }}/review" hx-target="#modal" aria-label="Review {{ row.name }}">Review</button>{% endif %}
+            {% if row.id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/{{ report.kind }}/{{ row.id }}/history" hx-target="#modal" aria-label="History for {{ row.name }}">History</button>{% endif %}
+            {% if row.system_id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/systems/{{ row.system_id | urlencode }}" hx-target="#modal" aria-label="Check system for {{ row.name }}">Check system</button>{% endif %}
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="card p-5">No {{ report.kind }} to compare.</p>{% endif %}
+</div>
+{% endblock %}

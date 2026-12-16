@@ -36,6 +36,30 @@ class IntegrationRead(BaseModel):
     updated_at: datetime
 
 
+class SyncModules(BaseModel):
+    directory: Literal["complete", "unavailable", "unknown"]
+    insights: Literal["complete", "partial", "unknown"]
+    apple_mdm: Literal["complete", "partial", "unknown"]
+    bindings: Literal["complete", "partial", "unknown"]
+
+class FleetSummary(BaseModel):
+    enabled: list[Literal["fleet_hardware", "fleet_security"]]
+    checked: bool
+    requests: int
+    partial: bool = False
+    last_checked_at: datetime | None = None
+    apple_expiry: dict[Literal["apns_cert_expiry", "dep_access_token_expiry"], str]
+
+
+class SyncSummary(BaseModel):
+    quality: Literal["complete", "partial", "failed"]
+    users: int
+    devices: int
+    assignments: int
+    warnings: int
+    modules: SyncModules
+    fleet: FleetSummary | None = Field(None, exclude_if=lambda value: value is None)
+
 class SyncRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -49,6 +73,7 @@ class SyncRunRead(BaseModel):
     skipped_count: int
     error_count: int
     log: str
+    summary: SyncSummary | None = None
 
 
 class SyncTriggered(BaseModel):

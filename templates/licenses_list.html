@@ -6,6 +6,7 @@
 {% block page_title %}Software{% endblock %}
 
 {% block page_actions %}
+  {% if software_feed %}<a class="btn-secondary" href="/integrations/{{ software_feed }}/software">JumpCloud review</a>{% endif %}
   {{ export_button('licenses', 'license-filters', false) }}
   {% if user.role == 'admin' %}
   <button type="button" class="btn-secondary" hx-get="/import/licenses" hx-target="#modal" hx-swap="innerHTML">

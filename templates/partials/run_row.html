@@ -4,13 +4,31 @@
     class="align-top">
   <td class="td font-medium text-zinc-900 dark:text-zinc-100">{{ run.integration.name if run.integration }}</td>
   <td class="td whitespace-nowrap text-zinc-500" title="{{ run.started_at }}">{{ run.started_at | timeago }}</td>
-  <td class="td">{{ run_badge(run.status) }}</td>
+  <td class="td">
+    {{ run_badge(run.status) }}
+    {% if run.summary %}
+    <span class="text-xs font-medium">Quality: {{ run.summary.quality }}</span>
+    <p class="mt-1 text-xs">
+      <span class="whitespace-nowrap">Users: {{ run.summary.users }},</span>
+      <span class="whitespace-nowrap">Devices: {{ run.summary.devices }},</span>
+      <span class="whitespace-nowrap">Assignments: {{ run.summary.assignments }},</span>
+      <span class="whitespace-nowrap">Warnings: {{ run.summary.warnings }}</span>
+    </p>
+    {% if run.summary.fleet %}
+    {% set fleet = run.summary.fleet %}
+    {% if fleet.enabled %}<p class="mt-1 text-xs">Extra Insights: {{ (fleet.requests ~ ' requests') if fleet.checked else 'not due' }}</p>{% endif %}
+    {% for label, stamp in fleet.apple_expiry.items() %}
+    <p class="mt-1 text-xs">{{ 'APNs certificate' if label == 'apns_cert_expiry' else 'Apple enrollment token' }} expires {{ stamp[:10] }}</p>
+    {% endfor %}
+    {% endif %}
+    {% endif %}
+  </td>
   <td class="td font-mono text-xs">{{ run.created_count }}</td>
   <td class="td font-mono text-xs">{{ run.updated_count }}</td>
   <td class="td font-mono text-xs">{{ run.skipped_count }}</td>
   <td class="td font-mono text-xs {{ 'text-red-600 dark:text-red-400' if run.error_count }}">{{ run.error_count }}</td>
   <td class="td max-w-[280px]">
-    {% if run.log %}
+    {% if user.role == 'admin' and run.log %}
     <details>
       <summary class="cursor-pointer select-none text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200">View log</summary>
       <pre class="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-3 font-mono text-[11px] leading-relaxed text-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300">{{ run.log }}</pre>

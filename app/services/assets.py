@@ -230,7 +230,8 @@ def next_asset_tag(db: Session) -> str:
 _next_asset_tag = next_asset_tag
 
 
-def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
+def stage_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
+    """Validate, insert and audit within the caller's transaction."""
     data = payload.model_dump()
     if data["status"] == "assigned":
         problem(409, "Use the assign flow to assign an asset.")
@@ -243,6 +244,11 @@ def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
     db.add(asset)
     db.flush()
     write_audit(db, actor, "create", "asset", asset.id, build_diff({}, data))
+    return asset
+
+
+def create_asset(db: Session, payload: AssetCreate, actor: Actor) -> Asset:
+    asset = stage_asset(db, payload, actor)
     db.commit()
     asset = get_asset(db, asset.id)
     emit("asset.created", AssetRead.from_model(asset).model_dump(mode="json"))
@@ -280,6 +286,11 @@ def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor)
         serial_number=data.get("serial_number"),
         exclude_id=asset.id,
     )
+    if asset.source == "jumpcloud" and data.get("category_id", asset.category_id) != asset.category_id:
+        # As in bulk edit, a manual category revokes the sync engine's ownership.
+        fields = dict(data.get("custom_fields", asset.custom_fields) or {})
+        fields.pop(SYNCED_CATEGORY_HINT, None)
+        data["custom_fields"] = fields
     before = {key: getattr(asset, key) for key in data}
     for key, value in data.items():
         setattr(asset, key, value)
@@ -327,7 +338,8 @@ def _validate_status_change(db: Session, asset: Asset, status: str) -> None:
 
 
 def apply_assignment(
-    db: Session, asset: Asset, person: Person, note: str | None, actor: Actor
+    db: Session, asset: Asset, person: Person, note: str | None, actor: Actor,
+    *, require_stock: bool = False,
 ) -> Assignment:
     """Core assign mechanics: create the assignment row, flip the status to
     ``assigned`` and write the audit entry. Shared by :func:`assign_asset` and
@@ -336,6 +348,10 @@ def apply_assignment(
     Does not commit or emit webhooks. All callers share the same guards.
     """
     asset = _asset_for_update(db, asset.id)
+    if require_stock and (
+        asset.status != "in_stock" or (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED)
+    ):
+        problem(409, "Asset eligibility changed during sync; retry after review.")
     db.refresh(person, attribute_names=["is_active"])
     if asset.status in UNASSIGNABLE_STATUSES:
         problem(409, f"Asset {asset.asset_tag} is {asset.status} and cannot be assigned.")
@@ -386,6 +402,11 @@ def return_asset(db: Session, asset_id: int, actor: Actor) -> Asset:
     before_status = asset.status
     assignment.returned_at = utcnow()
     asset.status = "in_stock"
+    # An unchanged upstream binding must not immediately undo a physical return.
+    if asset.source == "jumpcloud" and not (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED):
+        asset.custom_fields = {**(asset.custom_fields or {}), ASSIGNMENT_SYNC_IGNORED: True}
+        write_audit(db, actor, "update", "asset", asset.id,
+                    build_diff({ASSIGNMENT_SYNC_IGNORED: False}, {ASSIGNMENT_SYNC_IGNORED: True}))
     write_audit(
         db, actor, "return", "asset", asset.id,
         build_diff(

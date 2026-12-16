@@ -8,8 +8,8 @@ from fastapi.responses import RedirectResponse, Response
 from app.models import Company, Vendor
 from app.schemas.licenses import LicenseCreate, LicenseUpdate
 from app.services import attachments as attachments_service
+from app.services import integrations, lookups
 from app.services import licenses as service
-from app.services import lookups
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import ParsedForm, form_to_dict, validate
@@ -41,6 +41,7 @@ def licenses_list(
     context = {
         "user": user,
         "active_nav": "licenses",
+        "software_feed": integrations.software_feed(db) if user.role == "admin" and not request.headers.get("HX-Request") else None,
         "licenses": items,
         "total": total,
         "page": page,

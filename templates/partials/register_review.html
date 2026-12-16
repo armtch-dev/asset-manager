@@ -1,0 +1,59 @@
+{% from 'partials/_modal.html' import modal %}
+{% set labels = {'accept':'Apply locally', 'reject':'Reject this value', 'ignore':'Ignore until changed', 'pin':'Keep local value', 'reset':'Reopen review', 'link':'Link existing record', 'unlink':'Unlink register record', 'import':'Import accessory'} %}
+{% macro display(value) -%}
+  {% if value is mapping %}{{ value.name }}{% elif value is none %}Not set{% else %}{{ value }}{% endif %}
+{%- endmacro %}
+{% call modal('Review local changes', 'max-w-xl') %}
+  <div class="space-y-4 p-5">
+    {% if error %}
+    <p role="alert" tabindex="-1" class="text-red-700 dark:text-red-400">{{ error }}</p>
+    <button type="button" class="btn-secondary" data-modal-close>Close</button>
+    {% else %}
+    <div>
+      <h2 class="font-semibold">{{ review.name }}{% if review.tag %} · {{ review.tag }}{% endif %}</h2>
+      <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">Changes apply only to Asset Manager. Status and custody stay unchanged.</p>
+      {% if review.owner_suggestion %}<p class="mt-2">Suggested holder: {{ review.owner_suggestion }}. Use the asset page to confirm a handover.</p>{% endif %}
+      {% for issue in review.issues %}<p class="mt-1 text-sm text-amber-800 dark:text-amber-300">{{ issue }}</p>{% endfor %}
+    </div>
+    {% for field, choice in review.choices.items() %}
+    <details class="rounded-lg border border-zinc-200 dark:border-zinc-700" {% if review.choices|length == 1 %}open{% endif %}>
+      <summary class="cursor-pointer px-4 py-3 font-medium">{{ 'Register link' if field == 'link' else field | humanize }}{% if choice.state %} · {{ choice.state | humanize }}{% endif %}</summary>
+      <form class="space-y-3 px-4 pb-4" hx-post="/integrations/{{ integration_id }}/register/{{ review.kind }}/{{ review.record_id }}/decisions" hx-target="#modal" hx-disabled-elt="find button[type='submit']" x-data="{ action: '' }">
+        <input type="hidden" name="token" value="{{ review.token }}">
+        <input type="hidden" name="field" value="{{ field }}">
+        {% if field != 'link' %}
+        <dl class="grid grid-cols-2 gap-3 text-sm">
+          <div><dt class="text-xs text-zinc-600 dark:text-zinc-400">Local</dt><dd>{{ display(choice.current) }}</dd></div>
+          <div><dt class="text-xs text-zinc-600 dark:text-zinc-400">JumpCloud</dt><dd>{{ display(choice.proposed) }}</dd></div>
+        </dl>
+        {% elif review.linked %}
+        <p class="text-sm">Unlinking removes the register mapping only. It does not delete the local record or disconnect directory sync.</p>
+        {% else %}
+        <p class="text-sm">Confirm the match before reviewing individual fields. Linking does not copy any values.</p>
+        {% endif %}
+        <label class="block text-sm">Action
+          <select name="action" class="input mt-1" required x-model="action">
+            <option value="">Choose an action</option>
+            {% for action in choice.actions %}<option value="{{ action }}">{{ labels[action] }}</option>{% endfor %}
+          </select>
+        </label>
+        {% if 'link' in choice.actions %}
+        <label class="block text-sm" x-show="action === 'link'">Local record
+          <select name="target_id" class="input mt-1" :disabled="action !== 'link'" required>
+            <option value="">Choose a record</option>
+            {% for key, name in review.targets.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+          </select>
+        </label>
+        {% endif %}
+        <p class="text-sm" x-show="action === 'import'">Creates one in-stock accessory with a new local tag. No person will be assigned.</p>
+        <p class="text-sm" x-show="action === 'pin'">Future register changes to this field will be blocked until you reopen it.</p>
+        <label class="block text-sm">Reason for the audit log
+          <input name="reason" type="text" class="input mt-1" required maxlength="400" autocomplete="off">
+        </label>
+        <button type="submit" class="btn-primary" :disabled="!action">Confirm decision</button>
+      </form>
+    </details>
+    {% else %}<p>No safe changes are available. Check the record identity and location mappings.</p>{% endfor %}
+    {% endif %}
+  </div>
+{% endcall %}

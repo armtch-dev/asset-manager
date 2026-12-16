@@ -4,6 +4,7 @@ from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.schemas.common import Page
 from app.schemas.people import ContractType, PersonCreate, PersonRead, PersonUpdate
 from app.services import people as service
+from app.services.recovery import RecoveryHolder, list_recovery
 
 router = APIRouter()
 
@@ -30,6 +31,17 @@ def list_people(
 def create_person(payload: PersonCreate, db: DbSession, actor: AdminActor) -> PersonRead:
     return PersonRead.from_model(service.create_person(db, payload, actor))
 
+
+@router.get("/recovery", response_model=Page[RecoveryHolder])
+def equipment_recovery(
+    db: DbSession,
+    actor: AdminActor,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=200),
+) -> Page[RecoveryHolder]:
+    """Inactive people with outstanding equipment, paged by person."""
+    items, total = list_recovery(db, page=page, per_page=per_page)
+    return Page(items=items, page=page, per_page=per_page, total=total)
 
 @router.get("/{person_id}", response_model=PersonRead)
 def get_person(person_id: int, db: DbSession, actor: CurrentActor) -> PersonRead:

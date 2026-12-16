@@ -27,12 +27,12 @@
         </dd>
       </div>
     </dl>
-    <p class="mt-4 flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
+    <p class="mt-4 flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
       {{ icon('refresh', 'h-3 w-3') }}
       {% if asset.source == 'manual' %}
       Manually entered &middot; {{ detail.updated_at | timeago }}
       {% else %}
-      Synced from {{ asset.source | humanize }} &middot; {{ detail.updated_at | timeago }}
+      {{ asset.source | humanize }} &middot; Record updated {{ detail.updated_at | timeago }}
       {% endif %}
     </p>
   </div>
@@ -40,9 +40,36 @@
   <p class="rounded-lg border border-dashed border-zinc-200 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-800">No system information available.</p>
   {% endif %}
 
-  {# Warranty & release-date lookup (computers only — this tab is only rendered
-     for computer categories). Lookup is read-only and any role may run it;
-     Apply is admin-only and writes only what the user confirms. #}
+  {% if fleet %}
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h3 class="font-semibold">Device health</h3>
+    <a class="btn-secondary" href="/api/v1/assets/{{ asset.id }}/fleet.csv">Export observations</a>
+  </div>
+  {% for name, group in fleet.items() %}
+  <section class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h4 class="font-medium">{{ {'os':'Operating system', 'vm':'Virtual machine', 'apple':'Apple MDM', 'system_integrity':'System integrity protection'}.get(name, name | humanize) }}</h4>
+      <span class="text-xs text-zinc-600 dark:text-zinc-400">{{ group.state | humanize }}</span>
+    </div>
+    {% if group.observed_at %}<p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{{ 'Fetched' if group.state == 'fetched' else 'Last observed' }} {{ group.observed_at | timeago }}</p>{% endif %}
+    <dl class="mt-2 divide-y divide-zinc-100 dark:divide-zinc-800">
+      {% for label, value in group.facts.items() %}
+      <div class="flex flex-wrap justify-between gap-x-3 py-1.5 text-sm">
+        <dt>{{ label.removesuffix('_bytes').removesuffix('_percent').removesuffix('_gb') | humanize }}</dt>
+        <dd class="min-w-0 max-w-full break-words text-right tabular-nums">
+          {% if label.endswith('_bytes') %}{{ (value / 1073741824) | round(2) }} GiB
+          {% elif label.endswith('_percent') or label == 'percentage_encrypted' %}{{ value }}%
+          {% elif label.endswith('_gb') %}{{ value }} GB
+          {% elif label == 'status' %}{{ value | humanize }}
+          {% else %}{{ ('Yes' if value else 'No') if value is boolean else value }}{% endif %}
+        </dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+  {% endif %}
+  {% if asset.category and asset.category.is_computer %}
   <div id="warranty-panel">
     <div class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
       <div class="flex items-center justify-between gap-3">
@@ -66,4 +93,5 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>

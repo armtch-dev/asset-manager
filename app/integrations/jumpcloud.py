@@ -40,6 +40,7 @@ carries and a warning is queued for the sync run log (see ``pop_warnings``).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable, Iterator
@@ -55,9 +56,9 @@ from app.integrations.base import (
     bytes_to_gb,
     get_with_retry,
     guess_category,
-    looks_like_mac,
     parse_datetime,
 )
+from app.integrations.jumpcloud_apple import capacity_gb
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,24 @@ _HEX_DIGITS = set("0123456789abcdef")
 _APPLE_SILICON_RE = re.compile(r"\b(M[1-5](?:\s+(?:Pro|Max|Ultra))?)\b")
 
 
+def _valid_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
+def _core_page(response: httpx.Response, skip: int) -> tuple[list[dict], int]:
+    response.raise_for_status()
+    payload = response.json()
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if response.status_code != 200 or not isinstance(results, list):
+        raise ValueError("JumpCloud: invalid results envelope")
+    total = payload.get("totalCount")
+    if type(total) is not int or total < 0:
+        raise ValueError("JumpCloud: invalid totalCount")
+    if skip + len(results) > total or (not results and skip < total):
+        raise ValueError("JumpCloud: results inconsistent with totalCount")
+    return results, total
+
+
 def _clean(value: object) -> str | None:
     """Strip an insights string value; None when absent/blank."""
     text = str(value).strip() if value is not None else ""
@@ -111,10 +130,11 @@ def _normalize_mac(value: object) -> str | None:
 def _mac_addresses(item: dict) -> list[str]:
     macs: list[str] = []
     for iface in item.get("networkInterfaces") or []:
-        address = iface.get("address") or ""
-        family = (iface.get("family") or "").lower()
-        if (family == "mac" or looks_like_mac(address)) and address and address not in macs:
+        address = _normalize_mac(iface.get("address"))
+        if address and address not in macs:
             macs.append(address)
+            if len(macs) == MAX_MACS:
+                break
     return macs
 
 
@@ -161,17 +181,6 @@ def _is_agentless_mac(item: dict) -> bool:
     """A Mac managed via MDM only (no JumpCloud agent installed)."""
     text = f"{item.get('os') or ''} {item.get('osFamily') or ''}".lower()
     return any(hint in text for hint in _MAC_OS_HINTS) and not _clean(item.get("agentVersion"))
-
-
-def _capacity_to_gb(value: object) -> float | None:
-    """Apple MDM ``deviceCapacity`` is a float already in GB (not bytes)."""
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-    if number <= 0:
-        return None
-    return round(number, 1)
 
 
 def _infer_brand(item: dict, apple_mdm: bool) -> str | None:
@@ -232,9 +241,10 @@ def _map_device(
         macs = [*macs, wifi_mac]
     return ExternalDevice(
         external_id=item["_id"],
-        serial_number=item.get("serialNumber") or None,
+        serial_number=_clean(item.get("serialNumber")) or _clean(info.get("hardware_serial")),
         name=name,
-        hostname=item.get("hostname"),
+        hostname=(item.get("hostname") or _clean(info.get("hostname"))
+                  or _clean(info.get("computer_name")) or _clean(info.get("local_hostname"))),
         os=item.get("os"),
         os_version=item.get("version") or _clean(mdm_device.get("osVersion")),
         cpu=(
@@ -252,7 +262,7 @@ def _map_device(
         storage_gb=(
             bytes_to_gb(insight_disk_bytes)
             or bytes_to_gb(storage)
-            or _capacity_to_gb(mdm_info.get("deviceCapacity"))
+            or capacity_gb(mdm_info.get("deviceCapacity"))
         ),
         mac_addresses=macs,
         agent_version=item.get("agentVersion"),
@@ -266,9 +276,14 @@ def _map_device(
             or _clean(insights.get("make"))
             or _infer_brand(item, apple_mdm=bool(mdm_device))
         ),
-        category_hint=guess_category(item.get("os"), item.get("displayName"), model),
+        category_hint=guess_category(
+            item.get("os"), item.get("osFamily"), item.get("displayName"), model,
+            default="Unclassified",
+        ),
         assigned_user_external_id=assigned_user_external_id,
-        raw=item,
+        raw={**item, "systemInsightsUUID": _clean(info.get("uuid")),
+             "systemInsightsCollectedAt": _clean(info.get("collection_time")),
+             "systemInsightsSerial": _clean(info.get("hardware_serial"))},
     )
 
 
@@ -281,14 +296,19 @@ def _map_user(item: dict) -> ExternalUser | None:
         or " ".join(part for part in (item.get("firstname"), item.get("lastname")) if part)
         or email
     )
-    is_active = bool(item.get("activated", True)) and not item.get("suspended", False)
+    activated, suspended = item.get("activated"), item.get("suspended")
     return ExternalUser(
         external_id=item["_id"],
         full_name=full_name,
         email=email,
         department=item.get("department") or None,
-        is_active=is_active,
+        is_active=activated is True and suspended is False,
+        activity_known=isinstance(activated, bool) and isinstance(suspended, bool),
     )
+
+
+class _FleetLimit(Exception):
+    pass
 
 
 class JumpCloudConnector:
@@ -299,6 +319,29 @@ class JumpCloudConnector:
         # HTTP ever happens; production lazily opens a real client per fetch.
         self.client = client
         self.last_warnings: list[str] = []
+        self.unavailable: set[str] = set()  # Failed, incomplete or deferred paths this run.
+        self.fleet_requests = 0
+        self._fleet_limit: int | None = None
+        self.fleet_offset = 0
+        self.fleet_next = 0
+        self.share_storage = False
+        self.storage_samples: dict[str, dict] = {}
+
+    def _count_fleet_request(self) -> None:
+        if self._fleet_limit is not None and self.fleet_requests >= self._fleet_limit:
+            raise _FleetLimit
+        self.fleet_requests += 1
+
+    def fetch_fleet(self, settings: dict) -> dict[str, dict]:
+        from app.integrations.jumpcloud_fleet import fetch_fleet
+
+        self.fleet_requests = 0
+        self._fleet_limit = settings.get("fleet_request_limit", 100)
+        try:
+            with self._http() as client:
+                return fetch_fleet(self, client, settings)
+        finally:
+            self._fleet_limit = None
 
     def pop_warnings(self) -> list[str]:
         """Return and clear non-fatal warnings from the last ``fetch_devices``."""
@@ -317,28 +360,38 @@ class JumpCloudConnector:
     def _headers(settings: dict) -> dict[str, str]:
         # v2 endpoints (Apple MDM in particular) reply 406 unless the Accept
         # header is explicitly application/json — httpx's default */* is refused.
-        return {
+        headers = {
             "x-api-key": settings.get("api_key", ""),
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
+        if settings.get("org_id"):
+            headers["x-org-id"] = settings["org_id"]
+        return headers
 
     def _paginate(self, settings: dict, path: str) -> Iterator[dict]:
+        # Only reaching the advertised total with unique IDs proves completeness.
+        self.unavailable.add(path)
+        seen: set[str] = set()
+        expected = None
         with self._http() as client:
-            skip = 0
             while True:
                 response = get_with_retry(
-                    client,
-                    path,
-                    params={"limit": PAGE_SIZE, "skip": skip},
+                    client, path, params={"limit": PAGE_SIZE, "skip": len(seen)},
                     headers=self._headers(settings),
                 )
-                response.raise_for_status()
-                payload = response.json()
-                results = payload.get("results") or []
+                results, total = _core_page(response, len(seen))
+                if expected is not None and total != expected:
+                    raise ValueError(f"{path}: changing totalCount")
+                expected = total
+                for row in results:
+                    key = row.get("_id") if isinstance(row, dict) else None
+                    if not _valid_id(key) or key in seen:
+                        raise ValueError(f"{path}: missing, invalid or duplicate _id")
+                    seen.add(key)
                 yield from results
-                skip += len(results)
-                if not results or skip >= (payload.get("totalCount") or 0):
+                if len(seen) == total:
+                    self.unavailable.discard(path)
                     return
 
     def _paged_array(
@@ -348,107 +401,139 @@ class JumpCloudConnector:
         path: str,
         denied_warning: Callable[[int], str],
         params: dict | None = None,
-    ) -> list[dict]:
-        """Page through a v2 list endpoint that returns a bare JSON array.
-
-        There is no ``totalCount``; a page shorter than ``PAGE_SIZE`` ends the
-        sweep. 429/5xx get bounded retries (``get_with_retry``); a 429 that
-        survives them degrades to the partial rows collected so far with a
-        rate-limit warning (NOT the "endpoint disabled" warning — the two mean
-        very different things). 401/402/403/404 (endpoint disabled, unlicensed
-        or forbidden) degrades to an empty list and queues ``denied_warning``
-        for the sync run log (deduplicated).
-        """
+        *, consume: Callable[[dict], None] | None = None,
+    ) -> tuple[list[dict], int | None]:
+        """Return only complete v2 arrays and the HTTP status, independent of warning dedup."""
         rows: list[dict] = []
         skip = 0
-        while True:
-            response = get_with_retry(
-                client,
-                path,
-                params={**(params or {}), "limit": PAGE_SIZE, "skip": skip},
-                headers=self._headers(settings),
-            )
-            if response.status_code == 429:
-                warning = (
-                    f"{path} rate limited (HTTP 429) — enrichment truncated; "
-                    "the next scheduled run will pick up the rest."
+        seen: set[int] = set()
+        status = None
+        try:
+            while True:
+                response = get_with_retry(
+                    client, path,
+                    before_attempt=self._count_fleet_request if self._fleet_limit is not None else None,
+                    params={**(params or {}), "limit": PAGE_SIZE, "skip": skip},
+                    headers=self._headers(settings),
                 )
-                if warning not in self.last_warnings:
-                    logger.warning("JumpCloud %s", warning)
-                    self.last_warnings.append(warning)
-                return rows
-            # Enrichment endpoints must never fail the whole sync: any other 4xx
-            # (denied, unlicensed, 406 content negotiation, ...) degrades to
-            # base-payload data with a warning in the run log.
-            if 400 <= response.status_code < 500:
-                warning = denied_warning(response.status_code)
-                if warning not in self.last_warnings:
-                    logger.warning("JumpCloud %s: %s", path, warning)
-                    self.last_warnings.append(warning)
-                return []
-            response.raise_for_status()
-            page = response.json() or []
-            rows.extend(page)
-            if len(page) < PAGE_SIZE:
-                return rows
-            skip += len(page)
+                response.raise_for_status()
+                page = response.json()
+                if (
+                    response.status_code != 200 or not isinstance(page, list)
+                    or not all(isinstance(row, dict) for row in page)
+                ):
+                    raise ValueError
+                if len(page) >= PAGE_SIZE:
+                    fingerprint = hash(json.dumps(page, sort_keys=True))
+                    if fingerprint in seen:
+                        raise ValueError
+                    seen.add(fingerprint)
+                if consume is None:
+                    rows.extend(page)
+                else:
+                    for row in page:
+                        if not _valid_id(row.get("system_id")):
+                            raise ValueError
+                        consume(row)
+                skip += len(page)
+                if len(page) < PAGE_SIZE:
+                    return rows, response.status_code
+        except _FleetLimit:
+            warning = "Fleet request limit reached. Remaining observations deferred."
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 429:
+                warning = "Optional enrichment rate limited (HTTP 429) — deferred until next run."
+            elif status in (401, 402, 403, 406):
+                warning = denied_warning(status)
+            else:
+                warning = f"Optional enrichment unavailable (HTTP {status})."
+        except httpx.RequestError:
+            warning = "Optional enrichment unavailable (network error)."
+        except ValueError:
+            warning = "Optional enrichment unavailable (invalid or repeated page)."
+        self._unavailable(path, warning)
+        return [], status
 
-    def _insight_rows(self, client: httpx.Client, settings: dict, path: str) -> list[dict]:
-        """Page through a System Insights v2 list endpoint."""
-        return self._paged_array(client, settings, path, _insights_denied_warning)
+    def _unavailable(self, path: str, warning: str) -> None:
+        self.unavailable.add(path)
+        if warning not in self.last_warnings:
+            logger.warning("JumpCloud %s", warning)
+            self.last_warnings.append(warning)
 
-    def _fetch_apple_mdm(self, client: httpx.Client, settings: dict) -> dict[str, dict]:
-        """Sweep Apple MDM enrollments into a serial/udid -> device map.
+    def _fetch_apple_mdm(
+        self, client: httpx.Client, settings: dict, systems: list[dict]
+    ) -> dict[str, dict]:
+        """Match only after the complete sweep: a missing page could hide duplicates."""
+        from app.integrations import jumpcloud_apple
 
-        ``GET /applemdms`` yields the enrollments; each enrollment's
-        ``/devices`` lists its managed Apple devices. Keyed by both serial and
-        udid so systems can join on whichever the base payload carries. Degrades
-        to an empty map (with a warning) when MDM access is denied, and stays
-        empty and silent for tenants with no Apple MDM configured (200 ``[]``).
-        """
-        by_key: dict[str, dict] = {}
-        for enrollment in self._paged_array(
+        enabled = settings.get("fleet_apple") is True
+        rows = []
+        enrollments, _ = self._paged_array(
             client, settings, APPLE_MDMS_PATH, _apple_mdm_denied_warning
-        ):
+        )
+        if enabled:
+            self.apple_expiry = jumpcloud_apple.expiry(enrollments)
+        for enrollment in enrollments:
             mdm_id = enrollment.get("id")
-            if not mdm_id:
-                continue
+            if not _valid_id(mdm_id):
+                self._unavailable(APPLE_MDMS_PATH, "Apple MDM unavailable (invalid enrollment).")
+                return {}
             path = f"{APPLE_MDMS_PATH}/{mdm_id}/devices"
-            for device in self._paged_array(client, settings, path, _apple_mdm_denied_warning):
-                for key in (device.get("serialNumber"), device.get("udid")):
-                    cleaned = _clean(key)
-                    if cleaned:
-                        by_key.setdefault(cleaned, device)
-        return by_key
+            devices, _ = self._paged_array(client, settings, path, _apple_mdm_denied_warning)
+            if path in self.unavailable:
+                self.unavailable.add(APPLE_MDMS_PATH)
+                return {}
+            for device in devices:
+                if not isinstance(device.get("deviceInformation") or {}, dict):
+                    self._unavailable(path, "Apple MDM unavailable (invalid device).")
+                    return {}
+            rows.extend(devices)
+        matched = jumpcloud_apple.match_devices(
+            systems, rows, self.last_warnings, report_unpaired=enabled
+        )
+        if enabled:
+            for system_id, device in matched.items():
+                facts = jumpcloud_apple.facts(device, security=settings.get("fleet_security") is True)
+                if facts:
+                    self.apple_facts[system_id] = facts
+        return matched
+
+    def _sample_storage(self, name: str, row: dict) -> None:
+        from app.integrations.jumpcloud_fleet import collect_sample
+
+        collect_sample(self.storage_samples, name, row)
 
     def _fetch_insights(
         self, client: httpx.Client, settings: dict
     ) -> tuple[dict[str, dict], dict[str, float], dict[str, list[str]]]:
         """Sweep the four System Insights endpoints into per-system_id maps."""
         info: dict[str, dict] = {}
-        for row in self._insight_rows(client, settings, SYSTEM_INFO_PATH):
-            system_id = row.get("system_id")
-            if system_id:
-                info[system_id] = row
+        def collect_info(row: dict) -> None:
+            info[row["system_id"]] = row
 
+        self.storage_samples = {}
         disk_bytes: dict[str, float] = {}
         seen_disks: set[tuple[str, str]] = set()
-        for row in self._insight_rows(client, settings, DISK_INFO_PATH):
-            system_id = row.get("system_id")
-            if not system_id:
-                continue
+
+        def collect_disk(row: dict) -> None:
+            system_id = row["system_id"]
+            if self.share_storage and settings.get("fleet_hardware"):
+                self._sample_storage("disk_info", row)
+            if str(row.get("type") or "").lower() == "removable":
+                return
             disk_id = row.get("id")
-            if disk_id is not None:  # the API may repeat a disk across pages
+            if disk_id is not None:
                 key = (system_id, str(disk_id))
                 if key in seen_disks:
-                    continue
+                    return
                 seen_disks.add(key)
             try:
-                size = float(row.get("disk_size"))  # int or numeric string
-            except (TypeError, ValueError):
-                continue
-            if size <= 0:
-                continue
+                size = float(row.get("disk_size"))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Invalid disk capacity") from exc
+            if not 0 < size < float("inf"):
+                raise ValueError("Invalid disk capacity")
             disk_bytes[system_id] = disk_bytes.get(system_id, 0.0) + size
 
         # osquery's disk_info table is Windows-centric and returns no rows for
@@ -458,32 +543,38 @@ class JumpCloudConnector:
         # a system's mounts is the container capacity — never sum mounts, the
         # volumes overlap. Used only as a fallback when disk_info has nothing.
         mount_bytes: dict[str, float] = {}
-        for row in self._insight_rows(client, settings, MOUNTS_PATH):
-            system_id = row.get("system_id")
-            if not system_id:
-                continue
+        def collect_mount(row: dict) -> None:
+            system_id = row["system_id"]
+            if self.share_storage:
+                self._sample_storage("mounts", row)
             if str(row.get("type") or "").strip().lower() in _IGNORED_MOUNT_TYPES:
-                continue
+                return
             try:
                 size = float(row.get("blocks")) * float(row.get("blocks_size"))
-            except (TypeError, ValueError):  # int or numeric string expected
-                continue
-            if size <= 0:
-                continue
-            mount_bytes[system_id] = max(mount_bytes.get(system_id, 0.0), size)
-        for system_id, size in mount_bytes.items():
-            if not disk_bytes.get(system_id):  # absent or zero -> mounts fallback
-                disk_bytes[system_id] = size
+            except (TypeError, ValueError):
+                return
+            if 0 < size < float("inf"):
+                mount_bytes[system_id] = max(mount_bytes.get(system_id, 0.0), size)
 
         macs: dict[str, list[str]] = {}
-        for row in self._insight_rows(client, settings, INTERFACE_DETAILS_PATH):
-            system_id = row.get("system_id")
+
+        def collect_interface(row: dict) -> None:
             mac = _normalize_mac(row.get("mac"))
-            if not system_id or not mac:
-                continue
-            device_macs = macs.setdefault(system_id, [])
-            if mac not in device_macs and len(device_macs) < MAX_MACS:
-                device_macs.append(mac)
+            if mac:
+                addresses = macs.setdefault(row["system_id"], [])
+                if mac not in addresses and len(addresses) < MAX_MACS:
+                    addresses.append(mac)
+
+        # Fold each page into a private aggregate. Never publish a partial aggregate.
+        for path, collect, aggregate in (
+            (SYSTEM_INFO_PATH, collect_info, info), (DISK_INFO_PATH, collect_disk, disk_bytes),
+            (MOUNTS_PATH, collect_mount, mount_bytes), (INTERFACE_DETAILS_PATH, collect_interface, macs),
+        ):
+            self._paged_array(client, settings, path, _insights_denied_warning, consume=collect)
+            if path in self.unavailable:
+                aggregate.clear()
+        for system_id, size in mount_bytes.items():
+            disk_bytes.setdefault(system_id, size)
         return info, disk_bytes, macs
 
     def _fetch_bindings(self, settings: dict, systems: list[dict]) -> dict[str, str]:
@@ -512,43 +603,46 @@ class JumpCloudConnector:
         https://docs.jumpcloud.com/api/2.0/index.yaml).
 
         A system with several directly-bound users is ambiguous and skipped
-        with a queued run-log line. The first 4xx aborts the association sweep
-        (every later call would be denied identically): devices still sync,
-        a warning is queued, and only primary-user bindings survive.
+        with a queued run-log line. A 404 is local to one system, while
+        denial or exhausted throttling defers remaining graph reads.
         """
         bindings: dict[str, str] = {}
         remaining: list[dict] = []
         for item in systems:
-            primary = (item.get("primarySystemUser") or {}).get("id")
-            if primary:
-                bindings[item["_id"]] = primary
+            primary = item.get("primarySystemUser") or {}
+            if not isinstance(primary, dict) or (
+                primary.get("id") is not None and not _valid_id(primary["id"])
+            ):
+                self._unavailable(f"/api/v2/systems/{item['_id']}/associations",
+                                  "Invalid primary user — assignment not synced.")
+            elif primary.get("id"):
+                bindings[item["_id"]] = primary["id"]
             else:
                 remaining.append(item)
         if not remaining:
             return bindings
+        deferred = False
         with self._http() as client:
             for item in remaining:
-                warnings_before = len(self.last_warnings)
-                rows = self._paged_array(
-                    client,
-                    settings,
-                    f"/api/v2/systems/{item['_id']}/associations",
-                    _bindings_denied_warning,
-                    params={"targets": "user"},
+                path = f"/api/v2/systems/{item['_id']}/associations"
+                if deferred:
+                    self.unavailable.add(path)
+                    continue
+                rows, status = self._paged_array(
+                    client, settings, path, _bindings_denied_warning, params={"targets": "user"},
                 )
-                if len(self.last_warnings) > warnings_before:
-                    break  # denied — every remaining system would fail identically
-                user_ids: list[str] = []
+                deferred = status in (401, 402, 403, 429)
+                user_ids: set[str] = set()
                 for row in rows:
-                    target = row.get("to") or {}
-                    if (
-                        target.get("type") == "user"
-                        and target.get("id")
-                        and target["id"] not in user_ids
-                    ):
-                        user_ids.append(target["id"])
+                    target = row.get("to")
+                    if (not isinstance(target, dict) or target.get("type") != "user"
+                            or not _valid_id(target.get("id"))):
+                        self._unavailable(path, "Invalid association — assignment not synced.")
+                        user_ids.clear()
+                        break
+                    user_ids.add(target["id"])
                 if len(user_ids) == 1:
-                    bindings[item["_id"]] = user_ids[0]
+                    bindings[item["_id"]] = user_ids.pop()
                 elif user_ids:
                     name = item.get("displayName") or item.get("hostname") or item["_id"]
                     self.last_warnings.append(
@@ -557,37 +651,60 @@ class JumpCloudConnector:
                     )
         return bindings
 
+    def organization_id(self, settings: dict) -> str | None:
+        """Resolve one unambiguous organization or verify access to an already pinned ID."""
+        org = settings.get("org_id")
+        if not settings.get("api_key") or (org and not re.fullmatch(r"[a-fA-F0-9]{24}", org)):
+            return None
+        path = f"/api/organizations/{org}" if org else "/api/organizations"
+        try:
+            with self._http() as client:
+                response = get_with_retry(
+                    client, path, headers=self._headers(settings),
+                    params={"fields": "_id"} if org else {"fields": "_id", "limit": 2},
+                )
+                if response.status_code != 200:
+                    return None
+                data = response.json()
+                if not org:
+                    rows, total = _core_page(response, 0)
+                    if total != 1:
+                        return None
+                    data = rows[0]
+                value = data.get("_id") if isinstance(data, dict) else None
+                if isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{24}", value):
+                    return value.lower()
+        except (httpx.HTTPError, ValueError, TypeError):
+            pass
+        return None
+
     def test_connection(self, settings: dict) -> tuple[bool, str]:
         try:
             with self._http() as client:
-                response = client.get(
-                    "/api/systems", params={"limit": 1}, headers=self._headers(settings)
+                response = get_with_retry(
+                    client, "/api/systems", params={"limit": 1}, headers=self._headers(settings)
                 )
-                response.raise_for_status()
-                total = response.json().get("totalCount", 0)
+                _, total = _core_page(response, 0)
         except Exception as exc:  # noqa: BLE001 - report any failure as a message
             return False, f"JumpCloud connection failed: {exc}"
         return True, f"Connected to JumpCloud ({total} systems visible)."
 
     def fetch_devices(self, settings: dict) -> Iterator[ExternalDevice]:
         self.last_warnings = []
+        self.unavailable = set()
+        self.apple_facts: dict[str, dict] = {}
+        self.apple_expiry: dict[str, str] = {}
+        systems = list(self._paginate(settings, "/api/systems"))
         with self._http() as client:
             info, disk_bytes, macs = self._fetch_insights(client, settings)
-            mdm_devices = self._fetch_apple_mdm(client, settings)
-        systems = list(self._paginate(settings, "/api/systems"))
+            mdm_devices = self._fetch_apple_mdm(client, settings, systems)
         bindings = self._fetch_bindings(settings, systems)
         mdm_only_macs = 0
         for item in systems:
             system_id = item["_id"]
             if _is_agentless_mac(item):
                 mdm_only_macs += 1
-            serial = _clean(item.get("serialNumber"))
-            udid = _clean(((item.get("mdm") or {}).get("internal") or {}).get("deviceId"))
-            mdm_device = None
-            for key in (serial, udid):
-                if key and key in mdm_devices:
-                    mdm_device = mdm_devices[key]
-                    break
+            mdm_device = mdm_devices.get(system_id)
             yield _map_device(
                 item,
                 info=info.get(system_id),

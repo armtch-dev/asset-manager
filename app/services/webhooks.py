@@ -62,6 +62,7 @@ EVENTS = (
     "license.renewal_due",
     "sync.completed",
     "sync.failed",
+    "register.decided",
     "import.completed",
 )
 

@@ -13,6 +13,7 @@ from app.services import lookups
 from app.services import people as service
 from app.services.assets import list_assets
 from app.services.export import PERSON_TABLE_COLUMNS, default_visibility
+from app.services.recovery import list_recovery
 from app.web import templates
 from app.web.deps import DbSession, WebAdmin, WebUser, actor_for
 from app.web.forms import ParsedForm, form_to_dict, validate
@@ -118,6 +119,22 @@ def person_create(request: Request, db: DbSession, user: WebAdmin, form: ParsedF
                           errors={"__all__": str(exc.detail)}, status_code=exc.status_code)
     return RedirectResponse(f"/people/{person.id}", status_code=303)
 
+
+@router.get("/recovery")
+def equipment_recovery(
+    request: Request, db: DbSession, user: WebAdmin, page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    holders, total = list_recovery(db, page=page, per_page=PER_PAGE)
+    partial = request.headers.get("HX-Request")
+    return templates.TemplateResponse(
+        request,
+        "recovery.html",
+        {
+            "user": user, "active_nav": "people", "partial": partial,
+            "holders": holders, "total": total, "page": page, "per_page": PER_PAGE,
+        },
+        headers={"HX-Push-Url": f"/people/recovery?page={page}"} if partial else {},
+    )
 
 @router.get("/{person_id}")
 def person_detail(request: Request, db: DbSession, user: WebUser, person_id: int) -> Response:

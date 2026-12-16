@@ -10,11 +10,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
+import random
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Protocol
 
 import httpx
@@ -58,6 +61,7 @@ class ExternalUser:
     email: str
     department: str | None = None
     is_active: bool = True
+    activity_known: bool = True  # Unknown activity must not overwrite an existing status.
 
 
 class Connector(Protocol):
@@ -95,7 +99,7 @@ _IOS_RE = re.compile(r"\bios\b")
 _MAC_RE = re.compile(r"(?i)^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$")
 
 
-def guess_category(*clues: str | None) -> str:
+def guess_category(*clues: str | None, default: str = "Laptop") -> str:
     """Simple, documented category heuristic shared by connectors.
 
     Clues (os/osFamily/model/name strings) are matched case-insensitively.
@@ -115,7 +119,7 @@ def guess_category(*clues: str | None) -> str:
         return "Laptop"
     if any(hint in text for hint in _DESKTOP_HINTS):
         return "Desktop"
-    return "Laptop"
+    return default
 
 
 def looks_like_mac(address: str | None) -> bool:
@@ -155,31 +159,44 @@ RETRY_BACKOFF_SECONDS = 1.0
 MAX_RETRY_DELAY_SECONDS = 10.0
 
 
-def _retry_delay(response: httpx.Response, attempt: int) -> float:
-    """Sleep time before retry `attempt` (1-based): Retry-After wins, else exp backoff."""
-    retry_after = response.headers.get("Retry-After")
-    try:
-        return min(float(retry_after), MAX_RETRY_DELAY_SECONDS)
-    except (TypeError, ValueError):
-        return min(RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
+def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
+    """Honor delta seconds or an HTTP date; otherwise use jittered backoff."""
+    value = response.headers.get("Retry-After") if response is not None else None
+    if value:
+        try:
+            delay = float(value)
+        except ValueError:
+            try:
+                delay = parsedate_to_datetime(value).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError, OSError):
+                delay = -1
+        if math.isfinite(delay) and delay >= 0:
+            return delay
+    backoff = min(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_RETRY_DELAY_SECONDS)
+    return random.uniform(backoff / 2, backoff)
 
 
-def get_with_retry(client: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
-    """``client.get`` with bounded exponential-backoff retries on 429/5xx.
-
-    Providers are bursty under sync sweeps, and a single transient 5xx used to
-    fail a whole run while a 429 masqueraded as "endpoint disabled". Retrying
-    transparently keeps connector code unchanged; non-retryable statuses (200,
-    401/403/404, ...) return immediately so the existing degrade paths behave
-    exactly as before. ``Retry-After`` seconds (capped) are honored when sent.
-    """
-    response = client.get(url, **kwargs)  # type: ignore[arg-type]
-    for attempt in range(1, RETRY_ATTEMPTS):
-        if response.status_code not in RETRYABLE_STATUSES:
-            break
-        time.sleep(_retry_delay(response, attempt))
-        response = client.get(url, **kwargs)  # type: ignore[arg-type]
-    return response
+def get_with_retry(
+    client: httpx.Client, url: str, *, before_attempt: Callable[[], None] | None = None,
+    **kwargs: object,
+) -> httpx.Response:
+    """Retry transient GET failures. Defer long Retry-After waits instead of retrying early."""
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        if before_attempt:
+            before_attempt()
+        try:
+            response = client.get(url, **kwargs)  # type: ignore[arg-type]
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            if attempt == RETRY_ATTEMPTS:
+                raise
+            delay = _retry_delay(None, attempt)
+        else:
+            if response.status_code not in RETRYABLE_STATUSES or attempt == RETRY_ATTEMPTS:
+                return response
+            delay = _retry_delay(response, attempt)
+            if delay > MAX_RETRY_DELAY_SECONDS:
+                return response
+        time.sleep(delay)
 
 
 # --- Settings encryption (Fernet keyed off the app SECRET_KEY) ---------------

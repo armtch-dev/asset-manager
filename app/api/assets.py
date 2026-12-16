@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.schemas.assets import (
@@ -23,6 +24,7 @@ from app.schemas.assets import (
 from app.schemas.common import AuditEntryRead, Page
 from app.schemas.warranty import WarrantyApply, WarrantyProposal
 from app.services import assets as service
+from app.services import fleet
 from app.services import warranty as warranty_service
 
 router = APIRouter()
@@ -108,6 +110,23 @@ def bulk_assign_assets(
     return BulkAssignResult(
         **service.bulk_assign(db, payload.ids, payload.person_id, actor)
     )
+
+
+@router.get("/{asset_id}/fleet")
+def fleet_observations(asset_id: int, db: DbSession, actor: CurrentActor, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    asset = service.get_asset(db, asset_id, include_deleted=False)
+    return fleet.visible(asset, admin=actor.role == "admin")
+
+
+@router.get("/{asset_id}/fleet.csv")
+def fleet_export(asset_id: int, db: DbSession, actor: CurrentActor) -> StreamingResponse:
+    asset = service.get_asset(db, asset_id, include_deleted=False)
+    groups = fleet.visible(asset, admin=actor.role == "admin")
+    return StreamingResponse(fleet.csv_rows(groups), media_type="text/csv", headers={
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": f'attachment; filename="device-{asset_id}-fleet.csv"',
+    })
 
 
 @router.get("/{asset_id}", response_model=AssetRead)

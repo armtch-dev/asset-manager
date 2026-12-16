@@ -5,7 +5,7 @@ from app.models.base import Base, as_utc, utcnow
 from app.models.licenses import License
 from app.models.lookups import Category, Company, Location, Vendor
 from app.models.oauth import OAuthClient, OAuthCode, OAuthToken
-from app.models.ops import AuditLog, Integration, SyncRun
+from app.models.ops import AuditLog, Integration, RegisterDecision, SourceLink, SyncRun
 from app.models.people import Person
 from app.models.reports import StolenReport
 from app.models.webhooks import LicenseRenewalReminder, Webhook, WebhookDelivery
@@ -28,6 +28,8 @@ __all__ = [
     "OAuthCode",
     "OAuthToken",
     "Person",
+    "RegisterDecision",
+    "SourceLink",
     "StolenReport",
     "SyncRun",
     "User",

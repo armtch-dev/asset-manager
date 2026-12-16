@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.main import app
-from app.models import AuditLog, Category, User
+from app.models import AuditLog, Category, Integration, SyncRun, User
 from app.services.auth import hash_password
 from app.web import templates
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
@@ -145,6 +145,18 @@ def test_viewer_admin_mutation_forbidden(web_viewer):
 
 def test_viewer_cannot_open_asset_form(web_viewer):
     assert web_viewer.get("/assets/new").status_code == 403
+
+
+def test_viewer_cannot_read_sync_diagnostics_in_page_or_poll(db, web_viewer):
+    feed = Integration(name="JumpCloud", provider="jumpcloud")
+    run = SyncRun(integration=feed, status="success", log="Private sync details")
+    db.add(run)
+    db.commit()
+    for url in ("/integrations", f"/integrations/runs/{run.id}/row"):
+        response = web_viewer.get(url)
+        assert response.status_code == 200
+        assert f'id="run-{run.id}"' in response.text
+        assert run.log not in response.text
 
 
 def test_viewer_can_browse_read_only(web_viewer):

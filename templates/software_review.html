@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% set root = '/integrations/' ~ integration_id ~ '/software' %}
+{% set names = {'installed':'Installed software', 'applications':'SaaS applications', 'contracts':'Contracts and renewals'} %}
+{% set section = report.section %}
+{% set amounts = [('contract_cost','Contract cost'), ('estimated_cost','Estimated cost'), ('saving_opportunity_cost','Potential savings')] %}
+{% block title %}JumpCloud software · Asset Manager{% endblock %}
+{% block page_title %}JumpCloud software{% endblock %}
+{% block page_actions %}<a class="btn-secondary" href="/licenses">Local software</a><a class="btn-secondary" href="/integrations">Integrations</a>{% endblock %}
+{% block content %}
+<div hx-history="false">
+  <nav aria-label="Software reports" class="mb-4 flex flex-wrap gap-x-5 border-b border-zinc-200 dark:border-zinc-800">
+    {% for key in report.sections %}
+    <a href="{{ root }}?section={{ key }}" {% if key == section %}aria-current="page"{% endif %}
+       class="border-b-2 border-transparent py-2 font-medium text-zinc-600 aria-[current=page]:border-brand-500 aria-[current=page]:text-brand-700 dark:text-zinc-400 dark:aria-[current=page]:text-brand-300">{{ names[key] }}</a>
+    {% endfor %}
+  </nav>
+  {% if section == 'installed' %}
+    {% if report.partial %}
+    <p role="alert" class="mb-3 text-sm text-amber-800 dark:text-amber-300">Partial inventory. Missing rows do not mean applications were removed.</p>
+    {% endif %}
+    <p class="mb-3">{{ report.devices }} {{ 'device' if report.devices == 1 else 'devices' }} with observed installations. Deployment status is separate from installation and paid seats.</p>
+    <details class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">
+      <summary class="cursor-pointer">Source coverage</summary>
+      <dl class="mt-2 space-y-1">{% for key, status in report.sources.items() %}<div class="flex gap-3"><dt>{{ key | humanize }}</dt><dd>{{ status | humanize }}</dd></div>{% endfor %}</dl>
+    </details>
+    {% set columns = ['Title', 'Device', 'Platform', 'Version', 'Deployment', 'Collected'] %}
+  {% elif section == 'applications' %}
+    <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">Approval reflects JumpCloud policy, not the billing status of a local license.</p>
+    {% set columns = ['Application', 'Approval', 'Owner', 'Discovered', 'Sources'] + (['Review'] if 'contracts' in report.sections else []) %}
+  {% else %}
+    <dl class="mb-5 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+      {% for key, label in [('past', 'Past renewal date'), ('within_30', 'Next 30 days'), ('days_31_60', '31–60 days'), ('days_61_90', '61–90 days')] %}
+      <div><dt class="text-xs text-zinc-600 dark:text-zinc-400">{{ label }}</dt><dd class="text-xl font-semibold tabular-nums">{{ report.renewals[key] }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% if report.totals %}
+    <h2 class="mb-2 font-semibold">Annual amounts by currency</h2>
+    {% for currency, totals in report.totals.items() %}
+    <dl class="card mb-3 grid gap-3 p-4 sm:grid-cols-3">
+      {% for key, label in amounts %}<div>
+        <dt class="text-xs text-zinc-600 dark:text-zinc-400">{{ label }}</dt>
+        <dd class="mt-1 text-lg font-semibold tabular-nums">{% if key in totals %}{{ totals[key] | money }} {{ currency }}{% else %}Not reported{% endif %}</dd>
+        <dd class="text-xs text-zinc-600 dark:text-zinc-400">{% set n = totals.get(key ~ '_count', 0) %}{{ n }} {{ 'contract' if n == 1 else 'contracts' }} reporting</dd>
+      </div>{% endfor %}
+    </dl>
+    {% endfor %}
+    {% endif %}
+    <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">Estimates and potential savings are not additional charges. Contracts without a currency are excluded from totals. Open an application to compare its plans with local records.</p>
+    {% set columns = ['Contract ID', 'Renewal', 'Term', 'Assigned / total', 'Unassigned', 'Utilization', 'Annual cost', 'Potential savings'] %}
+  {% endif %}
+  {% if report.rows %}
+  <div class="card overflow-x-auto" role="region" aria-label="{{ names[section] }}" tabindex="0">
+    <table class="w-full min-w-max text-sm">
+      <thead><tr>{% for label in columns %}<th scope="col" class="th">{{ label }}</th>{% endfor %}</tr></thead>
+      <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
+      {% for row in report.rows %}
+        <tr class="align-top hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+        {% if section == 'installed' %}
+          <th scope="row" class="td text-left font-medium">{{ row.title }}{% if row.publisher %}<p class="text-xs font-normal">{{ row.publisher }}</p>{% endif %}</th>
+          <td class="td">{% if row.local %}<a href="/assets/{{ row.local.id }}" class="font-mono hover:underline">{{ row.local.name }}</a>{% else %}{{ row.system_id }}{% endif %}</td>
+          <td class="td">{{ row.platform or 'Not observed' }}</td><td class="td">{{ row.version or '—' }}</td>
+          <td class="td">{{ row.deployment or '—' }} {{ row.deployed_version or '' }}</td>
+          <td class="td">{{ row.collected_at or 'Unknown' }}</td>
+        {% elif section == 'applications' %}
+          <th scope="row" class="td text-left font-medium">{{ row.name or row.id }}</th><td class="td">{{ row.status | humanize }}</td>
+          <td class="td">{% if row.local %}<a href="/people/{{ row.local.id }}" class="hover:underline">{{ row.local.name }}</a>{% else %}Not linked{% endif %}</td>
+          <td class="td">{{ row.discovered_at or '—' }}</td><td class="td">{{ row.discovery_source_types | join(', ') or '—' }}</td>
+          {% if 'contracts' in report.sections %}<td class="td"><button type="button" class="btn-secondary" hx-get="{{ root }}/applications/{{ row.id }}" hx-target="#modal" hx-disabled-elt="this" aria-label="Review plans for {{ row.name or row.id }}">Review plans</button></td>{% endif %}
+        {% else %}
+          {% set seats = row.get('licenses') or {} %}{% set costs = row.get('costs') or {} %}
+          <th scope="row" class="td text-left font-mono text-xs font-medium">{{ row.id }}</th>
+          <td class="td">{{ row.get('renewal_date') or 'Unknown' }}
+            {% if row.renewal_days is not none and row.renewal_days <= 90 %}<p class="text-xs text-amber-800 dark:text-amber-300">{% if row.renewal_days < 0 %}Past renewal date{% elif row.renewal_days == 0 %}Due today{% else %}Due in {{ row.renewal_days }} days{% endif %}</p>{% endif %}
+          </td>
+          <td class="td">{{ (row.get('contract_term') or '').removesuffix('_TERM') | humanize }}</td>
+          <td class="td">{{ seats.get('assigned', '—') }} / {{ seats.get('total', '—') }}</td><td class="td">{{ seats.get('unassigned', '—') }}</td>
+          <td class="td">{{ (row.utilization ~ '%') if row.utilization is not none else row.seat_state | humanize }}</td>
+          {% for key in ['contract_cost', 'saving_opportunity_cost'] %}<td class="td">{% if key in costs %}{{ costs[key] | money }} {{ row.currency or 'currency unknown' }}{% else %}—{% endif %}</td>{% endfor %}
+        {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="card p-5">{{ 'No complete source returned a match.' if report.partial else 'No matching records reported.' }}</p>{% endif %}
+  <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">Checked {{ report.checked_at | timeago }} · {{ report.requests }} report requests</p>
+</div>
+{% endblock %}

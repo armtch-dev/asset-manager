@@ -50,6 +50,55 @@
                  placeholder="{{ masked.get('api_key', 'JumpCloud API key') }}">
           {% if editing %}<p class="mt-1 text-xs text-zinc-500">Leave blank to keep the stored key.</p>{% endif %}
         </div>
+        <fieldset class="space-y-3">
+          <legend class="font-medium">Optional device information</legend>
+          <input type="hidden" name="fleet_control" value="1">
+          {% for key, label in [('fleet_hardware','Hardware, battery and storage'), ('fleet_apple','Apple enrollment and capacity'), ('fleet_security','Encryption and security status')] %}
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="{{ key }}" {% if ((key in values) if error else masked.get(key) == true) %}checked{% endif %}>
+            {{ label }}
+          </label>
+          {% endfor %}
+          <p class="text-xs text-zinc-600 dark:text-zinc-400">Security details are admin-only. Apple details use the existing MDM read. The interval applies to extra System Insights reads. The request limit also applies separately to each software report.</p>
+          <div class="grid gap-3 sm:grid-cols-2">
+            {% for key, label, default, maximum in [('fleet_interval_hours','Interval (hours)',24,168), ('fleet_request_limit','Requests per run',100,1000)] %}
+            <label class="text-xs font-medium">{{ label }}
+              <input type="number" name="{{ key }}" min="1" max="{{ maximum }}" required :disabled="provider !== 'jumpcloud'" class="input mt-1" value="{{ values.get(key, masked.get(key, default)) }}">
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <fieldset class="space-y-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+          <legend class="font-medium">Software review</legend>
+          <p class="text-xs text-zinc-600 dark:text-zinc-400">Admin-only, on demand. No usage tracking or automatic changes to local licenses.</p>
+          <input type="hidden" name="software_control" value="1">
+          {% for key, label in [('software_inventory','Installed software and deployment status'), ('saas_discovery','SaaS discovery'), ('saas_finance','Contracts and seats (requires SaaS discovery)')] %}
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="{{ key }}" {% if ((key in values) if error else masked.get(key) == true) %}checked{% endif %}>{{ label }}
+          </label>
+          {% endfor %}
+          <label class="block text-sm">Installed titles to include
+            <textarea name="software_titles" class="input mt-1" rows="3" aria-describedby="software-titles-hint">{{ values.get('software_titles', masked.get('software_titles', '')) }}</textarea>
+          </label>
+          <p id="software-titles-hint" class="text-xs text-zinc-600 dark:text-zinc-400">One exact title per line, up to 50. Only matching installations are shown.</p>
+        </fieldset>
+        <input type="hidden" name="preview_control" value="1">
+        <label class="flex items-start gap-2 text-sm">
+          <input name="assets_preview" type="checkbox" class="mt-1"
+                 {% if (('assets_preview' in values) if error else masked.get('assets_preview') == true) %}checked{% endif %}>
+          <span>Enable asset register preview
+            <span class="block text-xs text-zinc-600 dark:text-zinc-400">Admins can compare records on demand after verifying the organization. No changes are applied.</span>
+          </span>
+        </label>
+        {% if editing %}
+        <label class="flex items-start gap-2 text-sm">
+          <input name="assets_approvals" type="checkbox" class="mt-1"
+                 {% if (('assets_approvals' in values) if error else masked.get('assets_approvals') == true) %}checked{% endif %}>
+          <span>Allow local approvals
+            <span class="block text-xs text-zinc-600 dark:text-zinc-400">Enable after checking the preview. Each change requires an admin decision and reason. JumpCloud stays read-only.</span>
+          </span>
+        </label>
+        {% endif %}
       </div>
 
       <div x-show="provider === 'intune'" x-cloak class="space-y-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">

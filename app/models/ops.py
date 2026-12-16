@@ -3,12 +3,14 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -35,6 +37,73 @@ class Integration(TimestampMixin, Base):
     )
 
 
+class SourceLink(TimestampMixin, Base):
+    """Scoped upstream identity. Legacy sync still reads source/external_id only."""
+
+    __tablename__ = "source_link"
+    __table_args__ = (
+        UniqueConstraint(
+            "integration_id", "organization_id", "resource_kind", "external_id",
+            name="uq_source_link_upstream",
+        ),
+        CheckConstraint(
+            "trim(organization_id) <> '' AND trim(external_id) <> ''",
+            name="ck_source_link_identity",
+        ),
+        CheckConstraint(
+            "(resource_kind IN ('system', 'device', 'accessory') AND asset_id IS NOT NULL "
+            "AND person_id IS NULL AND location_id IS NULL) OR "
+            "(resource_kind = 'user' AND person_id IS NOT NULL "
+            "AND asset_id IS NULL AND location_id IS NULL) OR "
+            "(resource_kind = 'location' AND location_id IS NOT NULL "
+            "AND asset_id IS NULL AND person_id IS NULL)",
+            name="ck_source_link_target",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integration.id", ondelete="CASCADE"))
+    organization_id: Mapped[str] = mapped_column(String(100))
+    resource_kind: Mapped[str] = mapped_column(String(20))
+    external_id: Mapped[str] = mapped_column(String(100))
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id"), index=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("person.id"), index=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id"), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RegisterDecision(TimestampMixin, Base):
+    """Current field decision only; reasons and history belong in AuditLog."""
+
+    __tablename__ = "register_decision"
+    __table_args__ = (
+        UniqueConstraint(
+            "integration_id", "organization_id", "resource_kind", "external_id", "field",
+            name="uq_register_decision_field",
+        ),
+        CheckConstraint(
+            "resource_kind IN ('device', 'accessory', 'location')",
+            name="ck_register_decision_kind",
+        ),
+        CheckConstraint(
+            "action IN ('accepted', 'rejected', 'ignored', 'pinned', 'reset', "
+            "'linked', 'unlinked', 'imported')",
+            name="ck_register_decision_action",
+        ),
+        CheckConstraint("length(fingerprint) = 64", name="ck_register_decision_fingerprint"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integration.id", ondelete="CASCADE"))
+    organization_id: Mapped[str] = mapped_column(String(100))
+    resource_kind: Mapped[str] = mapped_column(String(20))
+    external_id: Mapped[str] = mapped_column(String(100))
+    field: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(20))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    target_id: Mapped[int | None] = mapped_column(Integer)  # Audit reference, not a live link.
+
 class SyncRun(Base):
     __tablename__ = "sync_run"
     __table_args__ = (
@@ -60,6 +129,7 @@ class SyncRun(Base):
     skipped_count: Mapped[int] = mapped_column(Integer, default=0)
     error_count: Mapped[int] = mapped_column(Integer, default=0)
     log: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
     integration: Mapped[Integration] = relationship(back_populates="runs")
 

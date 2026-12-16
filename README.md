@@ -49,9 +49,9 @@ by the same process on a single port (8080); there is no separate frontend servi
 - **QR asset labels** — printable labels with a public "found device" lookup page, an
   optional per-instance uploaded logo, selectable dot styles, and an inverted color mode.
 - **Directory & MDM sync** — pull devices and users from JumpCloud (including Apple MDM
-  enrichment for phones/tablets) and Microsoft Intune. One-way and non-destructive:
-  manual data is never overwritten and nothing is auto-deleted. Any synced asset can be
-  detached from its connector's device→user binding so its assignment is managed by hand.
+  enrichment for phones/tablets) and Microsoft Intune. Sync refreshes directory and hardware
+  fields, preserves local purchase records and never auto-deletes inventory. See
+  [JumpCloud sync safeguards](#jumpcloud-sync-safeguards) before changing credentials.
 - **CSV imports** — bulk-import assets, people, and software licenses with all-or-nothing
   validation and per-row error reports.
 - **Webhook notifications** — JSON events for n8n or any endpoint (assets, people,
@@ -251,6 +251,165 @@ set three variables so links, the Secure cookie flag, and host validation all wo
   trusted network. This lets uvicorn honor the proxy's `X-Forwarded-Proto`/`-Host`
   headers so the app knows it is being served over HTTPS.
 
+### JumpCloud sync safeguards
+
+- Configure **one JumpCloud integration**, including disabled entries. Until inventory links
+  are organization-scoped, sync stops if multiple feeds exist. Disable scheduling and review
+  ownership before cleaning up old configurations. **Do not delete and recreate a feed to rotate
+  its key:** orphaned JumpCloud records, including archived ones, block reconnection.
+- Only the US console is enabled. When creating an integration through the API, optional
+  `settings.org_id` (24 hexadecimal characters) pins the `x-org-id` header. API settings updates
+  replace the settings object; include the same organization ID.
+- **Before resetting a legacy API key**, click **Verify organization** on the integration or
+  POST to `/api/v1/integrations/{id}/verify-organization` as an admin. The existing key must
+  still work and return exactly one organization for an unscoped feed. This saves the ID in
+  encrypted settings. With inventory present, a replacement key must demonstrate access to
+  that saved ID before it can be stored. If the current key is already revoked or organization
+  discovery is ambiguous, rotation of an unscoped feed stays blocked. Do not delete inventory
+  to bypass this check.
+- Missing totals, duplicate IDs, truncated core pages or the disappearance of at least half of
+  previously present devices stop the run before inventory writes. Check permissions and scope
+  before retrying. A legitimate large removal also triggers this guard. Optional enrichment
+  failures appear as warnings in the admin log; last-known hardware may be stale.
+- Without local approvals, only an explicitly active, unsuspended primary user in the current snapshot can receive an
+  in-stock asset automatically. Direct access alone is not custody. Returning a JumpCloud asset
+  pauses automatic assignment until an admin chooses **Re-attach**. Keep the
+  `assignment_sync_ignored` flag when replacing custom fields via API.
+- JumpCloud can fill missing serials and update email by stable user ID. Conflicting identities
+  are skipped for review. Manually adopted names, models and categories are preserved. Devices
+  without a category signal start as Unclassified instead of being assumed to be laptops.
+- Viewers can see run status and counts, but detailed run logs are admin-only. An optional
+  `summary` in run responses and sync webhooks separates complete, partial and failed reads.
+  A successful run with partial quality committed its usable data; check the module breakdown
+  and administrator log before relying on it. Run `alembic upgrade head` for local installs.
+- **Back up before upgrading.** The next successful refresh of a JumpCloud device replaces
+  its stored raw snapshot with selected identity and warranty inputs. Other raw fields will
+  not be retained. This does not remove local notes, purchase records or attachments.
+
+### JumpCloud Assets preview (optional)
+
+Admins can compare the JumpCloud Assets register with local records without importing or
+changing anything. This is a separate, on-demand read, not part of scheduled sync.
+
+1. Run migrations, confirm that this is the intended organization, and check the API key has
+   organization read access and JumpCloud Assets read access (see `assets.readonly` in v2).
+2. In **Integrations**, choose **Verify organization**. For a multi-organization admin, use
+   an explicitly scoped integration. The existing single-feed restriction remains in force.
+3. **Edit → Enable asset register preview → Save changes**, then **Check access**.
+   An empty result is different from an inaccessible, unsupported or incomplete response.
+4. Open **Compare asset register**. Choose devices, accessories or locations. Filter results
+   by match state. **Check system** refreshes only a single remote summary; **History** shows
+   remote event types and dates, not notes. **Export all CSV** runs a fresh comparison of the
+   entire chosen kind, not just visible rows.
+
+Admin API: set the boolean `settings.assets_preview` to true (settings updates replace the full
+object). GET `/api/v1/integrations/{id}/register?kind=devices`, substituting `accessories` or
+`locations` as needed. The same prefix supports `/register/capabilities`, `/register/export.csv`,
+`/register/systems/{system_id}` and `/register/{kind}/{record_id}/history`.
+
+The preview uses only recognized field labels from the current field configuration. It does not
+infer physical custody from access, turn serial matches into links, or automatically backfill
+legacy IDs. A local-only system is not proof a physical asset is missing. Unsupported custom
+labels need a mapping review. Preview itself never changes inventory.
+
+### Local register approvals (off by default)
+
+After verifying the organization and comparing two previews against known inventory, an admin
+can select **Edit → Allow local approvals** on a JumpCloud integration with preview enabled.
+This is separate from the scheduled sync switch. With approvals on, **even the primary user
+is only a suggestion**. Use the normal handover workflow for assignments. Turning approvals
+off restores the normal primary-user policy unless an asset is detached.
+
+1. Open **Compare asset register → Review**. Link an existing local record before accepting
+   fields. For a new accessory, choose **Import accessory** to create an in-stock item with a
+   generated tag. Unlinking removes the register mapping, not the local asset or directory link.
+2. Review the local and proposed values. Cost and currency change together. Purchase and
+   warranty dates require separate decisions. Deployment date only fills a blank
+   `custom_fields.deployed_date`. Map a register location to an existing local location first.
+3. Choose **Apply locally**, **Reject this value**, **Ignore until changed** or **Keep local value**.
+   A rejection or ignore applies to that proposal only; a pin persists when the register value
+   changes. **Reopen review** removes the decision. Each action needs a reason. Reasons are
+   recorded in the audit log; do not include secrets. No decision writes to JumpCloud.
+
+API: set `assets_preview` and `assets_approvals` to true in the integration settings. GET
+`/api/v1/integrations/{id}/register/{kind}/{record_id}/review`. Use an available field and action
+from `choices`, then POST to the same record's `/decisions` endpoint, e.g.:
+
+~~~json
+{"field":"cost","action":"accept","token":"<review token>","reason":"Matched supplier invoice"}
+~~~
+
+For a link, use `field: link`, `action: link` and a numeric `target_id` from `targets`. Only the server
+reads proposed values. Reviews expire after 15 minutes and must be reopened after each decision
+or conflict (HTTP 409). Both review and confirmation fetch fresh register data. The optional
+`register.decided` webhook sends identifiers and decision metadata only after commit.
+Back up before running `alembic upgrade head`. Downgrading the decision migration removes the
+current decision state, including pins, but does not undo applied changes or erase audit history.
+
+### JumpCloud fleet observations (optional)
+
+Run `alembic upgrade head` before starting the updated app. In **Integrations → Edit →
+Optional device information**, choose the data to collect. All three options are off by default.
+The corresponding API settings are booleans:
+
+- `fleet_hardware`: battery condition, cycles and capacity retention (not charge), chassis,
+  Azure VM size, OS version/build, uptime, physical and boot storage, and a count/sample of
+  reported Windows KB hotfixes. This is not a missing-patch or support-lifecycle assessment.
+- `fleet_apple`: enrollment, supervision, build, model and capacity from the existing Apple MDM
+  sweep. Sync summaries show the earliest reported APNs certificate and enrollment token expiry.
+  Ambiguous device matches are skipped. Phone and SIM identifiers are not stored as observations.
+- `fleet_security`: encryption and protection status, Secure Boot, macOS system integrity and
+  selected Windows security indicators. FileVault and passcode compliance require Apple details
+  as well. These device-level security observations are admin-only; no recovery keys are fetched.
+
+Additional System Insights reads run during normal sync, at most once per configured interval
+when complete (`fleet_interval_hours`: 1–168, default 24). The extra HTTP budget includes retries
+(`fleet_request_limit`: 1–1,000, default 100). It excludes existing inventory/MDM calls. An
+incomplete refresh retries on the next sync, rotating deferred reads when the budget runs out.
+A limit too small to read a complete source cannot produce a reliable aggregate. Increase the
+limit or turn off modules you don't need. Apple observations use the regular MDM cadence.
+
+Open **Assets → device → System info** or GET `/api/v1/assets/{id}/fleet` or `/fleet.csv` under
+the same asset. Observed means the source supplied a collection time; fetched means only the
+fetch time is known. A reading older than seven days or from a missing system is stale.
+Unavailable/not reported can include earlier readings. Missing evidence never proves compliance.
+**Turning a module off clears its current stored observations**, including missing devices;
+previous run summaries are retained. Downgrading the fleet migration removes all fleet observations.
+
+**People → Equipment recovery** (admin only; GET `/api/v1/people/recovery`) groups outstanding
+assets by inactive holder. It never returns equipment automatically. Absence from an upstream
+snapshot alone does not make a person inactive.
+
+### JumpCloud software review (optional, admin only)
+
+Verify the organization, then use **Integrations → Edit → Software review**. The three
+options are disabled by default. **Software → JumpCloud review** opens the first enabled
+report. Each view fetches fresh data using GET requests. Results are not written to the
+database, and no employee usage or account endpoints are called.
+
+| Setting | What the report shows |
+|---|---|
+| `software_inventory` | Observed macOS, Windows and Linux software plus managed application status. Supply `software_titles` as a list of 1–50 exact titles or macOS bundle IDs. The UI accepts one per line. Case and repeated spaces are ignored. |
+| `saas_discovery` | Applications, approval status, discovery sources and matching JumpCloud owners. Approval is not a billing status. |
+| `saas_finance` | Contract summaries, renewal windows and plan comparisons. Requires SaaS discovery. |
+
+The inventory reads organization-wide lists and filters them in memory. A partial source is
+marked; absence is not proof of uninstallation. A managed deployment is not a paid seat.
+The per-report limit is `fleet_request_limit` (default 100, includes retries, excludes the
+organization check). The report requires access to the appropriate System Insights, software
+management and/or SaaS read endpoints. A small limit may prevent large reports completing.
+
+Annual contract costs, estimates and potential savings are separate totals by currency.
+Contracts without a currency do not enter those totals. Summary IDs are contract IDs, not
+application IDs. From **SaaS applications → Review plans**, monthly seat prices are shown
+separately from the annual contract value. Unassigned seat estimates are not guaranteed savings.
+Same-title local licenses are candidates only. Open their linked invoice records to verify
+amounts manually; no PDFs are parsed, no records are automatically linked, and no prices change.
+
+Admin API: GET `/api/v1/integrations/{id}/software?section=installed` (also `applications` or
+`contracts`), or GET `/api/v1/integrations/{id}/software/applications/{application_id}` for plans.
+Settings updates replace the whole settings object. Do not send masked values back as credentials.
+
 ## API authentication
 
 Log in to get a session cookie, or use a static API token (create one under Admin → API
@@ -344,7 +503,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.3.0
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.4
 ```
 
 ## Backups (SQLite)

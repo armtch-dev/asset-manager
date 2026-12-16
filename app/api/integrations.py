@@ -1,7 +1,8 @@
 """Integrations API. The router is wired into ``app/api/__init__.py`` by the
 orchestrator in a later step (mounted under ``/integrations``)."""
 
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, Query, Response
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import AdminActor, CurrentActor, DbSession
 from app.errors import problem
@@ -14,6 +15,9 @@ from app.schemas.integrations import (
     SyncTriggered,
 )
 from app.services import integrations as service
+from app.services import jumpcloud_register as register
+from app.services import register_decisions as decisions
+from app.services import software_review
 from app.services import sync as sync_service
 
 router = APIRouter()
@@ -55,6 +59,90 @@ def delete_integration(integration_id: int, db: DbSession, actor: AdminActor) ->
     service.delete_integration(db, integration_id, actor)
 
 
+@router.post("/{integration_id}/verify-organization", response_model=IntegrationRead)
+def verify_organization(integration_id: int, db: DbSession, actor: AdminActor) -> IntegrationRead:
+    return service.to_read(service.verify_jumpcloud_org(db, integration_id, actor))
+
+
+@router.get("/{integration_id}/software")
+def review_software(
+    integration_id: int, db: DbSession, actor: AdminActor, response: Response,
+    section: software_review.Section | None = None,
+) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return software_review.report(db, integration_id, section)
+
+
+@router.get("/{integration_id}/software/applications/{application_id}")
+def review_plans(
+    integration_id: int, application_id: str, db: DbSession, actor: AdminActor, response: Response,
+) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return software_review.report(db, integration_id, "applications", application_id=application_id)
+
+
+@router.get("/{integration_id}/register/capabilities")
+def register_capabilities(
+    integration_id: int, db: DbSession, actor: AdminActor, response: Response,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return register.capabilities(db, integration_id)
+
+
+@router.get("/{integration_id}/register")
+def compare_register(
+    integration_id: int, db: DbSession, actor: AdminActor, response: Response,
+    kind: register.Kind = "devices",
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return register.compare(db, integration_id, kind)
+
+
+@router.get("/{integration_id}/register/export.csv")
+def export_register(
+    integration_id: int, db: DbSession, actor: AdminActor, kind: register.Kind = "devices",
+) -> StreamingResponse:
+    report = register.compare(db, integration_id, kind)
+    return StreamingResponse(register.export(report), media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="jumpcloud-{kind}.csv"',
+        "Cache-Control": "no-store",
+    })
+
+
+@router.get("/{integration_id}/register/{kind}/{record_id}/review")
+def review_register_record(
+    integration_id: int, kind: register.Kind, record_id: str, db: DbSession,
+    actor: AdminActor, response: Response,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return decisions.review(db, integration_id, kind, record_id, actor)
+
+
+@router.post("/{integration_id}/register/{kind}/{record_id}/decisions")
+def decide_register_record(
+    integration_id: int, kind: register.Kind, record_id: str, db: DbSession,
+    actor: AdminActor, payload: decisions.Decision,
+) -> dict:
+    return decisions.decide(db, integration_id, kind, record_id, actor, payload)
+
+
+@router.get("/{integration_id}/register/{kind}/{record_id}/history")
+def register_history(
+    integration_id: int, kind: register.Kind, record_id: str, db: DbSession,
+    actor: AdminActor, response: Response,
+) -> list[dict]:
+    response.headers["Cache-Control"] = "no-store"
+    return register.history(db, integration_id, kind, record_id)
+
+
+@router.get("/{integration_id}/register/systems/{system_id}")
+def register_summary(
+    integration_id: int, system_id: str, db: DbSession, actor: AdminActor, response: Response,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return register.summary(db, integration_id, system_id)
+
+
 @router.post("/{integration_id}/sync", response_model=SyncTriggered, status_code=202)
 def trigger_sync(
     integration_id: int,
@@ -79,8 +167,12 @@ def list_runs(
     per_page: int = Query(50, ge=1, le=200),
 ) -> Page[SyncRunRead]:
     items, total = service.list_runs(db, integration_id, page=page, per_page=per_page)
+    rows = [SyncRunRead.model_validate(run) for run in items]
+    if actor.role != "admin":
+        for row in rows:
+            row.log = ""
     return Page(
-        items=[SyncRunRead.model_validate(run) for run in items],
+        items=rows,
         page=page,
         per_page=per_page,
         total=total,

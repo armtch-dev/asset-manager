@@ -1,18 +1,9 @@
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from app.api import integrations as integrations_api
 from app.integrations import CONNECTORS
 from app.integrations.base import ExternalDevice, ExternalUser
-from app.main import app
 from app.services import sync as sync_service
-
-# The integrations router is wired into the app by the orchestrator in a later
-# phase; mount it here so the API is exercisable in tests.
-if not any(getattr(route, "path", "").startswith("/api/v1/integrations") for route in app.routes):
-    app.include_router(
-        integrations_api.router, prefix="/api/v1/integrations", tags=["integrations"]
-    )
 
 API_KEY = "supersecretapikey123"
 

@@ -1,0 +1,61 @@
+{% if not partial %}
+{% extends "base.html" %}
+{% from "partials/_macros.html" import icon, list_back %}
+{% block title %}Equipment recovery · Asset Manager{% endblock %}
+{% block page_title %}
+<span class="flex items-center gap-2">
+  <a href="/people" {{ list_back() }} class="text-zinc-600 dark:text-zinc-400" aria-label="Back to people">{{ icon('arrow-left', 'h-4 w-4') }}</a>
+  Equipment recovery
+</span>
+{% endblock %}
+{% endif %}
+
+{% block content %}
+{% from "partials/_macros.html" import pagination %}
+<div id="recovery-table" hx-history="false" class="card overflow-hidden busy-dim">
+  {% if holders %}
+  <div role="region" tabindex="0" aria-labelledby="recovery-caption" class="overflow-x-auto focus-visible:-outline-offset-2">
+    <table class="w-full min-w-max text-sm">
+      <caption id="recovery-caption" class="sr-only">Equipment assigned to inactive people</caption>
+      <thead>
+        <tr class="border-b border-zinc-200 dark:border-zinc-800">
+          <th scope="col" class="th">Inactive holder</th>
+          <th scope="col" class="th">Assets</th>
+          <th scope="col" class="th">Equipment</th>
+          <th scope="col" class="th">Last contact</th>
+        </tr>
+      </thead>
+      {% for holder in holders %}
+      <tbody class="border-b border-zinc-200 dark:border-zinc-800">
+        {% for asset in holder.assets %}
+        <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+          {% if loop.first %}
+          <th scope="rowgroup" rowspan="{{ holder.asset_count }}" class="td text-left align-top font-normal">
+            <a href="/people/{{ holder.person_id }}" class="font-medium text-brand-600 hover:underline dark:text-brand-300">{{ holder.full_name }}</a>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ holder.email }}</p>
+          </th>
+          <td rowspan="{{ holder.asset_count }}" class="td align-top tabular-nums">{{ holder.asset_count }}</td>
+          {% endif %}
+          <td class="td">
+            <a href="/assets/{{ asset.asset_id }}" class="text-brand-600 hover:underline dark:text-brand-300"><span class="font-mono text-xs">{{ asset.asset_tag }}</span> {{ asset.name }}</a>
+          </td>
+          <td class="td text-zinc-600 dark:text-zinc-400">
+            {% if asset.last_contact_at %}
+            <time datetime="{{ asset.last_contact_at.isoformat() }}">{{ asset.last_contact_at | timeago }}</time>
+            {% else %}Unknown{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+  {{ pagination(page, per_page, total, '/people/recovery', '', 'recovery-table', sync='#recovery-table', indicator='#recovery-table') }}
+  {% else %}
+  <p class="px-5 py-8 text-center text-sm text-zinc-600 dark:text-zinc-400">
+    {% if total %}<a href="/people/recovery" class="hover:underline">Back to the first page</a>
+    {% else %}No inactive people have outstanding equipment.{% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endblock %}

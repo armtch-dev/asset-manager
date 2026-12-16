@@ -1,0 +1,25 @@
+{% from "partials/_modal.html" import modal %}
+{% call modal('Register access' if capabilities is defined else 'JumpCloud history' if events is defined else 'JumpCloud device record') %}
+<div class="space-y-3 p-5 text-sm">
+  {% if capabilities is defined %}
+  <dl>{% for kind, status in capabilities.items() %}
+    <div class="flex justify-between gap-3 py-2"><dt>{{ kind | capitalize }}</dt><dd>{{ status | capitalize }}</dd></div>
+  {% endfor %}</dl>
+  {% elif events is defined %}
+  <ul class="divide-y divide-zinc-200 dark:divide-zinc-800">
+    {% for event in events %}
+    <li class="py-2">{{ event.eventType.removeprefix('ASSET_HISTORY_EVENT_TYPE_') | humanize }}
+      <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ event.occurredAt }} · {{ event.actionSource.removeprefix('ACTION_SOURCE_') | humanize }}</p>
+    </li>
+    {% else %}<li>No upstream events recorded.</li>{% endfor %}
+  </ul>
+  {% else %}
+    <p>Register ID: {{ summary.id }}</p>
+    {% if summary.status %}<p>Status: {{ summary.status }}</p>{% endif %}
+    {% if summary.ownership %}<p>Ownership: {{ summary.ownership }}</p>{% endif %}
+    <p>Connected accessories: {{ summary.accessories }}</p>
+    {% for key, value in summary.evidence.items() %}<p>{{ key | humanize }}: {{ value }}</p>{% endfor %}
+    {% for issue in summary.issues %}<p class="text-amber-700 dark:text-amber-300">{{ issue }}</p>{% endfor %}
+  {% endif %}
+</div>
+{% endcall %}

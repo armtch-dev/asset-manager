@@ -1,0 +1,201 @@
+"""Exercise the preview through the API and web routes without a live tenant."""
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.integrations import CONNECTORS, encrypt_settings
+from app.models import Asset, Category, Integration, SourceLink, SyncRun
+
+ORG = "0123456789abcdef01234567"
+ROOT = "/api/v2/assets/"
+
+
+def page(*items):
+    return {"totalCount": len(items), "results": list(items)}
+
+
+def record(key, system=None, **values):
+    row = {"id": key, "fields": {k: {"editable": False, "value": v} for k, v in values.items()}}
+    if system:
+        row["jcSystemId"] = system
+    return row
+
+
+@pytest.fixture
+def preview(db, monkeypatch):
+    feed = Integration(name="Register", provider="jumpcloud", enabled=False,
+                       settings_encrypted=encrypt_settings({"api_key": "private", "org_id": ORG,
+                                                            "assets_preview": True}))
+    db.add(feed)
+    db.add(Asset(name="Local", asset_tag="AT-001", category_id=db.scalar(select(Category.id)),
+                 serial_number="SER-1", source="jumpcloud", external_id="sys1"))
+    db.commit()
+    fields = ["Name", "Serial Number", "Owner", "Location", "Purchase Cost", "Parent", "City",
+              "Date Deployed", "Warranty Expiry Date"]
+    routes = {
+        "field-configurations": page(*[
+            {"id": str(i), "label": label, "scope": "Common", "default": True, "mandatory": False}
+            for i, label in enumerate(fields)
+        ]),
+        "devices": page(record("one", "sys1", Name="Laptop"), record("two", Name="=SUM(1)")),
+    }
+    calls = []
+
+    def handler(request):
+        assert request.method == "GET" and request.headers["x-org-id"] == ORG
+        calls.append(request.url.path)
+        if request.url.path == f"/api/organizations/{ORG}":
+            return httpx.Response(200, json={"_id": ORG})
+        payload = routes[request.url.path.removeprefix(ROOT)]
+        return httpx.Response(payload) if isinstance(payload, int) else httpx.Response(200, json=payload)
+
+    with httpx.Client(base_url="https://jc.test", transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(CONNECTORS["jumpcloud"], "client", client)
+        yield f"/integrations/{feed.id}/register", routes, calls
+
+
+def test_preview_html_api_export_and_repeat_do_not_change_inventory(db, preview, admin_client):
+    path, _, calls = preview
+    for _ in range(2):
+        result = admin_client.get("/api/v1" + path)
+        assert result.status_code == 200, result.text
+        assert result.json()["counts"] == {"linked": 1, "register_only": 1}
+        assert "private" not in result.text and result.headers["cache-control"] == "no-store"
+    html = admin_client.get(path)
+    assert html.status_code == 200 and "AT-001" in html.text and "Register only" in html.text
+    csv = admin_client.get("/api/v1" + path + "/export.csv")
+    assert "'=SUM(1)" in csv.text and "AT-001" in csv.text
+    assert len(calls) == 12
+    db.expire_all()
+    assert db.scalars(select(Asset)).one().name == "Local"
+    assert db.scalar(select(SourceLink)) is None and db.scalar(select(SyncRun)) is None
+
+
+def test_disabled_and_viewer_requests_never_reach_provider(db, preview, viewer_client, admin_client):
+    path, _, calls = preview
+    for suffix in ("", "/systems/sys1", "/devices/one/history", "/export.csv"):
+        assert viewer_client.get("/api/v1" + path + suffix).status_code == 403
+    feed = db.scalar(select(Integration))
+    feed.settings_encrypted = encrypt_settings({"api_key": "private", "org_id": ORG})
+    db.commit()
+    assert admin_client.get("/api/v1" + path).status_code == 409
+    assert not calls
+
+
+def test_web_opt_in_preserves_masked_key(db, preview, admin_client):
+    path, _, calls = preview
+    edit = path.removesuffix("register") + "edit"
+    form = admin_client.get(edit)
+    assert "assets_preview" in form.text and "private" not in form.text
+    assert admin_client.post(edit, data={"preview_control": "1"}).status_code == 200
+    assert admin_client.get("/api/v1" + path).status_code == 409
+    assert admin_client.post(edit, data={"preview_control": "1", "assets_preview": "on"}).is_success
+    assert admin_client.get("/api/v1" + path).status_code == 200
+    assert len(calls) == 3
+
+
+def test_scoped_links_exclude_foreign_legacy_ids_and_preserve_conflicts(db, preview, admin_client):
+    path, routes, _ = preview
+    feed_id = db.scalar(select(Integration.id))
+    first = db.scalar(select(Asset))
+    other = Asset(name="Other", asset_tag="B", category_id=first.category_id)
+    db.add(other)
+    db.flush()
+    system = SourceLink(integration_id=feed_id, organization_id="f" * 24, resource_kind="system",
+                        external_id="sys1", asset_id=first.id)
+    db.add(system)
+    db.commit()
+    response = admin_client.get("/api/v1" + path)
+    assert response.json()["counts"] == {"register_only": 2}
+    assert "AT-001" not in response.text
+    system.organization_id = ORG
+    db.add(SourceLink(integration_id=feed_id, organization_id=ORG, resource_kind="device",
+                      external_id="one", asset_id=other.id))
+    db.commit()
+    routes["locations"] = page(record("loc", Name="Office"))
+    assert admin_client.get("/api/v1" + path + "?kind=locations").status_code == 200
+    result = admin_client.get("/api/v1" + path).json()
+    assert result["counts"] == {"review": 1, "register_only": 1, "system_only": 1}
+    assert result["rows"][0]["asset_id"] is None
+    assert result["rows"][-1]["tag"] == "AT-001"
+
+
+def test_duplicate_field_labels_block_comparison_and_empty_register_is_distinct(preview, admin_client):
+    path, routes, _ = preview
+    configs = routes["field-configurations"]
+    routes["field-configurations"] = page(*configs["results"], {
+        **configs["results"][0], "id": "conflict", "scope": "Device",
+    })
+    assert admin_client.get("/api/v1" + path).status_code == 409
+    routes["field-configurations"] = configs
+    routes["devices"] = page()
+    assert admin_client.get("/api/v1" + path).json()["counts"] == {"system_only": 1}
+
+
+def test_module_checks_are_independent(preview, admin_client):
+    path, routes, _ = preview
+    routes.update(devices=page(record("one")), accessories=403, locations=page())
+    response = admin_client.get("/api/v1" + path + "/capabilities")
+    assert response.json() == {"devices": "available", "accessories": "inaccessible",
+                               "locations": "empty"}
+    assert "Inaccessible" in admin_client.get(path + "/capabilities").text
+    routes["devices"] = {"results": [], "totalCount": 50}
+    routes["locations"] = 404
+    result = admin_client.get("/api/v1" + path + "/capabilities").json()
+    assert result["devices"] == "incomplete" and result["locations"] == "unsupported"
+
+
+def test_conflicts_and_typed_values(preview, admin_client):
+    path, routes, _ = preview
+    routes["devices"] = page(record("one", "sys1", **{
+        "Owner": {"id": "abc", "name": "Staff"}, "Serial Number": "SER-2",
+        "Purchase Cost": {"amount": 0, "currency": "CAD"},
+        "Date Deployed": "2026-03-02T23:00:00-05:00", "Warranty Expiry Date": "2027-02-28",
+    }), record("two", **{"Serial Number": "SER-2"}))
+    result = admin_client.get("/api/v1" + path).json()
+    assert result["counts"] == {"review": 2}
+    row = result["rows"][0]
+    assert "Unresolved owner" in row["issues"] and "Duplicate serial" in row["issues"]
+    assert row["evidence"]["cost"] == "0" and row["evidence"]["deployed_date"] == "2026-03-02"
+    assert "purchase_date" not in row["evidence"]
+
+
+def test_locations_and_accessories_are_not_systems(preview, admin_client):
+    path, routes, _ = preview
+    def parent(key):
+        return {"id": key, "type": "location", "name": key}
+    routes["locations"] = page(record("a", Parent=parent("b")), record("b", Parent=parent("a")))
+    routes["accessories"] = page(record("dock", Name="Adapter"))
+    locations = admin_client.get("/api/v1" + path + "?kind=locations").json()
+    assert all("Location cycle" in row["issues"] for row in locations["rows"])
+    accessories = admin_client.get("/api/v1" + path + "?kind=accessories").json()
+    assert accessories["counts"] == {"register_only": 1}
+
+
+@pytest.mark.parametrize("failure,status", [(403, 403), (404, 404), ({}, 502)])
+def test_failed_register_is_not_an_empty_comparison(preview, admin_client, failure, status):
+    path, routes, _ = preview
+    routes["devices"] = failure
+    response = admin_client.get("/api/v1" + path)
+    assert response.status_code == status and "system_only" not in response.text
+
+
+def test_history_and_targeted_preview_do_not_reconcile(db, preview, admin_client):
+    path, routes, calls = preview
+    routes["devices/one/history"] = page({
+        "eventType": "ASSET_HISTORY_EVENT_TYPE_NOTE", "occurredAt": "2026-01-01T00:00:00Z",
+        "actor": {"type": "ACTOR_TYPE_SYSTEM", "name": "private"}, "note": "private",
+        "actionSource": "ACTION_SOURCE_SYSTEM",
+    })
+    routes["devices/jc-system/sys1"] = {"id": "one", "connectedAccessoryCount": 0,
+                                         "warrantyExpiredDate": "2027-10-12"}
+    for prefix in ["", "/api/v1"]:
+        history = admin_client.get(prefix + path + "/devices/one/history")
+        assert history.status_code == 200 and "private" not in history.text
+        detail = admin_client.get(prefix + path + "/systems/sys1")
+        assert detail.status_code == 200 and "2027-10-12" in detail.text
+    assert ROOT + "devices" not in calls
+    db.expire_all()
+    asset = db.scalars(select(Asset)).one()
+    assert not asset.custom_fields and asset.warranty_expires is None
