@@ -71,7 +71,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas.common import Email
-from app.services import fleet
+from app.services import fleet, identity
 from app.services.assets import (
     SHARED_DEVICE,
     UNASSIGNABLE_STATUSES,
@@ -257,6 +257,8 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
             for module, prefix in (("insights", "/api/v2/systeminsights/"),
                                    ("apple_mdm", APPLE_MDMS_PATH), ("bindings", "/api/v2/systems/")):
                 partial = any(path.startswith(prefix) for path in unavailable)
+                if module == "insights" and getattr(connector, "invalid_storage", None):
+                    partial = True
                 summary["modules"][module] = "partial" if partial else "complete"
         if provider == "jumpcloud":
             # Take the writer lock only after network reads. SQLite ignores FOR UPDATE.
@@ -278,9 +280,13 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         seen = {device.external_id for device in devices}
         if provider == "jumpcloud":
             _check_device_coverage(assets, seen)
+            identity.reconcile(db, integration, devices, assets, connector, _SYSTEM_ACTOR, lines)
         for user in users:
             _upsert_person(db, provider, user, run, lines, people)
         for device in devices:
+            if device.external_id in assets.historical or device.external_id in assets.blocked_ids:
+                run.skipped_count += 1
+                continue
             _upsert_asset(db, provider, device, run, lines, assets, unavailable,
                           observations=observations)
         # Bindings run after every upsert so both maps are complete: a device
@@ -497,6 +503,10 @@ class _AssetMaps:
     def __init__(self, db: Session, provider: str, devices=()) -> None:
         self.by_external_id: dict[str, Asset] = {}
         self.blocked_ids: set[str] = set()
+        self.historical: set[str] = set()
+        self.approved_primary: set[str] = set()
+        self.separate: set[str] = set()
+        self.uuid_owners: dict[str, set[int]] = {}
         self.reserved_serials: set[str] = set()
         self.by_uuid: dict[str, Asset] = {}
         self.ambiguous_uuids: set[str] = set()
@@ -524,6 +534,7 @@ class _AssetMaps:
                         self.reserved_serials.add(key)
                     self.by_serial[key] = asset
                 if asset.computer_detail and (uuid := _hardware_uuid(asset.computer_detail.raw)):
+                    self.uuid_owners.setdefault(uuid, set()).add(asset.id)
                     if uuid in self.by_uuid:
                         self.ambiguous_uuids.add(uuid)
                     self.by_uuid[uuid] = asset
@@ -578,7 +589,9 @@ def _upsert_asset(
         reasons = []
         if key and reported and key != reported.lower():
             reasons.append("Systems and System Insights serials disagree")
-        if key in maps.snapshot_serials:
+        primary = device.external_id in maps.approved_primary
+        separate = device.external_id in maps.separate
+        if key in maps.snapshot_serials and not primary:
             reasons.append("duplicate serial in JumpCloud")
         if key in maps.reserved_serials:
             reasons.append("serial reserved by multiple local records or another provider")
@@ -586,13 +599,13 @@ def _upsert_asset(
             reasons.append(f"serial belongs to asset {owner.asset_tag}")
         if key and old_serial and key != old_serial:
             reasons.append("serial differs from saved asset")
-        if uuid in maps.snapshot_uuids:
+        if uuid in maps.snapshot_uuids and not (primary or separate):
             reasons.append("duplicate hardware UUID in JumpCloud")
-        if uuid in maps.ambiguous_uuids:
+        if uuid in maps.ambiguous_uuids and not separate:
             reasons.append("duplicate hardware UUID in local inventory")
         if uuid and old_uuid and uuid != old_uuid:
             reasons.append("hardware UUID differs from saved asset")
-        if uuid in maps.by_uuid and maps.by_uuid[uuid] is not candidate:
+        if uuid in maps.by_uuid and maps.by_uuid[uuid] is not candidate and not separate:
             reasons.append(f"hardware UUID belongs to asset {maps.by_uuid[uuid].asset_tag}")
         if reasons:
             maps.blocked_ids.add(device.external_id)
@@ -742,7 +755,8 @@ def _sync_assignment(
         )
         return
     if provider == "jumpcloud":
-        if device.external_id in assets.blocked_ids:
+        if (device.external_id in assets.blocked_ids or device.external_id in assets.approved_primary
+                or device.external_id in assets.separate or device.external_id in assets.historical):
             return
         primary = (device.raw.get("primarySystemUser") or {}).get("id")
         if primary != device.assigned_user_external_id:

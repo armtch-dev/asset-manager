@@ -111,6 +111,22 @@ def test_discard_incomplete_or_repeating_disk_pages(feed, monkeypatch, failure):
     assert next(connector.fetch_devices({})).storage_gb == 1
     assert connector.unavailable == set()
 
+def test_bad_disk_does_not_stop_later_pages_or_poison_next_run(feed, monkeypatch):
+    connector, routes, calls, _ = feed
+    monkeypatch.setattr(jumpcloud, "PAGE_SIZE", 1)
+    routes[DISK_INFO_PATH, 0] = [{**DISK, "disk_size": "0"}]
+    routes[DISK_INFO_PATH, 1] = [DISK]
+    routes[DISK_INFO_PATH, 2] = [{**DISK, "system_id": "b", "disk_size": str(256 << 30)}]
+    routes[DISK_INFO_PATH, 3] = []
+    assert [d.storage_gb for d in connector.fetch_devices({})] == [None, 256]
+    assert (DISK_INFO_PATH, 3) in calls and connector.invalid_storage == {"a"}
+    assert DISK_INFO_PATH not in connector.unavailable
+    assert len(connector.pop_warnings()) == 1
+    routes[DISK_INFO_PATH, 0] = [{**DISK, "disk_size": "12884901888"}]
+    assert [d.storage_gb for d in connector.fetch_devices({})] == [13, 256]
+    assert not connector.invalid_storage
+
+
 @pytest.mark.parametrize("failure", [httpx.Response(404), [EDGE], [{}], {"results": []}])
 def test_incomplete_binding_is_not_unique_and_does_not_hide_next_device(feed, monkeypatch, failure):
     connector, routes, _, _ = feed

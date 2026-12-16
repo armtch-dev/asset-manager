@@ -328,6 +328,7 @@ class JumpCloudConnector:
         self.fleet_next = 0
         self.share_storage = False
         self.storage_samples: dict[str, dict] = {}
+        self.invalid_storage: set[str] = set()
 
     def _count_fleet_request(self) -> None:
         if self._fleet_limit is not None and self.fleet_requests >= self._fleet_limit:
@@ -439,8 +440,6 @@ class JumpCloudConnector:
                             invalid = "invalid system ID"
                             raise ValueError
                         invalid = f"invalid row for system {row['system_id']}"
-                        if path == DISK_INFO_PATH:
-                            invalid = f"invalid disk capacity for system {row['system_id']}"
                         consume(row)
                 skip += len(page)
                 if len(page) < PAGE_SIZE:
@@ -497,7 +496,8 @@ class JumpCloudConnector:
                     return {}
             rows.extend(devices)
         matched = jumpcloud_apple.match_devices(
-            systems, rows, self.last_warnings, report_unpaired=enabled
+            systems, rows, self.last_warnings, report_unpaired=enabled,
+            states=self.mdm_states if enabled else None,
         )
         if enabled:
             for system_id, device in matched.items():
@@ -520,28 +520,37 @@ class JumpCloudConnector:
             info[row["system_id"]] = row
 
         self.storage_samples = {}
+        self.invalid_storage.clear()
         disk_bytes: dict[str, float] = {}
         seen_disks: set[tuple[str, str]] = set()
 
         def collect_disk(row: dict) -> None:
             system_id = row["system_id"]
+            if system_id in self.invalid_storage:
+                return
+            if str(row.get("type") or "").strip().lower() in ("removable", "removable disk", "cd-rom"):
+                return
+            value = row.get("disk_size")
+            if isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value):
+                value = int(value)
+            if type(value) is not int or not 0 < value < 2**63:
+                # Discard this system's entire aggregate, not other systems or later pages.
+                self.invalid_storage.add(system_id)
+                disk_bytes.pop(system_id, None)
+                self.last_warnings.append(
+                    f"{DISK_INFO_PATH}: invalid disk capacity for system {system_id}; "
+                    "storage not refreshed."
+                )
+                return
             if self.share_storage and settings.get("fleet_hardware"):
                 self._sample_storage("disk_info", row)
-            if str(row.get("type") or "").lower() == "removable":
-                return
             disk_id = row.get("id")
             if disk_id is not None:
                 key = (system_id, str(disk_id))
                 if key in seen_disks:
                     return
                 seen_disks.add(key)
-            try:
-                size = float(row.get("disk_size"))
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError("Invalid disk capacity") from exc
-            if not 0 < size < float("inf"):
-                raise ValueError("Invalid disk capacity")
-            disk_bytes[system_id] = disk_bytes.get(system_id, 0.0) + size
+            disk_bytes[system_id] = disk_bytes.get(system_id, 0.0) + value
 
         # osquery's disk_info table is Windows-centric and returns no rows for
         # macOS, so Macs would sync with empty storage. APFS Macs do report
@@ -670,6 +679,7 @@ class JumpCloudConnector:
         self.multi_user = {}
         self.info = []
         self.unavailable = set()
+        self.mdm_states: dict[str, str] = {}
         self.apple_facts: dict[str, dict] = {}
         self.apple_expiry: dict[str, str] = {}
         systems = list(self._paginate(settings, "/api/systems"))
@@ -683,7 +693,7 @@ class JumpCloudConnector:
             if _is_agentless_mac(item):
                 mdm_only_macs += 1
             mdm_device = mdm_devices.get(system_id)
-            yield _map_device(
+            device = _map_device(
                 item,
                 info=info.get(system_id),
                 insight_disk_bytes=disk_bytes.get(system_id),
@@ -691,6 +701,9 @@ class JumpCloudConnector:
                 mdm_device=mdm_device,
                 assigned_user_external_id=bindings.get(system_id),
             )
+            if system_id in self.invalid_storage:
+                device.storage_gb = None  # Don't replace a known disk total with a fallback.
+            yield device
         if mdm_only_macs:
             self.info.append(
                 f"{mdm_only_macs} device(s) are MDM-only (no JumpCloud agent) — "

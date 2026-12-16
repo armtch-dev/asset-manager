@@ -14,6 +14,9 @@
       <span class="whitespace-nowrap">Assignments: {{ run.summary.assignments }},</span>
       <span class="whitespace-nowrap">Warnings: {{ run.summary.warnings }}</span>
     </p>
+    {% if user.role == 'admin' and run.summary.warnings and run.integration and run.integration.provider == 'jumpcloud' %}
+    <a href="/integrations/{{ run.integration.id }}/conflicts" class="mt-1 block text-xs font-medium text-brand-600 underline dark:text-brand-300">Review identity conflicts</a>
+    {% endif %}
     {% if run.summary.quality == 'partial' and run.summary.modules %}
     {% for key, label in [('insights', 'System Insights'), ('apple_mdm', 'Apple MDM'), ('bindings', 'User bindings')] %}
     {% if run.summary.modules.get(key) == 'partial' %}

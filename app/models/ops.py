@@ -104,6 +104,29 @@ class RegisterDecision(TimestampMixin, Base):
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     target_id: Mapped[int | None] = mapped_column(Integer)  # Audit reference, not a live link.
 
+
+class IdentityConflict(TimestampMixin, Base):
+    __tablename__ = "identity_conflict"
+    __table_args__ = (
+        UniqueConstraint("integration_id", "group_key", name="uq_identity_conflict_group"),
+        CheckConstraint(
+            "state IN ('open', 'primary', 'separate', 'closed')",
+            name="ck_identity_conflict_state",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integration.id", ondelete="CASCADE"))
+    group_key: Mapped[str] = mapped_column(String(64))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    candidates: Mapped[list[dict]] = mapped_column(JSON)
+    reasons: Mapped[list[str]] = mapped_column(JSON)
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("asset.id"))
+    state: Mapped[str] = mapped_column(String(20), default="open", server_default="open")
+    primary_id: Mapped[str | None] = mapped_column(String(100))
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+
+
 class SyncRun(Base):
     __tablename__ = "sync_run"
     __table_args__ = (

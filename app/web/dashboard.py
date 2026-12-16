@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from app.models import Category
-from app.services import lookups
+from app.services import identity, lookups
 from app.services.audit import entity_labels
 from app.services.stats import dashboard_stats
 from app.web import templates
@@ -14,6 +14,7 @@ router = APIRouter()
 @router.get("/")
 def dashboard(request: Request, db: DbSession, user: WebUser) -> Response:
     stats = dashboard_stats(db)
+    feed, count = identity.dashboard(db) if user.role == "admin" else (None, 0)
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -21,6 +22,8 @@ def dashboard(request: Request, db: DbSession, user: WebUser) -> Response:
             "user": user,
             "active_nav": "dashboard",
             "stats": stats,
+            "identity_feed": feed,
+            "identity_count": count,
             # stats["assets_by_category"] carries names only; the category rows
             # link to /assets?category_id=N, so map name -> id here. Category
             # names are unique (lookups enforces it), so the mapping is exact.

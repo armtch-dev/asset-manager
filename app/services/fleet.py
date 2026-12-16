@@ -41,7 +41,9 @@ def collect(connector, settings, summary, checked, now):
             "apple_expiry": getattr(connector, "apple_expiry", {}),
             "last_checked_at": utcnow().isoformat() if checked else getattr(connector, "last_fleet_check", None),
             "next_source": connector.fleet_next,
-            "partial": checked and any(p.startswith("/api/v2/systeminsights/") for p in connector.unavailable),
+            "partial": checked and (bool(connector.invalid_storage) or any(
+                p.startswith("/api/v2/systeminsights/") for p in connector.unavailable
+            )),
         }
     return {"connector": connector, "settings": settings, "readings": readings,
             "checked": checked, "now": now}
@@ -84,7 +86,8 @@ def merge(detail: ComputerDetail, system_id, connector, settings, readings, chec
                 result[group] = prior
             continue
         facts = readings.get(system_id, {}).get(group)
-        if paths & connector.unavailable and not facts:
+        invalid_disk = group == "storage" and system_id in connector.invalid_storage
+        if invalid_disk or (paths & connector.unavailable and not facts):
             result[group] = {**(prior or {}), "state": "unavailable"}
         elif facts:
             result[group] = _observation(facts, prior, now)

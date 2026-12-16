@@ -17,7 +17,7 @@ def _key(value: object) -> str:
 
 
 def match_devices(systems: list[dict], devices: list[dict], warnings: list[str], *,
-                  report_unpaired: bool) -> dict[str, dict]:
+                  report_unpaired: bool, states: dict[str, str] | None = None) -> dict[str, dict]:
     """Require consistent, one-to-one evidence across all MDM configurations."""
     if not devices:
         return {}
@@ -61,6 +61,12 @@ def match_devices(systems: list[dict], devices: list[dict], warnings: list[str],
             paired[ids[0]] = devices[i]
         else:
             ambiguous.extend(ids)
+    if states is not None:
+        states.update(dict.fromkeys(ambiguous, "ambiguous"))
+        for system_id, device in paired.items():
+            enrolled = device.get("enrolled")
+            if isinstance(enrolled, bool):
+                states[system_id] = "enrolled" if enrolled else "not enrolled"
     if ambiguous:
         warnings.append(f"Apple MDM: {len(ambiguous)} ambiguous or conflicting system matches "
                         f"skipped. System IDs: {', '.join(ambiguous)}")

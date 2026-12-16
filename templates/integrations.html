@@ -53,8 +53,11 @@
       </div>
     </div>
     {% if user.role == 'admin' %}
-    {% if integration.id == software_feed or integration.id in previews %}
+    {% if integration.provider == 'jumpcloud' or integration.id == software_feed or integration.id in previews %}
     <div class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">
+      {% if integration.provider == 'jumpcloud' %}
+      <a class="btn-secondary mt-3" href="/integrations/{{ integration.id }}/conflicts">Review identity conflicts</a>
+      {% endif %}
       {% if integration.id == software_feed %}
       <a class="btn-secondary mt-3" href="/integrations/{{ integration.id }}/software">Review software</a>
       {% endif %}

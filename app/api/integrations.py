@@ -14,10 +14,10 @@ from app.schemas.integrations import (
     SyncRunRead,
     SyncTriggered,
 )
+from app.services import identity, software_review
 from app.services import integrations as service
 from app.services import jumpcloud_register as register
 from app.services import register_decisions as decisions
-from app.services import software_review
 from app.services import sync as sync_service
 
 router = APIRouter()
@@ -57,6 +57,18 @@ def update_integration(
 @router.delete("/{integration_id}", status_code=204)
 def delete_integration(integration_id: int, db: DbSession, actor: AdminActor) -> None:
     service.delete_integration(db, integration_id, actor)
+
+
+@router.get("/{integration_id}/conflicts")
+def identity_conflicts(integration_id: int, db: DbSession, actor: AdminActor, response: Response) -> list[dict]:
+    response.headers["Cache-Control"] = "private, no-store"
+    return identity.list_groups(db, integration_id, actor)
+
+
+@router.post("/{integration_id}/conflicts/{conflict_id}")
+def resolve_identity(integration_id: int, conflict_id: int, payload: identity.Resolution,
+                     db: DbSession, actor: AdminActor) -> dict:
+    return identity.resolve(db, integration_id, conflict_id, payload, actor)
 
 
 @router.get("/{integration_id}/software")

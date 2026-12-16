@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.exceptions import HTTPException
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -8,9 +8,9 @@ from sqlalchemy.orm import selectinload
 from app.integrations import decrypt_settings
 from app.models import SyncRun
 from app.schemas.integrations import IntegrationCreate, IntegrationUpdate
+from app.services import identity, jumpcloud_scope, software_review
 from app.services import integrations as service
 from app.services import jumpcloud_register as register
-from app.services import jumpcloud_scope, software_review
 from app.services import register_decisions as decisions
 from app.services import sync as sync_service
 from app.web import templates
@@ -214,6 +214,25 @@ def integration_delete(
 ) -> Response:
     service.delete_integration(db, integration_id, actor_for(user))
     return Response(status_code=200, headers={"HX-Redirect": "/integrations"})
+
+
+@router.get("/{integration_id}/conflicts")
+def identity_conflicts(request: Request, integration_id: int, db: DbSession, user: WebAdmin) -> Response:
+    return templates.TemplateResponse(request, "identity_conflicts.html", {
+        "user": user, "active_nav": "integrations", "integration_id": integration_id,
+        "groups": identity.list_groups(db, integration_id, actor_for(user)),
+    }, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{integration_id}/conflicts/{conflict_id}")
+def resolve_identity(integration_id: int, conflict_id: int, db: DbSession, user: WebAdmin,
+                     form: ParsedForm) -> Response:
+    try:
+        payload = identity.Resolution.model_validate(dict(form))
+    except ValidationError:
+        raise HTTPException(422, "Choose a resolution and enter a reason (1–400 characters).") from None
+    identity.resolve(db, integration_id, conflict_id, payload, actor_for(user))
+    return RedirectResponse(f"/integrations/{integration_id}/conflicts#conflict-{conflict_id}", 303)
 
 
 @router.get("/{integration_id}/software")

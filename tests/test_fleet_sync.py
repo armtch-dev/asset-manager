@@ -54,6 +54,32 @@ def test_fleet_is_opt_in_and_reuses_storage_pages(db, jc, admin_client):  # noqa
     assert admin_client.get(url).json() == {}
 
 
+def test_invalid_disk_isolated_to_one_system_with_fallbacks(db, jc):  # noqa: F811
+    feed, routes, _ = jc
+    configure(db, feed, fleet_hardware=True)
+    routes[SYSTEMS] = page({"_id": "s1", "totalStorage": 128 << 30}, {"_id": "s2"})
+    path = ROOT + "disk_info"
+    routes[path] = [{"system_id": key, "id": "disk0", "disk_size": 512 << 30}
+                    for key in ("s1", "s2")]
+    assert run_sync(db, feed).status == "success"
+    previous = db.scalar(select(SyncRun))
+    previous.summary = {**previous.summary, "fleet": {**previous.summary["fleet"],
+                        "last_checked_at": (utcnow() - timedelta(days=2)).isoformat()}}
+    db.commit()
+    routes[path] = [{"system_id": "s1", "id": "disk0", "disk_size": 256 << 30},
+                    {"system_id": "s1", "id": "disk1", "disk_size": None},
+                    {"system_id": "s2", "id": "disk0", "disk_size": 1024 << 30}]
+    routes[ROOT + "mounts"] = [{"system_id": "s1", "path": "/", "blocks_size": 1, "blocks": 32 << 30}]
+    run = run_sync(db, feed)
+    assert run.summary["quality"] == "partial" and run.summary["warnings"] == 1
+    details = {a.external_id: a.computer_detail for a in db.scalars(select(Asset))}
+    assert details["s1"].storage_gb == 512
+    assert details["s1"].fleet["storage"]["state"] == "unavailable"
+    assert details["s1"].fleet["storage"]["facts"]["physical_bytes"] == 512 << 30
+    assert details["s2"].storage_gb == 1024
+    assert details["s2"].fleet["storage"]["facts"]["physical_bytes"] == 1024 << 30
+
+
 def test_denied_refresh_keeps_stale_evidence(db, jc, admin_client):  # noqa: F811
     feed, routes, _ = jc
     configure(db, feed, fleet_hardware=True)

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import soft_badge %}
+
+{% block title %}JumpCloud identity conflicts · Asset Manager{% endblock %}
+{% block page_title %}JumpCloud identity conflicts{% endblock %}
+{% block page_actions %}<a href="/integrations" class="btn-secondary">Integrations</a>{% endblock %}
+
+{% macro asset_link(record) -%}
+<a href="/assets/{{ record.asset_id }}" class="font-mono text-brand-600 underline dark:text-brand-300">{{ record.tag or 'Asset #' ~ record.asset_id }}</a>
+{%- endmacro %}
+
+{% macro decision(group, action, label) %}
+  {% set key = action ~ '-' ~ group.id %}
+  <form id="{{ key }}" method="post" action="/integrations/{{ integration_id }}/conflicts/{{ group.id }}"
+        aria-labelledby="{{ key }}-label conflict-{{ group.id }}" class="space-y-2 p-4">
+    <input type="hidden" name="token" value="{{ group.token }}">
+    {% if action == 'primary' %}
+    <p>Only the primary system will update the existing asset. The other systems stay in its history. Nothing is deleted.</p>
+    {% elif action == 'separate' %}
+    <p>Keep distinct assets for these different serial numbers. Sync will ignore only the shared UUID.</p>
+    {% endif %}
+    <label class="block font-medium" for="{{ key }}-reason">Reason (required)</label>
+    <textarea class="input" id="{{ key }}-reason" name="reason" rows="2" maxlength="400" required></textarea>
+    <button type="submit" id="{{ key }}-label" name="action" value="{{ action }}"
+            class="{{ 'btn-secondary' if action == 'reopen' else 'btn-primary' }}">{{ label }}</button>
+  </form>
+{% endmacro %}
+
+{% block content %}
+{% if user.role == 'admin' %}
+<div class="space-y-5 [overflow-wrap:anywhere]" hx-history="false" x-data>
+  {% if groups %}
+  <p class="text-sm text-zinc-600 dark:text-zinc-400">Compare the latest sync with the physical device before choosing. Reopening stops the exception but does not undo a relink. To switch back, select the previous system after reopening.</p>
+  {% endif %}
+  {% for group in groups %}
+  {% set choose_primary = group.state == 'open' and group.can_primary %}
+  <section class="card divide-y divide-zinc-200 dark:divide-zinc-800">
+    <div class="p-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="font-semibold" id="conflict-{{ group.id }}">{% if group.asset_id %}{{ asset_link(group) }}{% else %}Conflict #{{ group.id }}{% endif %}</h2>
+        {% if group.state == 'open' %}{{ soft_badge('amber', 'Open') }}
+        {% elif group.state == 'primary' %}{{ soft_badge('emerald', 'Primary selected') }}
+        {% else %}{{ soft_badge('emerald', 'Kept separate') }}{% endif %}
+      </div>
+      <ul class="mt-2 text-zinc-600 dark:text-zinc-400">
+        {% for reason in group.reasons %}<li>{{ reason }}</li>{% endfor %}
+      </ul>
+    </div>
+    <fieldset class="min-w-0">
+      <legend class="{{ 'px-4 pt-3 font-medium' if choose_primary else 'sr-only' }}">{{ 'Choose a primary system' if choose_primary else 'JumpCloud systems' }}</legend>
+      <div class="divide-y divide-zinc-100 dark:divide-zinc-800">
+        {% for candidate in group.candidates %}
+        <div class="grid gap-3 p-4 sm:grid-cols-3">
+          <div>
+            {% if choose_primary %}
+            <label class="flex cursor-pointer items-start gap-2" for="system-{{ group.id }}-{{ loop.index }}">
+              <input type="radio" id="system-{{ group.id }}-{{ loop.index }}" form="primary-{{ group.id }}"
+                     name="primary_id" value="{{ candidate.system_id }}" required class="mt-1 h-4 w-4 shrink-0">
+            {% endif %}
+            <span class="block font-medium">{{ candidate.hostname or 'Unknown hostname' }}
+              <span class="block font-mono text-xs font-normal text-zinc-600 dark:text-zinc-400">{{ candidate.system_id }}</span>
+            </span>
+            {% if choose_primary %}</label>{% endif %}
+            {% if group.state == 'primary' %}
+            <p class="mt-1 font-medium">{{ 'Primary' if candidate.system_id == group.primary_id else 'Historical' }}</p>
+            {% elif choose_primary and candidate.recommended %}
+            <p class="mt-1 font-medium text-brand-600 dark:text-brand-300">Most recent reported contact</p>
+            {% endif %}
+          </div>
+          <div>
+            <p>{{ candidate.model or 'Unknown model' }}</p>
+            <p>Agent: {{ candidate.agent_version or 'unknown' }}</p>
+            <p>MDM: {{ candidate.mdm }}</p>
+            <p>Last contact: {% if candidate.last_contact_at %}<time class="tabular-nums" datetime="{{ candidate.last_contact_at }}" x-text="new Date($el.dateTime).toLocaleString()">{{ candidate.last_contact_at }}</time>{% else %}unknown{% endif %}</p>
+          </div>
+          <div>
+            <p>{{ 'Linked' if candidate.linked else 'Not linked' }} {% if candidate.asset_id %}{{ asset_link(candidate) }}{% endif %}</p>
+            {% for name, match in [('Serial', candidate.serial_match), ('UUID', candidate.uuid_match)] %}
+            <p>{{ name }}: {{ 'unknown' if match is none else 'matches' if match else 'does not match' }}</p>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% if group.state != 'open' %}
+      {{ decision(group, 'reopen', 'Reopen conflict') }}
+    {% elif choose_primary or group.can_separate %}
+      {% if choose_primary %}{{ decision(group, 'primary', 'Set primary') }}{% endif %}
+      {% if group.can_separate %}{{ decision(group, 'separate', 'Keep separate') }}{% endif %}
+    {% else %}
+    <p class="p-4 text-amber-800 dark:text-amber-300">This conflict can’t be resolved here. Correct the device identifiers in JumpCloud, then sync again.</p>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="card p-5">No JumpCloud identity conflicts to review.</p>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

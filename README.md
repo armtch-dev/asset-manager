@@ -284,6 +284,31 @@ set three variables so links, the Secure cookie flag, and host validation all wo
   its stored raw snapshot with selected identity and warranty inputs. Other raw fields will
   not be retained. This does not remove local notes, purchase records or attachments.
 
+### JumpCloud identity conflicts
+
+After a successful sync, admins can open **Integrations → Review identity conflicts** or use
+**Dashboard → Needs attention**. Groups are built from the latest inventory, not old log entries.
+A group can contain several systems and one or more local assets. Confirm the hardware in
+JumpCloud or on the device; the most recent contact alone does not prove identity.
+
+- **Set primary** selects one enrollment for an existing JumpCloud asset when all candidates
+  agree on its serial and no stronger evidence conflicts. This immediately changes the local
+  system link if necessary. The next sync refreshes from that system only. Other candidates
+  are historical while this decision applies. No upstream record is changed or deleted.
+- **Keep separate** is available for already-linked assets with distinct serials and a shared
+  hardware UUID. The exception applies only to the reviewed group. It cannot merge devices.
+- **Reopen conflict** suspends the exception, not the link itself. To reverse a relink, reopen
+  and explicitly select the previous system. Each decision requires a reason and is audited.
+- Changed identity evidence requires fresh review. Missing Insights evidence pauses the affected
+  comparisons. Resolve unsafe or unlinked duplicates in JumpCloud. These decisions do not
+  authorize automatic handovers, override manual fields or resolve independent MDM ambiguity.
+
+Admin API: GET `/api/v1/integrations/{id}/conflicts`. POST to the same path plus
+`/{conflict_id}` with the signed `token`, `reason` and `action` (`primary`, `separate` or `reopen`).
+Include `primary_id` only for a primary decision. Tokens expire after 15 minutes. Refresh after
+any changes. Back up before migrating. Downgrading removes review state, not audit history,
+asset links or previously applied changes.
+
 ### JumpCloud Assets preview (optional)
 
 Admins can compare the JumpCloud Assets register with local records without importing or
@@ -500,7 +525,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.3.6
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.7
 ```
 
 ## Backups (SQLite)
