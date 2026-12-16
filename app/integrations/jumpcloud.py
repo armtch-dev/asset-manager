@@ -319,6 +319,8 @@ class JumpCloudConnector:
         # HTTP ever happens; production lazily opens a real client per fetch.
         self.client = client
         self.last_warnings: list[str] = []
+        self.multi_user: dict[str, int] = {}
+        self.info: list[str] = []
         self.unavailable: set[str] = set()  # Failed, incomplete or deferred paths this run.
         self.fleet_requests = 0
         self._fleet_limit: int | None = None
@@ -404,6 +406,7 @@ class JumpCloudConnector:
         rows: list[dict] = []
         skip = 0
         seen: set[int] = set()
+        invalid = "invalid JSON"
         status = None
         try:
             while True:
@@ -414,7 +417,9 @@ class JumpCloudConnector:
                     headers=self._headers(settings),
                 )
                 response.raise_for_status()
+                invalid = "invalid JSON"
                 page = response.json()
+                invalid = "expected an array of records"
                 if (
                     response.status_code != 200 or not isinstance(page, list)
                     or not all(isinstance(row, dict) for row in page)
@@ -423,6 +428,7 @@ class JumpCloudConnector:
                 if len(page) >= PAGE_SIZE:
                     fingerprint = hash(json.dumps(page, sort_keys=True))
                     if fingerprint in seen:
+                        invalid = "repeated page"
                         raise ValueError
                     seen.add(fingerprint)
                 if consume is None:
@@ -430,7 +436,11 @@ class JumpCloudConnector:
                 else:
                     for row in page:
                         if not _valid_id(row.get("system_id")):
+                            invalid = "invalid system ID"
                             raise ValueError
+                        invalid = f"invalid row for system {row['system_id']}"
+                        if path == DISK_INFO_PATH:
+                            invalid = f"invalid disk capacity for system {row['system_id']}"
                         consume(row)
                 skip += len(page)
                 if len(page) < PAGE_SIZE:
@@ -448,7 +458,7 @@ class JumpCloudConnector:
         except httpx.RequestError:
             warning = "Optional enrichment unavailable (network error)."
         except ValueError:
-            warning = "Optional enrichment unavailable (invalid or repeated page)."
+            warning = f"Optional enrichment unavailable: {path} (skip={skip}): {invalid}."
         self._unavailable(path, warning)
         return [], status
 
@@ -641,11 +651,7 @@ class JumpCloudConnector:
                 if len(user_ids) == 1:
                     bindings[item["_id"]] = user_ids.pop()
                 elif user_ids:
-                    name = item.get("displayName") or item.get("hostname") or item["_id"]
-                    self.last_warnings.append(
-                        f"device {name} has {len(user_ids)} bound users upstream — "
-                        "ambiguous, assignment not synced"
-                    )
+                    self.multi_user[item["_id"]] = len(user_ids)
         return bindings
 
     def test_connection(self, settings: dict) -> tuple[bool, str]:
@@ -661,6 +667,8 @@ class JumpCloudConnector:
 
     def fetch_devices(self, settings: dict) -> Iterator[ExternalDevice]:
         self.last_warnings = []
+        self.multi_user = {}
+        self.info = []
         self.unavailable = set()
         self.apple_facts: dict[str, dict] = {}
         self.apple_expiry: dict[str, str] = {}
@@ -684,10 +692,7 @@ class JumpCloudConnector:
                 assigned_user_external_id=bindings.get(system_id),
             )
         if mdm_only_macs:
-            # Informational, not an error: JumpCloud genuinely has no CPU/RAM
-            # source for agentless Macs (see the module docstring). One deduped
-            # line per run via the ordinary warning channel.
-            self.last_warnings.append(
+            self.info.append(
                 f"{mdm_only_macs} device(s) are MDM-only (no JumpCloud agent) — "
                 "CPU/memory unavailable; install the agent for full hardware data"
             )

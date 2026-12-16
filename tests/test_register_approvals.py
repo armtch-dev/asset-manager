@@ -240,6 +240,21 @@ def test_changed_candidate_cannot_be_linked(db, admin_client, approvals):
     assert not db.scalar(select(SourceLink))
 
 
+def test_ambiguous_values_cannot_be_approved(db, admin_client, approvals):
+    root, routes, _, _ = approvals
+    url = root + "/devices/one"
+    decide(admin_client, url, "link", "link", target_id=db.scalar(select(Asset.id)))
+    original = routes["field-configurations"]["results"]
+    extra = {**original[0], "id": "extra", "scope": "Device"}
+    routes["field-configurations"] = page(*original, {**extra, "label": "purchase_cost"})
+    choices = review(admin_client, url)["choices"]
+    assert "cost" not in choices and "purchase_date" in choices
+    decide(admin_client, url, "cost", "accept", status=409)
+    routes["field-configurations"] = page(*original, {**extra, "label": "serialNumber"})
+    assert admin_client.get(url + "/review").status_code == 409
+    assert db.scalar(select(Asset.cost)) is None
+
+
 def test_no_approvals_without_opt_in(db, preview, admin_client):  # noqa: F811
     path, _, calls = preview
     url = "/api/v1" + path + "/devices/one"

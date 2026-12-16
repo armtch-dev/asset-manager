@@ -28,7 +28,7 @@ def match_devices(systems: list[dict], devices: list[dict], warnings: list[str],
                 index[field, key].add(i)
 
     claimed = defaultdict(list)
-    ambiguous = 0
+    ambiguous = []
     for system in systems:
         mdm = system.get("mdm")
         internal = mdm.get("internal") if isinstance(mdm, dict) else None
@@ -46,12 +46,12 @@ def match_devices(systems: list[dict], devices: list[dict], warnings: list[str],
         if any(devices[i].get("enrolled") is True for rows in matches for i in rows):
             candidates = {i for i in candidates if devices[i].get("enrolled") is not False}
         if len(candidates) != 1:
-            ambiguous += 1
+            ambiguous.append(system["_id"])
             continue
         i = candidates.pop()
         if any(value and _key(devices[i].get(field)) not in ("", value)
                for field, value in (("serialNumber", serial), ("udid", udid))):
-            ambiguous += 1
+            ambiguous.append(system["_id"])
             continue
         claimed[i].append(system["_id"])
 
@@ -60,9 +60,10 @@ def match_devices(systems: list[dict], devices: list[dict], warnings: list[str],
         if len(ids) == 1:
             paired[ids[0]] = devices[i]
         else:
-            ambiguous += len(ids)
+            ambiguous.extend(ids)
     if ambiguous:
-        warnings.append(f"Apple MDM: {ambiguous} ambiguous or conflicting system matches skipped.")
+        warnings.append(f"Apple MDM: {len(ambiguous)} ambiguous or conflicting system matches "
+                        f"skipped. System IDs: {', '.join(ambiguous)}")
     if report_unpaired and len(devices) > len(paired):
         warnings.append(f"Apple MDM: {len(devices) - len(paired)} unpaired device records.")
     return paired

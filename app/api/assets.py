@@ -19,6 +19,7 @@ from app.schemas.assets import (
     BulkDeleteResult,
     BulkUpdateRequest,
     BulkUpdateResult,
+    SharedDeviceRequest,
     Source,
 )
 from app.schemas.common import AuditEntryRead, Page
@@ -169,6 +170,13 @@ def reassign_asset(
 @router.post("/{asset_id}/return", response_model=AssetRead)
 def return_asset(asset_id: int, db: DbSession, actor: AdminActor) -> AssetRead:
     return AssetRead.from_model(service.return_asset(db, asset_id, actor))
+
+
+@router.post("/{asset_id}/shared", response_model=AssetRead)
+def set_shared_device(
+    asset_id: int, payload: SharedDeviceRequest, db: DbSession, actor: AdminActor
+) -> AssetRead:
+    return AssetRead.from_model(service.set_shared_device(db, asset_id, payload.shared, actor))
 
 
 @router.post("/{asset_id}/assignment-sync", response_model=AssetRead)

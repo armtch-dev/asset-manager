@@ -131,8 +131,23 @@
     {% else %}
       <p class="mt-4 text-sm text-zinc-600 dark:text-zinc-400">Not currently assigned.</p>
     {% endif %}
-    {# Connector-synced assets only: manual assets have no upstream binding to detach from. #}
-    {% if asset.source != 'manual' %}
+    {% set shared = (asset.custom_fields or {}).get('shared_device') %}
+    {% if shared or user.role == 'admin' %}
+    <div class="mt-4">
+      {% if shared %}
+      <h3 class="text-sm font-medium">Shared device</h3>
+      <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Automatic assignment is off. Use a manual handover to record a custodian.</p>
+      {% endif %}
+      {% if user.role == 'admin' %}
+      <button type="button" class="btn-secondary mt-2" hx-post="/assets/{{ asset.id }}/shared"
+              hx-vals='{"shared": {{ (not shared) | tojson }}}' hx-target="#page-alert"
+              hx-confirm="{{ 'Remove the shared designation? Normal assignment rules will resume.' if shared else 'Mark this device as shared? Automatic assignment will stop. Current custody will not change.' }}">
+        {{ 'Stop sharing' if shared else 'Mark as shared' }}
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if asset.source != 'manual' and not shared %}
     {% set assignment_detached = (asset.custom_fields or {}).get('assignment_sync_ignored') %}
     <div class="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
       <h3 class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Assignment sync</h3>

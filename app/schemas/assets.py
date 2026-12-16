@@ -151,6 +151,10 @@ class AssignRequest(BaseModel):
     note: str | None = None
 
 
+class SharedDeviceRequest(BaseModel):
+    shared: bool
+
+
 class AssignmentSyncRequest(BaseModel):
     """``True`` detaches the asset's assignment from its connector binding."""
 

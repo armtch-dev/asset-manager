@@ -39,6 +39,7 @@ SYNCED_CATEGORY_HINT = "synced_category_hint"
 # device->user binding entirely, so a manual return/reassignment sticks instead of
 # being re-created on the next run (see sync._sync_assignment).
 ASSIGNMENT_SYNC_IGNORED = "assignment_sync_ignored"
+SHARED_DEVICE = "shared_device"
 
 SORTABLE_COLUMNS = {
     "updated_at": Asset.updated_at,
@@ -286,6 +287,8 @@ def update_asset(db: Session, asset_id: int, payload: AssetUpdate, actor: Actor)
         serial_number=data.get("serial_number"),
         exclude_id=asset.id,
     )
+    if "custom_fields" in data and (asset.custom_fields or {}).get(SHARED_DEVICE):
+        data["custom_fields"][SHARED_DEVICE] = True  # Only the explicit action resumes auto-assignment.
     if asset.source == "jumpcloud" and data.get("category_id", asset.category_id) != asset.category_id:
         # As in bulk edit, a manual category revokes the sync engine's ownership.
         fields = dict(data.get("custom_fields", asset.custom_fields) or {})
@@ -350,6 +353,7 @@ def apply_assignment(
     asset = _asset_for_update(db, asset.id)
     if require_stock and (
         asset.status != "in_stock" or (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED)
+        or (asset.custom_fields or {}).get(SHARED_DEVICE)
     ):
         problem(409, "Asset eligibility changed during sync; retry after review.")
     db.refresh(person, attribute_names=["is_active"])
@@ -483,6 +487,23 @@ def reassign_asset(
     snapshot = AssetRead.from_model(asset).model_dump(mode="json")
     emit("asset.returned", snapshot)
     emit("asset.assigned", snapshot)
+    return asset
+
+
+def set_shared_device(db: Session, asset_id: int, shared: bool, actor: Actor) -> Asset:
+    """Shared equipment retains its current custodian and any independent sync opt-out."""
+    asset = _asset_for_update(db, asset_id)
+    fields = dict(asset.custom_fields or {})
+    if bool(fields.get(SHARED_DEVICE)) == shared:
+        return asset
+    if shared:
+        fields[SHARED_DEVICE] = True
+    else:
+        fields.pop(SHARED_DEVICE, None)
+    asset.custom_fields = fields
+    write_audit(db, actor, "update", "asset", asset.id,
+                build_diff({SHARED_DEVICE: not shared}, {SHARED_DEVICE: shared}))
+    db.commit()
     return asset
 
 

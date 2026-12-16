@@ -16,6 +16,13 @@
     {% endfor %}
   </nav>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{% if approvals %}Review changes one field at a time. JumpCloud stays read-only.{% else %}Read-only comparison with local inventory.{% endif %} Last successful sync: {{ (report.last_sync | timeago) if report.last_sync else 'none' }}. Refresh to check the register again.</p>
+  {% if report.ambiguous_fields or not report.fields %}
+  <div role="status" class="mb-4 text-sm text-amber-800 dark:text-amber-300">
+    {% if not report.fields %}<p>Comparing IDs only. No register fields matched uniquely.</p>{% endif %}
+    {% if report.ambiguous_fields %}<p>Skipped ambiguous fields: {{ report.ambiguous_fields | join(', ') }}.</p>{% endif %}
+    <p>Check the field labels in JumpCloud Assets before approving changes.</p>
+  </div>
+  {% endif %}
   <fieldset class="mb-4 flex flex-wrap gap-2">
     <legend class="sr-only">Filter by comparison result</legend>
     {% for key, label in [('all','All'), ('review','Needs review'), ('register_only','Register only'), ('system_only','Local system only'), ('linked','Linked')] %}
@@ -43,7 +50,7 @@
           </td>
           <td class="td max-sm:col-span-2 sm:min-w-48 [overflow-wrap:anywhere] {% if not row.evidence %}max-sm:hidden{% endif %}">{% for key, value in row.evidence.items() %}<p>{{ key | humanize }}: {{ value }}</p>{% else %}—{% endfor %}</td>
           <td class="td max-sm:col-span-2"><div class="flex flex-wrap gap-2">
-            {% if approvals and row.id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/{{ report.kind }}/{{ row.id }}/review" hx-target="#modal" aria-label="Review {{ row.name }}">Review</button>{% endif %}
+            {% if approvals and row.id and report.fields and 'Name' not in report.ambiguous_fields and 'Serial Number' not in report.ambiguous_fields %}<button type="button" class="btn-secondary" hx-get="{{ root }}/{{ report.kind }}/{{ row.id }}/review" hx-target="#modal" aria-label="Review {{ row.name }}">Review</button>{% endif %}
             {% if row.id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/{{ report.kind }}/{{ row.id }}/history" hx-target="#modal" aria-label="History for {{ row.name }}">History</button>{% endif %}
             {% if row.system_id %}<button type="button" class="btn-secondary" hx-get="{{ root }}/systems/{{ row.system_id | urlencode }}" hx-target="#modal" aria-label="Check system for {{ row.name }}">Check system</button>{% endif %}
           </div></td>

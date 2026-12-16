@@ -136,16 +136,51 @@ def test_scoped_links_exclude_foreign_legacy_ids_and_preserve_conflicts(db, prev
     assert result["rows"][-1]["tag"] == "AT-001"
 
 
-def test_duplicate_field_labels_block_comparison_and_empty_register_is_distinct(preview, admin_client):
+def test_duplicate_labels_skip_only_ambiguous_fields(preview, admin_client):
     path, routes, _ = preview
     configs = routes["field-configurations"]
     routes["field-configurations"] = page(*configs["results"], {
         **configs["results"][0], "id": "conflict", "scope": "Device",
     })
-    assert admin_client.get("/api/v1" + path).status_code == 409
+    result = admin_client.get("/api/v1" + path)
+    assert result.status_code == 200
+    assert result.json()["ambiguous_fields"] == ["Name"]
+    assert result.json()["rows"][0]["name"] == "one"
+    assert "Serial Number" in result.json()["fields"]
+    assert "Skipped ambiguous fields: Name" in admin_client.get(path).text
     routes["field-configurations"] = configs
     routes["devices"] = page()
     assert admin_client.get("/api/v1" + path).json()["counts"] == {"system_only": 1}
+
+
+def test_variant_labels_use_original_projection_and_canonical_values(preview, admin_client):
+    path, routes, _ = preview
+    config = routes["field-configurations"]["results"][0]
+    routes["field-configurations"] = page(
+        {**config, "label": "device_name"},
+        {**config, "id": "sn", "label": "SerialNumber"},
+        {**config, "id": "price", "label": "purchase-cost"},
+        {**config, "id": "other", "scope": "Location", "label": "Name"},
+    )
+    routes["devices"] = page(record("one", "sys1", device_name="Mac", SerialNumber="SER-1",
+                                    **{"purchase-cost": {"amount": 0, "currency": "USD"}}))
+    report = admin_client.get("/api/v1" + path).json()
+    assert report["fields"] == ["device_name", "SerialNumber", "purchase-cost"]
+    assert report["rows"][0]["name"] == "Mac" and report["rows"][0]["serial"] == "SER-1"
+    assert report["rows"][0]["evidence"]["cost"] == "0"
+
+
+def test_unknown_labels_allow_id_only_preview_without_leaking_values(preview, admin_client):
+    path, routes, _ = preview
+    config = routes["field-configurations"]["results"][0]
+    routes["field-configurations"] = page({**config, "label": "Custom field"})
+    routes.update(devices=page(record("one", "sys1", **{"Custom field": "secret-value"})),
+                  locations=page(), accessories=page())
+    result = admin_client.get("/api/v1" + path)
+    assert result.status_code == 200 and result.json()["fields"] == []
+    assert result.json()["rows"][0]["tag"] == "AT-001" and "secret-value" not in result.text
+    assert "IDs only" in admin_client.get(path).text
+    assert admin_client.get("/api/v1" + path + "/capabilities").json()["devices"] == "available"
 
 
 def test_module_checks_are_independent(preview, admin_client):

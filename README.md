@@ -269,6 +269,10 @@ set three variables so links, the Secure cookie flag, and host validation all wo
   in-stock asset automatically. Direct access alone is not custody. Returning a JumpCloud asset
   pauses automatic assignment until an admin chooses **Re-attach**. Keep the
   `assignment_sync_ignored` flag when replacing custom fields via API.
+- On the asset detail page, **Mark as shared** prevents automatic assignment and suppresses
+  expected multi-user binding warnings. It does not return equipment or change the custodian.
+  **Stop sharing** restores normal rules without undoing a separate Detach. Admin API:
+  POST `/api/v1/assets/{id}/shared` with `{"shared": true}` or `{"shared": false}`.
 - JumpCloud can fill missing serials and update email by stable user ID. Conflicting identities
   are skipped for review. Manually adopted names, models and categories are preserved. Devices
   without a category signal start as Unclassified instead of being assumed to be laptops.
@@ -299,7 +303,9 @@ object). GET `/api/v1/integrations/{id}/register?kind=devices`, substituting `ac
 `locations` as needed. The same prefix supports `/register/capabilities`, `/register/export.csv`,
 `/register/systems/{system_id}` and `/register/{kind}/{record_id}/history`.
 
-The preview uses only recognized field labels from the current field configuration. It does not
+The preview matches recognized labels across case and spacing differences. Duplicate labels
+are skipped and listed above the results. With no unique matches, the preview compares IDs only.
+Ambiguous names or serial numbers block approvals, not the preview. The preview does not
 infer physical custody from access, turn serial matches into links, or automatically backfill
 legacy IDs. A local-only system is not proof a physical asset is missing. Unsupported custom
 labels need a mapping review. Preview itself never changes inventory.
@@ -494,7 +500,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.3.5
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.6
 ```
 
 ## Backups (SQLite)

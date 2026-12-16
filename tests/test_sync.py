@@ -311,7 +311,7 @@ def test_jumpcloud_test_connection():
 
 def test_jumpcloud_multi_user_binding_is_ambiguous_and_paginates(monkeypatch):
     # Three directly-bound users with PAGE_SIZE=2 force the associations sweep
-    # to paginate 2+1; the "3 bound users" warning proves all pages were read,
+    # to paginate 2+1; the count proves all pages were read,
     # and the binding is dropped as ambiguous.
     monkeypatch.setattr(jumpcloud_module, "PAGE_SIZE", 2)
     client, _, _ = jumpcloud_client(
@@ -328,9 +328,7 @@ def test_jumpcloud_multi_user_binding_is_ambiguous_and_paginates(monkeypatch):
 
     assert devices["jc-sys-002"].assigned_user_external_id is None  # ambiguous
     assert devices["jc-sys-001"].assigned_user_external_id == "jc-user-001"  # primary untouched
-    assert connector.pop_warnings() == [
-        "device build-tower has 3 bound users upstream — ambiguous, assignment not synced"
-    ]
+    assert connector.multi_user == {"jc-sys-002": 3}
 
 
 def test_jumpcloud_bindings_denied_degrades_with_warning_and_stops_sweep():
@@ -497,9 +495,10 @@ def test_jumpcloud_apple_mdm_enrichment(monkeypatch):
     connector = JumpCloudConnector(client=jumpcloud_mobile_client())
     devices = list(connector.fetch_devices({"api_key": "jc-key"}))
     by_id = {d.external_id: d for d in devices}
-    # The only warning is the MDM-only info line, exactly once, counting the
+    # The MDM-only info line appears exactly once, counting the
     # agentless Mac but NOT the iPhones/iPads (which can never run the agent).
-    assert connector.pop_warnings() == [
+    assert connector.pop_warnings() == []
+    assert connector.info == [
         ("1 device(s) are MDM-only (no JumpCloud agent) — "
         "CPU/memory unavailable; install the agent for full hardware data")
     ]
@@ -581,6 +580,8 @@ def test_jumpcloud_apple_mdm_denied_degrades_with_warning(status):
         (f"Apple MDM device details unavailable (HTTP {status}) — "
         "model/storage/Wi-Fi MAC for iPhones/iPads not synced. "
         "Grant the API key MDM read access in JumpCloud."),
+    ]
+    assert connector.info == [
         ("1 device(s) are MDM-only (no JumpCloud agent) — "
         "CPU/memory unavailable; install the agent for full hardware data"),
     ]

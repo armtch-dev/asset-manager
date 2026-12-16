@@ -103,6 +103,9 @@ def test_discard_incomplete_or_repeating_disk_pages(feed, monkeypatch, failure):
     assert (DISK_INFO_PATH, 2) not in calls
     warnings = connector.pop_warnings()
     assert warnings and "private" not in str(warnings)
+    if failure == [DISK]:
+        assert "disk_info" in warnings[0] and "repeated page" in warnings[0]
+        assert "skip=1" in warnings[0]
     assert connector.unavailable == {DISK_INFO_PATH}
     routes[DISK_INFO_PATH, 1] = []
     assert next(connector.fetch_devices({})).storage_gb == 1

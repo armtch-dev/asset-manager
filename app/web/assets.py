@@ -780,6 +780,17 @@ def return_submit(request: Request, db: DbSession, user: WebAdmin, asset_id: int
     return Response(status_code=200, headers={"HX-Redirect": f"/assets/{asset_id}"})
 
 
+@router.post("/{asset_id}/shared")
+def shared_device_submit(
+    request: Request, db: DbSession, user: WebAdmin, asset_id: int, shared: Annotated[bool, Form()]
+) -> Response:
+    try:
+        service.set_shared_device(db, asset_id, shared, actor_for(user))
+    except HTTPException as exc:
+        return _action_error(request, exc)
+    return Response(headers={"HX-Redirect": f"/assets/{asset_id}"})
+
+
 @router.post("/{asset_id}/assignment-sync")
 def assignment_sync_submit(
     request: Request,

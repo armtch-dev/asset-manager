@@ -14,6 +14,13 @@
       <span class="whitespace-nowrap">Assignments: {{ run.summary.assignments }},</span>
       <span class="whitespace-nowrap">Warnings: {{ run.summary.warnings }}</span>
     </p>
+    {% if run.summary.quality == 'partial' and run.summary.modules %}
+    {% for key, label in [('insights', 'System Insights'), ('apple_mdm', 'Apple MDM'), ('bindings', 'User bindings')] %}
+    {% if run.summary.modules.get(key) == 'partial' %}
+    <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">{{ label }}: incomplete</p>
+    {% endif %}
+    {% endfor %}
+    {% endif %}
     {% if run.summary.fleet %}
     {% set fleet = run.summary.fleet %}
     {% if fleet.enabled %}<p class="mt-1 text-xs">Extra Insights: {{ (fleet.requests ~ ' requests') if fleet.checked else 'not due' }}</p>{% endif %}
@@ -29,6 +36,26 @@
   <td class="td font-mono text-xs {{ 'text-red-600 dark:text-red-400' if run.error_count }}">{{ run.error_count }}</td>
   <td class="td max-w-[280px]">
     {% if user.role == 'admin' and run.log %}
+    {% set warnings = [] %}
+    {% if run.summary and run.summary.warnings %}
+    {% for line in run.log.splitlines() if line.startswith('warning:') %}{% set _ = warnings.append(line) %}{% endfor %}
+    {% endif %}
+    {% if warnings %}
+    <details class="mb-2">
+      <summary class="cursor-pointer text-xs font-medium text-amber-800 dark:text-amber-300">View warnings ({{ warnings | length }})</summary>
+      <ul class="mt-2 max-h-56 space-y-2 overflow-y-auto text-xs [overflow-wrap:anywhere]">
+      {% for warning in warnings %}
+        {% set message = warning.removeprefix('warning: ') %}
+        {% set asset_id = message.removeprefix('asset #').split(' ', 1)[0] %}
+        <li>{{ message }}
+          {% if message.startswith('asset #') and asset_id.isdecimal() %}
+          <a href="/assets/{{ asset_id }}" class="block font-medium text-brand-600 underline dark:text-brand-300">Review asset</a>
+          {% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
     <details>
       <summary class="cursor-pointer select-none text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200">View log</summary>
       <pre class="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-3 font-mono text-[11px] leading-relaxed text-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300">{{ run.log }}</pre>

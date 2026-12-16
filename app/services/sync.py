@@ -72,7 +72,12 @@ from app.models import (
 )
 from app.schemas.common import Email
 from app.services import fleet
-from app.services.assets import UNASSIGNABLE_STATUSES, apply_assignment, next_asset_tag
+from app.services.assets import (
+    SHARED_DEVICE,
+    UNASSIGNABLE_STATUSES,
+    apply_assignment,
+    next_asset_tag,
+)
 from app.services.audit import write_audit
 from app.services.auth import Actor
 from app.services.jumpcloud_scope import local_scope, require_inventory_scope, require_single_feed
@@ -288,6 +293,14 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
                 assigned = _sync_assignment(db, provider, device, lines, people, assets)
                 if assigned and summary:
                     summary["assignments"] += 1
+        if isinstance(connector, JumpCloudConnector):
+            for system_id, count in connector.multi_user.items():
+                asset = assets.by_external_id.get(system_id)
+                if asset and (asset.deleted_at or (asset.custom_fields or {}).get(SHARED_DEVICE)):
+                    continue
+                label = f"asset #{asset.id} {asset.asset_tag}" if asset else f"system {system_id}"
+                lines.append(f"warning: {label} has {count} bound users — no automatic assignment")
+            lines.extend(f"info: {message}" for message in connector.info)
         # Optional connector extension (see app.integrations.base.Connector):
         # surface non-fatal fetch warnings in the run log.
         for warning in getattr(connector, "pop_warnings", list)():
@@ -487,15 +500,17 @@ class _AssetMaps:
         self.reserved_serials: set[str] = set()
         self.by_uuid: dict[str, Asset] = {}
         self.ambiguous_uuids: set[str] = set()
+        self.snapshot_serials: set[str] = set()
+        self.snapshot_uuids: set[str] = set()
         self.by_serial: dict[str, Asset] = {}
         query = select(Asset).options(
             selectinload(Asset.computer_detail), selectinload(Asset._current_assignment)
         )
         if provider == "jumpcloud":
-            self.reserved_serials = _duplicates(
+            self.snapshot_serials = _duplicates(
                 serial.lower() for device in devices if (serial := _serial(device.serial_number))
             )
-            self.ambiguous_uuids = _duplicates(_hardware_uuid(device.raw) for device in devices)
+            self.snapshot_uuids = _duplicates(_hardware_uuid(device.raw) for device in devices)
             # Lock before merging flags so a concurrent return/detach cannot be overwritten.
             query = (query.where(Asset.source.in_((provider, "manual")))
                      .order_by(Asset.id).with_for_update().execution_options(populate_existing=True))
@@ -560,18 +575,30 @@ def _upsert_asset(
         old_uuid = _hardware_uuid(detail.raw) if detail else None
         reported = _serial(device.raw.get("systemInsightsSerial"))
         old_serial = (asset.serial_number or "").strip().lower() if asset else None
-        if (
-            (key and reported and key != reported.lower())
-            or key in maps.reserved_serials
-            or (asset and owner and asset is not owner)
-            or (key and old_serial and key != old_serial)
-            or uuid in maps.ambiguous_uuids
-            or (uuid and old_uuid and uuid != old_uuid)
-            or (uuid in maps.by_uuid and maps.by_uuid[uuid] is not candidate)
-        ):
+        reasons = []
+        if key and reported and key != reported.lower():
+            reasons.append("Systems and System Insights serials disagree")
+        if key in maps.snapshot_serials:
+            reasons.append("duplicate serial in JumpCloud")
+        if key in maps.reserved_serials:
+            reasons.append("serial reserved by multiple local records or another provider")
+        if asset and owner and asset is not owner:
+            reasons.append(f"serial belongs to asset {owner.asset_tag}")
+        if key and old_serial and key != old_serial:
+            reasons.append("serial differs from saved asset")
+        if uuid in maps.snapshot_uuids:
+            reasons.append("duplicate hardware UUID in JumpCloud")
+        if uuid in maps.ambiguous_uuids:
+            reasons.append("duplicate hardware UUID in local inventory")
+        if uuid and old_uuid and uuid != old_uuid:
+            reasons.append("hardware UUID differs from saved asset")
+        if uuid in maps.by_uuid and maps.by_uuid[uuid] is not candidate:
+            reasons.append(f"hardware UUID belongs to asset {maps.by_uuid[uuid].asset_tag}")
+        if reasons:
             maps.blocked_ids.add(device.external_id)
             run.skipped_count += 1
-            lines.append("warning: device skipped (serial or hardware UUID conflict; review link)")
+            local = f"asset #{candidate.id} {candidate.asset_tag}, " if candidate else ""
+            lines.append(f"warning: {local}system {device.external_id} skipped: {'; '.join(reasons)}")
             return
     adopted = asset is None and owner is not None
     if adopted:
@@ -579,7 +606,8 @@ def _upsert_asset(
             maps.blocked_ids.add(device.external_id)
             run.skipped_count += 1
             lines.append(
-                "warning: device skipped (serial already linked or deleted; review link)" if jc
+                f"warning: asset #{owner.id} {owner.asset_tag}, system {device.external_id} skipped: "
+                f"serial belongs to {'deleted' if owner.deleted_at else 'linked'} asset" if jc
                 else f"device {device.external_id} skipped (serial already linked or deleted)"
             )
             return
@@ -704,6 +732,8 @@ def _sync_assignment(
     """
     asset = assets.by_external_id.get(device.external_id)
     if asset is None or asset.deleted_at is not None:
+        return
+    if (asset.custom_fields or {}).get(SHARED_DEVICE):
         return
     if (asset.custom_fields or {}).get(ASSIGNMENT_SYNC_IGNORED_FLAG):
         lines.append(

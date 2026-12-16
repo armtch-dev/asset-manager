@@ -176,10 +176,11 @@ class AssetRegister:
         path = f"field-configurations/{_validate(_ID, config_id)}/select-options"
         return self._list(path, _OPTION)
 
-    def probe(self, kind: str, label: str) -> bool:
-        rows, total = _core_page(self._get(_kind(kind), {
-            "fields": label, "limit": 1, "skip": 0,
-        }), 0)
+    def probe(self, kind: str, label: str | None) -> bool:
+        params = {"limit": 1, "skip": 0}
+        if label:
+            params["fields"] = label
+        rows, total = _core_page(self._get(_kind(kind), params), 0)
         if len(rows) > 1:
             raise ValueError("Oversized JumpCloud probe page")
         if rows:

@@ -10,7 +10,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 import httpx
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -71,10 +70,9 @@ def capabilities(db: Session, integration_id: int) -> dict:
         states = {}
         for kind in SCOPES:
             try:
-                labels = _labels(configs, kind)
-                states[kind] = "available" if register.probe(kind, labels[0]) else "empty"
-            except HTTPException:
-                states[kind] = "check field labels"
+                labels, _ = _labels(configs, kind)
+                label = next(iter(labels.values()), None)
+                states[kind] = "available" if register.probe(kind, label) else "empty"
             except httpx.HTTPStatusError as exc:
                 code = exc.response.status_code
                 states[kind] = {401: "inaccessible", 402: "inaccessible", 403: "inaccessible",
@@ -88,17 +86,35 @@ def capabilities(db: Session, integration_id: int) -> dict:
     return {key: states.get(key, "not checked") for key in SCOPES}
 
 
+def _label_key(label):
+    return re.sub(r"[\s_-]+", "", label).casefold()
+
+
 def _labels(configs, kind):
+    """Project original wire labels, but only map an unambiguous field per concept."""
     scope = SCOPES[kind]
-    available = Counter(c["label"] for c in configs if c["scope"] in ("Common", scope))
-    labels = [label for label in FIELDS[scope] if available[label] == 1]
-    if not labels or any(available[label] > 1 for label in FIELDS[scope]):
-        problem(409, "Missing or ambiguous register field labels. Review field configurations.")
-    return labels
+    names = {_label_key(label): label for label in FIELDS[scope]}
+    names[_label_key(scope + " Name")] = "Name"
+    candidates = defaultdict(list)
+    for config in configs:
+        if config["scope"] in ("Common", scope):
+            label = config["label"]
+            if canonical := names.get(_label_key(label)):
+                candidates[canonical].append(label)
+    mapped = {}
+    ambiguous = []
+    for key in FIELDS[scope]:
+        matches = candidates[key]
+        if len(matches) == 1:
+            mapped[key] = matches[0]
+        elif matches:
+            ambiguous.append(key)
+    return mapped, ambiguous
 
 
 def _values(record, labels):
-    return {key: record["fields"][key]["value"] for key in labels if key in record["fields"]}
+    fields = record["fields"]
+    return {key: fields[label]["value"] for key, label in labels.items() if label in fields}
 
 
 def _text(value):
@@ -167,8 +183,10 @@ def _location_issues(records):
 def snapshot(db: Session, integration_id: int, kind: Kind, *, approval=False):
     with _register(db, integration_id, approval=approval) as (register, org):
         configs = register.configurations()
-        labels = _labels(configs, kind)
-        records = register.inventory(kind, labels)
+        labels, ambiguous = _labels(configs, kind)
+        if approval and (not labels or "Serial Number" in ambiguous or "Name" in ambiguous):
+            problem(409, "Cannot safely approve this record. Check the register identity fields.")
+        records = register.inventory(kind, list(labels.values()))
     return org, configs, labels, records
 
 
@@ -338,10 +356,12 @@ def compare_snapshot(db, integration_id, kind, org, configs, labels, records):
     last = db.scalar(select(SyncRun.finished_at).where(
         SyncRun.integration_id == integration_id, SyncRun.status == "success",
     ).order_by(SyncRun.finished_at.desc()).limit(1))
-    return {"kind": kind, "checked_at": utcnow(), "last_sync": last, "fields": labels,
+    _, ambiguous = _labels(configs, kind)
+    return {"kind": kind, "checked_at": utcnow(), "last_sync": last, "fields": list(labels.values()),
+            "ambiguous_fields": ambiguous,
             "configurations": [{"id": c["id"], "scope": c["scope"], "label": c["label"]}
                                for c in configs if c["scope"] in ("Common", SCOPES[kind])
-                               and c["label"] in labels],
+                               and c["label"] in labels.values()],
             "counts": dict(Counter(row["state"] for row in rows)), "rows": rows}
 
 

@@ -236,7 +236,11 @@ def test_conflicting_hardware_serial_prevents_adoption(db, jc):
     routes["/api/v2/systeminsights/system_info"] = [
         {"system_id": "s1", "hardware_serial": "SN-999"}
     ]
-    assert run_sync(db, feed).summary["quality"] == "partial"
+    run = run_sync(db, feed)
+    assert run.summary["quality"] == "partial"
+    assert "system s1" in run.log and "A-1" in run.log
+    assert "Systems and System Insights serials disagree" in run.log
+    assert "SN-001" not in run.log and "SN-999" not in run.log
     db.refresh(asset)
     assert asset.source == "manual" and not asset.open_assignment
     assert db.scalars(select(Asset)).one() is asset
@@ -248,8 +252,63 @@ def test_invalid_disk_cannot_replace_complete_capacity(db, jc):
     routes[path] = [{"system_id": "s1", "disk_size": 256 * 2**30, "id": i} for i in (1, 2)]
     assert run_sync(db, feed).summary["quality"] == "complete"
     routes[path][1]["disk_size"] = "invalid"
-    assert run_sync(db, feed).summary["modules"]["insights"] == "partial"
+    run = run_sync(db, feed)
+    assert run.summary["modules"]["insights"] == "partial"
+    assert "disk_info" in run.log and "invalid disk capacity" in run.log
+    assert "system s1" in run.log
     assert db.scalars(select(Asset)).one().computer_detail.storage_gb == 512
+
+
+def test_conflict_warnings_identify_duplicates_without_raw_hardware_ids(db, jc):
+    feed, routes, _ = jc
+    routes[SYSTEMS] = page({"_id": "s1", "serialNumber": "PRIVATE-123"},
+                           {"_id": "s2", "serialNumber": "private-123"},
+                           {"_id": "s3"}, {"_id": "s4"})
+    routes["/api/v2/systeminsights/system_info"] = [
+        {"system_id": key, "uuid": "secret-uuid"} for key in ("s3", "s4")
+    ]
+    run = run_sync(db, feed)
+    assert run.summary["warnings"] == 4 and run.skipped_count == 4
+    assert run.log.count("duplicate serial in JumpCloud") == 2
+    assert run.log.count("duplicate hardware UUID in JumpCloud") == 2
+    assert all(f"system s{i}" in run.log for i in range(1, 5))
+    assert "secret-uuid" not in run.log and "private-123" not in run.log.lower()
+    assert db.scalar(select(Asset)) is None
+
+
+def test_shared_device_suppresses_ambiguous_binding_and_auto_assignment(db, jc, admin_client, viewer_client):
+    feed, routes, _ = jc
+    routes["/api/v2/systems/s1/associations"] = [
+        {"to": {"type": "user", "id": uid}} for uid in ("u1", "u2")
+    ]
+    first = run_sync(db, feed)
+    asset = db.scalar(select(Asset))
+    assert first.summary["warnings"] == 1 and asset.asset_tag in first.log
+    html = admin_client.get(f"/integrations/runs/{first.id}/row").text
+    assert f'href="/assets/{asset.id}"' in html and "Review asset" in html
+    url = f"/api/v1/assets/{asset.id}/shared"
+    assert viewer_client.post(url, json={"shared": True}).status_code == 403
+    assert admin_client.post(url, json={"shared": True}).status_code == 200
+    db.expire_all()
+    assert run_sync(db, feed).summary["quality"] == "complete"
+    routes[SYSTEMS] = page(BOUND)
+    assert run_sync(db, feed).summary["assignments"] == 0
+    assert db.scalar(select(Assignment)) is None
+    assert "Shared device" in admin_client.get(f"/assets/{asset.id}").text
+    assert admin_client.post(f"/assets/{asset.id}/shared", data={"shared": "false"}).is_success
+    db.expire_all()
+    assert run_sync(db, feed).summary["assignments"] == 1
+    assert admin_client.post(url, json={"shared": True}).is_success
+    db.refresh(asset)
+    assert asset.status == "assigned" and asset.open_assignment is not None
+
+
+def test_mdm_only_is_informational(db, jc):
+    feed, routes, _ = jc
+    routes[SYSTEMS] = page({"_id": "s1", "os": "macOS", "serialNumber": "ABC123"})
+    run = run_sync(db, feed)
+    assert run.summary["warnings"] == 0 and run.summary["quality"] == "complete"
+    assert "info: 1 device" in run.log
 
 
 def test_run_details_are_admin_only(db, jc, admin_client, viewer_client):

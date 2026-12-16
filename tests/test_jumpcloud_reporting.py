@@ -65,7 +65,7 @@ def test_partial_summary_is_public_but_diagnostics_are_not(db, admin_client, vie
         integration=feed,
         status="success",
         created_count=3,
-        log="secret-key private@test.local",
+        log="warning: secret-key private@test.local",
         summary={
             **SUMMARY,
             "raw": "private-response",
@@ -83,7 +83,9 @@ def test_partial_summary_is_public_but_diagnostics_are_not(db, admin_client, vie
     assert admin["summary"] == SUMMARY
     assert admin["status"] == "success" and admin["created_count"] == 3
     assert admin["log"] == run.log
-    assert run.log in admin_client.get(poll).text
+    admin_row = admin_client.get(poll).text
+    assert run.log in admin_row and "View warnings (1)" in admin_row
+    assert "System Insights: incomplete" in admin_row
     assert viewer_client.get(api).json()["items"] == [{**admin, "log": ""}]
 
     login = viewer_client.post(
@@ -102,7 +104,7 @@ def test_partial_summary_is_public_but_diagnostics_are_not(db, admin_client, vie
             "Warnings: 1",
         ):
             assert label in response.text
-        for private in ("View log", "secret-key", "private@test.local", "private-response"):
+        for private in ("View log", "View warnings", "secret-key", "private@test.local", "private-response"):
             assert private not in response.text
 
 
