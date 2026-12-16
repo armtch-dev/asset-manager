@@ -86,6 +86,9 @@ def _modal(
             "masked": masked,
             "error": error,
             "provider_labels": PROVIDER_LABELS,
+            "jumpcloud_exists": integration is None and any(
+                row.provider == "jumpcloud" for row in service.list_integrations(db)
+            ),
         },
         status_code=status_code,
     )
@@ -192,7 +195,10 @@ def integration_update(
                 entered["assets_approvals"] = approvals
         if entered:
             # Masked values stay untouched; only re-entered fields overwrite stored secrets.
-            data["settings"] = {**decrypt_settings(integration.settings_encrypted), **entered}
+            settings = decrypt_settings(integration.settings_encrypted)
+            if integration.provider == "jumpcloud":
+                settings.pop("org_id", None)
+            data["settings"] = {**settings, **entered}
         service.update_integration(db, integration_id, IntegrationUpdate(**data), actor_for(user))
     except (HTTPException, ValueError) as exc:
         detail = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
@@ -208,19 +214,6 @@ def integration_delete(
 ) -> Response:
     service.delete_integration(db, integration_id, actor_for(user))
     return Response(status_code=200, headers={"HX-Redirect": "/integrations"})
-
-
-@router.post("/{integration_id}/verify-organization")
-def verify_organization(request: Request, db: DbSession, user: WebAdmin, integration_id: int) -> Response:
-    try:
-        service.verify_jumpcloud_org(db, integration_id, actor_for(user))
-    except HTTPException as exc:
-        return templates.TemplateResponse(
-            request, "partials/alert.html", {"message": exc.detail}, status_code=exc.status_code
-        )
-    return templates.TemplateResponse(
-        request, "partials/alert.html", {"message": "JumpCloud organization verified.", "success": True}
-    )
 
 
 @router.get("/{integration_id}/software")

@@ -2,7 +2,7 @@
 {% set editing = integration is not none %}
 {% from "partials/_modal.html" import modal %}
 {% call modal('Edit ' ~ integration.name if editing else 'Add integration') %}
-    <form x-data='{ provider: {{ (values.get("provider") or (integration.provider if editing) or "jumpcloud") | tojson }} }'
+    <form x-data='{ provider: {{ (values.get("provider") or (integration.provider if editing) or ("intune" if jumpcloud_exists else "jumpcloud")) | tojson }} }'
           hx-post="{{ '/integrations/' ~ integration.id ~ '/edit' if editing else '/integrations/new' }}"
           hx-target="#modal" hx-swap="innerHTML" class="space-y-4 p-5">
       {% if error %}<div tabindex="-1" role="alert">{{ error_banner(error) }}</div>{% endif %}
@@ -16,7 +16,7 @@
         </p>
         {% else %}
         <select id="int-provider" name="provider" x-model="provider" class="input">
-          <option value="jumpcloud">JumpCloud</option>
+          {% if not jumpcloud_exists %}<option value="jumpcloud">JumpCloud</option>{% endif %}
           <option value="intune">Microsoft Intune</option>
         </select>
         {% endif %}
@@ -48,7 +48,7 @@
           <label for="int-api-key" class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">API key {% if not editing %}<span class="text-red-500">*</span>{% endif %}</label>
           <input id="int-api-key" name="api_key" type="password" autocomplete="off" class="input font-mono"
                  placeholder="{{ masked.get('api_key', 'JumpCloud API key') }}">
-          {% if editing %}<p class="mt-1 text-xs text-zinc-500">Leave blank to keep the stored key.</p>{% endif %}
+          <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">Use a single-organization US API key for all JumpCloud features.{% if editing %} Leave blank to keep the saved key. Replace it only with a key for the same organization.{% endif %}</p>
         </div>
         <fieldset class="space-y-3">
           <legend class="font-medium">Optional device information</legend>
@@ -87,7 +87,7 @@
           <input name="assets_preview" type="checkbox" class="mt-1"
                  {% if (('assets_preview' in values) if error else masked.get('assets_preview') == true) %}checked{% endif %}>
           <span>Enable asset register preview
-            <span class="block text-xs text-zinc-600 dark:text-zinc-400">Admins can compare records on demand after verifying the organization. No changes are applied.</span>
+            <span class="block text-xs text-zinc-600 dark:text-zinc-400">Compare records using this API key. Preview does not apply changes.</span>
           </span>
         </label>
         {% if editing %}

@@ -10,7 +10,6 @@ from app.integrations import CONNECTORS, decrypt_settings, encrypt_settings
 from app.models import Asset, Attachment, Category, Integration, License, Person, SyncRun, utcnow
 from tests.helpers import create_license
 
-ORG = "a" * 24
 SAAS = "/api/v2/saas-management/"
 FLAGS = {"software_inventory": True, "software_titles": ["Sketch"],
          "saas_discovery": True, "saas_finance": True}
@@ -23,14 +22,14 @@ def page(*rows):
 @pytest.fixture
 def software(db, monkeypatch):
     feed = Integration(provider="jumpcloud", name="Office", enabled=False,
-                       settings_encrypted=encrypt_settings({"org_id": ORG, "api_key": "test-only", **FLAGS}))
+                       settings_encrypted=encrypt_settings({"api_key": "test-only", **FLAGS}))
     db.add(feed)
     db.commit()
-    routes = {f"/api/organizations/{ORG}": {"_id": ORG}}
+    routes = {}
     calls = []
 
     def respond(request):
-        assert request.method == "GET" and request.headers["x-org-id"] == ORG
+        assert request.method == "GET" and "x-org-id" not in request.headers
         assert request.headers["x-api-key"] == "test-only"
         assert "/accounts" not in request.url.path and "/usage" not in request.url.path
         calls.append(request.url.path)
@@ -157,19 +156,15 @@ def test_settings_and_disabled_access(software, admin_client, db):
     assert not calls
 
 
-def test_budget_and_organization_checks_are_fail_closed(db, admin_client, software):
+def test_budget_exhaustion_fails_closed(db, admin_client, software):
     path, routes, calls, feed = software
-    feed.settings_encrypted = encrypt_settings({"org_id": ORG, "api_key": "test-only", **FLAGS,
+    feed.settings_encrypted = encrypt_settings({"api_key": "test-only", **FLAGS,
                                                 "fleet_request_limit": 1})
     db.commit()
     routes[SAAS + "applications"] = page({"id": "app", "catalog_app_id": "catalog"})
     url = "/api/v1" + path + "?section=applications"
     assert admin_client.get(url).status_code == 503
-    assert calls == [f"/api/organizations/{ORG}", SAAS + "applications"]
-    calls.clear()
-    routes[f"/api/organizations/{ORG}"] = {"_id": "b" * 24}
-    assert admin_client.get(url).status_code == 409
-    assert calls == [f"/api/organizations/{ORG}"]
+    assert calls == [SAAS + "applications"]
 
 
 def test_denial_and_truncated_contract_data_are_not_empty_reports(admin_client, software):

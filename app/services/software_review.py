@@ -159,10 +159,8 @@ def report(db: Session, integration_id: int, section: Section | None = None,
     if application_id and "contracts" not in sections:
         problem(409, "Enable contract review before opening plan details.")
     section = section or sections[0]
-    org = settings.get("org_id", "").lower()
+    org = jumpcloud_scope.local_scope(settings)
     connector = CONNECTORS["jumpcloud"]
-    if not org or connector.organization_id(settings) != org:
-        problem(409, "Verify the JumpCloud organization before reviewing software.")
     jumpcloud_scope.require_inventory_scope(db, integration_id, org)
     limit = settings.get("fleet_request_limit", 100)
     requests = 0

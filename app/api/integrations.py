@@ -59,11 +59,6 @@ def delete_integration(integration_id: int, db: DbSession, actor: AdminActor) ->
     service.delete_integration(db, integration_id, actor)
 
 
-@router.post("/{integration_id}/verify-organization", response_model=IntegrationRead)
-def verify_organization(integration_id: int, db: DbSession, actor: AdminActor) -> IntegrationRead:
-    return service.to_read(service.verify_jumpcloud_org(db, integration_id, actor))
-
-
 @router.get("/{integration_id}/software")
 def review_software(
     integration_id: int, db: DbSession, actor: AdminActor, response: Response,

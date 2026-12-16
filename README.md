@@ -253,20 +253,14 @@ set three variables so links, the Secure cookie flag, and host validation all wo
 
 ### JumpCloud sync safeguards
 
-- Configure **one JumpCloud integration**, including disabled entries. Until inventory links
-  are organization-scoped, sync stops if multiple feeds exist. Disable scheduling and review
-  ownership before cleaning up old configurations. **Do not delete and recreate a feed to rotate
-  its key:** orphaned JumpCloud records, including archived ones, block reconnection.
-- Only the US console is enabled. When creating an integration through the API, optional
-  `settings.org_id` (24 hexadecimal characters) pins the `x-org-id` header. API settings updates
-  replace the settings object; include the same organization ID.
-- **Before resetting a legacy API key**, click **Verify organization** on the integration or
-  POST to `/api/v1/integrations/{id}/verify-organization` as an admin. The existing key must
-  still work and return exactly one organization for an unscoped feed. This saves the ID in
-  encrypted settings. With inventory present, a replacement key must demonstrate access to
-  that saved ID before it can be stored. If the current key is already revoked or organization
-  discovery is ambiguous, rotation of an unscoped feed stays blocked. Do not delete inventory
-  to bypass this check.
+- Use **one JumpCloud integration** and one single-organization API key for the US console.
+  Under **Integrations → Edit**, enter the key once. Sync, Assets and software reports share it.
+  No organization lookup, organization ID, separate connection or environment variable is needed.
+  Multi-tenant administrator keys that require an organization header are not supported.
+- Rotate credentials on the existing integration, not by deleting and recreating it. Use a key
+  from the **same organization**: the app cannot prove that a replacement key belongs to it.
+  Existing register links and approval decisions retain their internal keys across upgrades.
+  Multiple configurations, even disabled ones, block sync until reviewed.
 - Missing totals, duplicate IDs, truncated core pages or the disappearance of at least half of
   previously present devices stop the run before inventory writes. Check permissions and scope
   before retrying. A legitimate large removal also triggers this guard. Optional enrichment
@@ -291,13 +285,11 @@ set three variables so links, the Secure cookie flag, and host validation all wo
 Admins can compare the JumpCloud Assets register with local records without importing or
 changing anything. This is a separate, on-demand read, not part of scheduled sync.
 
-1. Run migrations, confirm that this is the intended organization, and check the API key has
-   organization read access and JumpCloud Assets read access (see `assets.readonly` in v2).
-2. In **Integrations**, choose **Verify organization**. For a multi-organization admin, use
-   an explicitly scoped integration. The existing single-feed restriction remains in force.
-3. **Edit → Enable asset register preview → Save changes**, then **Check access**.
+1. Run migrations and check that the existing key has JumpCloud Assets read access
+   (see `assets.readonly` in v2).
+2. **Edit → Enable asset register preview → Save changes**, then **Check access**.
    An empty result is different from an inaccessible, unsupported or incomplete response.
-4. Open **Compare asset register**. Choose devices, accessories or locations. Filter results
+3. Open **Compare asset register**. Choose devices, accessories or locations. Filter results
    by match state. **Check system** refreshes only a single remote summary; **History** shows
    remote event types and dates, not notes. **Export all CSV** runs a fresh comparison of the
    entire chosen kind, not just visible rows.
@@ -314,7 +306,7 @@ labels need a mapping review. Preview itself never changes inventory.
 
 ### Local register approvals (off by default)
 
-After verifying the organization and comparing two previews against known inventory, an admin
+After comparing two previews against known inventory, an admin
 can select **Edit → Allow local approvals** on a JumpCloud integration with preview enabled.
 This is separate from the scheduled sync switch. With approvals on, **even the primary user
 is only a suggestion**. Use the normal handover workflow for assignments. Turning approvals
@@ -382,7 +374,7 @@ snapshot alone does not make a person inactive.
 
 ### JumpCloud software review (optional, admin only)
 
-Verify the organization, then use **Integrations → Edit → Software review**. The three
+Use **Integrations → Edit → Software review**. The three
 options are disabled by default. **Software → JumpCloud review** opens the first enabled
 report. Each view fetches fresh data using GET requests. Results are not written to the
 database, and no employee usage or account endpoints are called.
@@ -395,8 +387,7 @@ database, and no employee usage or account endpoints are called.
 
 The inventory reads organization-wide lists and filters them in memory. A partial source is
 marked; absence is not proof of uninstallation. A managed deployment is not a paid seat.
-The per-report limit is `fleet_request_limit` (default 100, includes retries, excludes the
-organization check). The report requires access to the appropriate System Insights, software
+The per-report limit is `fleet_request_limit` (default 100, includes retries). The report requires access to the appropriate System Insights, software
 management and/or SaaS read endpoints. A small limit may prevent large reports completing.
 
 Annual contract costs, estimates and potential savings are separate totals by currency.
@@ -503,7 +494,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.3.4
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.5
 ```
 
 ## Backups (SQLite)

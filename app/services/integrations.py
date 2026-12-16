@@ -32,6 +32,7 @@ def masked_settings(integration: Integration) -> dict:
             and isinstance(value, bool)
         ) or (key in jumpcloud_scope.FLEET_LIMITS and type(value) is int) else mask_value(value)
         for key, value in decrypt_settings(integration.settings_encrypted).items()
+        if key != "org_id"
     }
 
 
@@ -80,6 +81,7 @@ def create_integration(db: Session, payload: IntegrationCreate, actor: Actor) ->
         jumpcloud_scope.validate_settings(payload.settings)
         _lock_integration_writes(db)
         jumpcloud_scope.require_new_feed(db)
+        jumpcloud_scope.require_key(payload.settings)
     _check_unique_name(db, payload.name)
     integration = Integration(
         provider=payload.provider,
@@ -104,27 +106,6 @@ def create_integration(db: Session, payload: IntegrationCreate, actor: Actor) ->
     return integration
 
 
-def verify_jumpcloud_org(db: Session, integration_id: int, actor: Actor) -> Integration:
-    """Pin a legacy feed while its original key is still valid."""
-    integration = get_integration(db, integration_id)
-    if integration.provider != "jumpcloud":
-        problem(422, "Only JumpCloud integrations support organization verification.")
-    jumpcloud_scope.require_single_feed(db, integration)
-    settings = decrypt_settings(integration.settings_encrypted)
-    org = CONNECTORS["jumpcloud"].organization_id(settings)
-    if not org or (settings.get("org_id") and settings["org_id"].lower() != org):
-        problem(409, "Could not verify one JumpCloud organization. Check the current key and access.")
-    if not settings.get("org_id"):
-        _lock_integration_writes(db)
-        jumpcloud_scope.require_single_feed(db, integration)
-        settings["org_id"] = org
-        integration.settings_encrypted = encrypt_settings(settings)
-        write_audit(db, actor, "update", "integration", integration.id,
-                    build_diff({}, {"org_id": mask_value(org)}))
-        db.commit()
-    return integration
-
-
 def update_integration(
     db: Session, integration_id: int, payload: IntegrationUpdate, actor: Actor
 ) -> Integration:
@@ -132,28 +113,17 @@ def update_integration(
     data = payload.model_dump(exclude_unset=True)
     if integration.provider == "jumpcloud":
         original = integration.settings_encrypted
-        verified = False
         if "settings" in data:
             settings = data["settings"] or {}
             jumpcloud_scope.validate_settings(settings)
+            jumpcloud_scope.require_key(settings)
             current = decrypt_settings(original)
-            org = current.get("org_id")
-            if org != settings.get("org_id"):
-                problem(409, "Cannot change the JumpCloud organization without inventory review.")
-            rotating = current.get("api_key") != settings.get("api_key")
-            if rotating and org and jumpcloud_scope.has_inventory(db):
-                # Perform the network read before acquiring any database write lock.
-                if CONNECTORS["jumpcloud"].organization_id(settings) != org.lower():
-                    problem(409, "The new key could not verify the saved JumpCloud organization.")
-                verified = True
         # Even a quarantined legacy configuration must be safe to switch off.
         if db.get_bind().dialect.name == "sqlite":
             _lock_integration_writes(db)
         db.refresh(integration, with_for_update=True)
         if integration.settings_encrypted != original:
             problem(409, "Integration settings changed. Reload before saving.")
-        if "settings" in data and rotating and not verified and jumpcloud_scope.has_inventory(db):
-            problem(409, "Verify the JumpCloud organization before rotating the key.")
         if data.get("enabled") is not False or "settings" in data:
             jumpcloud_scope.require_single_feed(db, integration, replacing="settings" in data)
     before: dict = {}
@@ -165,6 +135,9 @@ def update_integration(
             current.get(key) and not settings.get(key) for key in jumpcloud_scope.FLEET_FLAGS
         ):
             fleet.clear_disabled(db, settings)
+        if integration.provider == "jumpcloud" and "org_id" in current:
+            # Existing links and approval pins use this local namespace.
+            settings = {**settings, "org_id": current["org_id"]}
         integration.settings_encrypted = encrypt_settings(settings)
         after["settings"] = masked_settings(integration)
     if "name" in data:
@@ -207,6 +180,7 @@ def verify_settings(provider: str, settings: dict) -> tuple[bool, str]:
     """Test plaintext settings (used by POST /integrations?verify=true)."""
     if provider == "jumpcloud":
         jumpcloud_scope.validate_settings(settings)
+        jumpcloud_scope.require_key(settings)
     connector = CONNECTORS.get(provider)
     if connector is None:
         return False, f"No connector registered for provider {provider!r}."

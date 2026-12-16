@@ -75,7 +75,7 @@ from app.services import fleet
 from app.services.assets import UNASSIGNABLE_STATUSES, apply_assignment, next_asset_tag
 from app.services.audit import write_audit
 from app.services.auth import Actor
-from app.services.jumpcloud_scope import require_inventory_scope, require_single_feed
+from app.services.jumpcloud_scope import local_scope, require_inventory_scope, require_single_feed
 from app.services.lookups import invalidate_cache
 from app.services.warranty import _SYNCED_PURCHASE_KEYS, _SYNCED_WARRANTY_KEYS
 from app.services.webhooks import emit
@@ -228,7 +228,7 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
         encrypted = integration.settings_encrypted
         settings = decrypt_settings(encrypted)
         if provider == "jumpcloud":
-            require_inventory_scope(db, integration.id, settings.get("org_id", ""))
+            require_inventory_scope(db, integration.id, local_scope(settings))
         # Materialize every connector result before the first DB write of the
         # run: SQLite holds the write lock from first flush to commit, and the
         # connectors paginate HTTP lazily — interleaving would block every web
@@ -261,7 +261,7 @@ def _execute(db: Session, integration: Integration, run: SyncRun) -> None:
                 ))
             db.refresh(integration, with_for_update=True)
             require_single_feed(db, integration)
-            require_inventory_scope(db, integration.id, settings.get("org_id", ""))
+            require_inventory_scope(db, integration.id, local_scope(settings))
             if integration.settings_encrypted != encrypted:
                 problem(409, "JumpCloud settings changed during sync. Retry the sync.")
         # Preload lookup maps once per run and resolve every upsert from them

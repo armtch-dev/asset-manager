@@ -27,7 +27,7 @@ def feed(monkeypatch):
     def respond(request):
         assert request.method == "GET"
         assert request.headers["x-api-key"] == "test-key"
-        assert request.headers["x-org-id"] == "org"
+        assert "x-org-id" not in request.headers
         assert request.headers["accept"] == "application/json"
         calls.append((request.url.path.removeprefix("/api/v2/assets/"), dict(request.url.params)))
         reply = replies.pop(0)
@@ -37,7 +37,7 @@ def feed(monkeypatch):
         httpx.Client(base_url="https://jc.test", transport=httpx.MockTransport(respond)) as client,
         JumpCloudConnector(client)._http() as http,
     ):
-        yield AssetRegister(http, {"api_key": "test-key", "org_id": "org"}), replies, calls
+        yield AssetRegister(http, {"api_key": "test-key"}), replies, calls
 
 
 def page(*rows, total=None):

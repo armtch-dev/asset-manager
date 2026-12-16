@@ -1,7 +1,5 @@
 """Guard provider-only inventory until links are scoped by integration and org."""
 
-import re
-
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -14,8 +12,14 @@ FLEET_FLAGS = ("fleet_hardware", "fleet_apple", "fleet_security")
 FLEET_LIMITS = {"fleet_interval_hours": (24, 1, 168), "fleet_request_limit": (100, 1, 1000)}
 
 
+def require_key(settings: dict) -> None:
+    key = settings.get("api_key")
+    if not isinstance(key, str) or not key or not key.isascii() or not key.isprintable() or " " in key:
+        problem(422, "Enter a valid JumpCloud API key.")
+
+
 def validate_settings(settings: dict) -> None:
-    if settings.keys() - {"api_key", "region", "org_id", "assets_preview", "assets_approvals",
+    if settings.keys() - {"api_key", "region", "assets_preview", "assets_approvals",
                           *FLEET_FLAGS, *FLEET_LIMITS, *SOFTWARE_FLAGS, "software_titles"}:
         problem(422, "Unsupported JumpCloud setting.")
     for flag in (*FLEET_FLAGS, *SOFTWARE_FLAGS):
@@ -43,10 +47,11 @@ def validate_settings(settings: dict) -> None:
         problem(422, "Local approvals require asset register preview.")
     if settings.get("region", "us") not in ("us", "US"):
         problem(422, "Only the US JumpCloud region is supported.")
-    if "org_id" in settings:
-        org = settings["org_id"]
-        if not isinstance(org, str) or not re.fullmatch(r"[0-9a-fA-F]{24}", org):
-            problem(422, "JumpCloud org_id must be a 24-character hexadecimal ID.")
+
+
+def local_scope(settings: dict) -> str:
+    """Keep existing local link keys; never send this namespace to JumpCloud."""
+    return (settings.get("org_id") or "single").lower()
 
 
 def require_new_feed(db: Session) -> None:
@@ -85,4 +90,6 @@ def require_single_feed(db: Session, integration: Integration, *, replacing: boo
     if feeds != [(integration.id, integration.settings_encrypted)]:
         problem(409, "JumpCloud integration is missing, changed or ambiguous. Review its scope.")
     if not replacing:
-        validate_settings(decrypt_settings(integration.settings_encrypted))
+        stored = decrypt_settings(integration.settings_encrypted)
+        stored.pop("org_id", None)  # Pre-1.3.5 local namespace, not a connection option.
+        validate_settings(stored)

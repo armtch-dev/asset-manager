@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.integrations import CONNECTORS, encrypt_settings
 from app.models import Asset, Category, Integration, SourceLink, SyncRun
 
-ORG = "0123456789abcdef01234567"
+ORG = "single"
 ROOT = "/api/v2/assets/"
 
 
@@ -25,7 +25,7 @@ def record(key, system=None, **values):
 @pytest.fixture
 def preview(db, monkeypatch):
     feed = Integration(name="Register", provider="jumpcloud", enabled=False,
-                       settings_encrypted=encrypt_settings({"api_key": "private", "org_id": ORG,
+                       settings_encrypted=encrypt_settings({"api_key": "private",
                                                             "assets_preview": True}))
     db.add(feed)
     db.add(Asset(name="Local", asset_tag="AT-001", category_id=db.scalar(select(Category.id)),
@@ -43,10 +43,9 @@ def preview(db, monkeypatch):
     calls = []
 
     def handler(request):
-        assert request.method == "GET" and request.headers["x-org-id"] == ORG
+        assert request.method == "GET" and "x-org-id" not in request.headers
+        assert request.headers["x-api-key"] == "private"
         calls.append(request.url.path)
-        if request.url.path == f"/api/organizations/{ORG}":
-            return httpx.Response(200, json={"_id": ORG})
         payload = routes[request.url.path.removeprefix(ROOT)]
         return httpx.Response(payload) if isinstance(payload, int) else httpx.Response(200, json=payload)
 
@@ -66,10 +65,26 @@ def test_preview_html_api_export_and_repeat_do_not_change_inventory(db, preview,
     assert html.status_code == 200 and "AT-001" in html.text and "Register only" in html.text
     csv = admin_client.get("/api/v1" + path + "/export.csv")
     assert "'=SUM(1)" in csv.text and "AT-001" in csv.text
-    assert len(calls) == 12
+    assert len(calls) == 8
     db.expire_all()
     assert db.scalars(select(Asset)).one().name == "Local"
     assert db.scalar(select(SourceLink)) is None and db.scalar(select(SyncRun)) is None
+
+
+def test_legacy_register_links_survive_key_rotation_without_org_header(db, preview, admin_client):
+    path, routes, calls = preview
+    feed = db.scalar(select(Integration))
+    legacy = "0123456789abcdef01234567"
+    feed.settings_encrypted = encrypt_settings({"api_key": "old", "org_id": legacy,
+                                                "assets_preview": True})
+    db.add(SourceLink(integration_id=feed.id, organization_id=legacy, resource_kind="device",
+                      external_id="one", asset_id=db.scalar(select(Asset.id))))
+    db.commit()
+    routes["devices"] = page(record("one", Name="Laptop"))
+    assert admin_client.post(f"/integrations/{feed.id}/edit", data={"api_key": "private"}).is_success
+    report = admin_client.get("/api/v1" + path)
+    assert report.json()["rows"][0]["tag"] == "AT-001"
+    assert calls == [ROOT + "field-configurations", ROOT + "devices"]
 
 
 def test_disabled_and_viewer_requests_never_reach_provider(db, preview, viewer_client, admin_client):
@@ -77,7 +92,7 @@ def test_disabled_and_viewer_requests_never_reach_provider(db, preview, viewer_c
     for suffix in ("", "/systems/sys1", "/devices/one/history", "/export.csv"):
         assert viewer_client.get("/api/v1" + path + suffix).status_code == 403
     feed = db.scalar(select(Integration))
-    feed.settings_encrypted = encrypt_settings({"api_key": "private", "org_id": ORG})
+    feed.settings_encrypted = encrypt_settings({"api_key": "private"})
     db.commit()
     assert admin_client.get("/api/v1" + path).status_code == 409
     assert not calls
@@ -92,7 +107,7 @@ def test_web_opt_in_preserves_masked_key(db, preview, admin_client):
     assert admin_client.get("/api/v1" + path).status_code == 409
     assert admin_client.post(edit, data={"preview_control": "1", "assets_preview": "on"}).is_success
     assert admin_client.get("/api/v1" + path).status_code == 200
-    assert len(calls) == 3
+    assert len(calls) == 2
 
 
 def test_scoped_links_exclude_foreign_legacy_ids_and_preserve_conflicts(db, preview, admin_client):

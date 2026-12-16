@@ -45,10 +45,8 @@ def _register(db, integration_id, *, approval=False):
         problem(409, "Enable asset register preview in the integration settings first.")
     if approval and not settings.get("assets_approvals"):
         problem(409, "Local approvals are disabled for this integration.")
-    org = settings.get("org_id", "").lower()
+    org = jumpcloud_scope.local_scope(settings)
     connector = CONNECTORS["jumpcloud"]
-    if not org or connector.organization_id(settings) != org:
-        problem(409, "Verify the JumpCloud organization before comparing records.")
     try:
         with connector._http() as client:
             yield AssetRegister(client, settings), org

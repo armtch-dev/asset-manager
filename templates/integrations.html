@@ -53,13 +53,8 @@
       </div>
     </div>
     {% if user.role == 'admin' %}
-    {% if integration.provider == 'jumpcloud' %}
+    {% if integration.id == software_feed or integration.id in previews %}
     <div class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">
-      <button type="button" class="font-medium text-brand-600 hover:underline dark:text-brand-300"
-              hx-post="/integrations/{{ integration.id }}/verify-organization"
-              hx-target="#org-{{ integration.id }}" hx-disabled-elt="this">Verify organization</button>
-      before resetting your API key.
-      <div id="org-{{ integration.id }}" role="status"></div>
       {% if integration.id == software_feed %}
       <a class="btn-secondary mt-3" href="/integrations/{{ integration.id }}/software">Review software</a>
       {% endif %}

@@ -146,24 +146,24 @@ def test_concurrent_runs_share_client_not_coverage_or_headers(monkeypatch):
     monkeypatch.setattr(base.time, "sleep", lambda _: None)
 
     def respond(request):
-        org = request.headers.get("x-org-id")
-        assert org == (request.headers["x-api-key"] or None)
+        assert "x-org-id" not in request.headers
+        key = request.headers["x-api-key"]
         if request.url.path == SYSTEMS:
             barrier.wait(timeout=5)
             return httpx.Response(200, json={"totalCount": 1, "results": [{"_id": "a"}]})
-        if request.url.path == SYSTEM_INFO_PATH and org:
+        if request.url.path == SYSTEM_INFO_PATH and key == "degraded":
             raise httpx.ReadTimeout("private")
         return httpx.Response(200, json=[])
 
-    def run(org):
+    def run(key):
         connector = JumpCloudConnector(client)
-        assert len(list(connector.fetch_devices({"api_key": org, "org_id": org}))) == 1
+        assert len(list(connector.fetch_devices({"api_key": key}))) == 1
         return connector.unavailable, connector.pop_warnings()
 
     with (
         httpx.Client(base_url="https://jc.test", transport=httpx.MockTransport(respond)) as client,
         ThreadPoolExecutor(2) as pool,
     ):
-        degraded, clean = pool.map(run, ["org", ""])
+        degraded, clean = pool.map(run, ["degraded", "clean"])
     assert degraded[0] == {SYSTEM_INFO_PATH} and degraded[1]
     assert clean == (set(), [])

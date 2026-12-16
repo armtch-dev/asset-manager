@@ -360,14 +360,11 @@ class JumpCloudConnector:
     def _headers(settings: dict) -> dict[str, str]:
         # v2 endpoints (Apple MDM in particular) reply 406 unless the Accept
         # header is explicitly application/json — httpx's default */* is refused.
-        headers = {
+        return {
             "x-api-key": settings.get("api_key", ""),
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
-        if settings.get("org_id"):
-            headers["x-org-id"] = settings["org_id"]
-        return headers
 
     def _paginate(self, settings: dict, path: str) -> Iterator[dict]:
         # Only reaching the advertised total with unique IDs proves completeness.
@@ -650,33 +647,6 @@ class JumpCloudConnector:
                         "ambiguous, assignment not synced"
                     )
         return bindings
-
-    def organization_id(self, settings: dict) -> str | None:
-        """Resolve one unambiguous organization or verify access to an already pinned ID."""
-        org = settings.get("org_id")
-        if not settings.get("api_key") or (org and not re.fullmatch(r"[a-fA-F0-9]{24}", org)):
-            return None
-        path = f"/api/organizations/{org}" if org else "/api/organizations"
-        try:
-            with self._http() as client:
-                response = get_with_retry(
-                    client, path, headers=self._headers(settings),
-                    params={"fields": "_id"} if org else {"fields": "_id", "limit": 2},
-                )
-                if response.status_code != 200:
-                    return None
-                data = response.json()
-                if not org:
-                    rows, total = _core_page(response, 0)
-                    if total != 1:
-                        return None
-                    data = rows[0]
-                value = data.get("_id") if isinstance(data, dict) else None
-                if isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{24}", value):
-                    return value.lower()
-        except (httpx.HTTPError, ValueError, TypeError):
-            pass
-        return None
 
     def test_connection(self, settings: dict) -> tuple[bool, str]:
         try:
