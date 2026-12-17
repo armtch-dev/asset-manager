@@ -1,9 +1,7 @@
 """OAuth 2.1 authorization server for the /mcp connector.
 
-claude.ai and Claude Desktop can only attach a *custom connector* over OAuth —
-their UI has no field for a static bearer header — so the app issues its own
-tokens rather than delegating to an external IdP. Everything here is scoped to
-that job:
+The app issues its own credentials for connectors such as Claude. These
+credentials are valid only for this deployment's MCP resource:
 
 * **Public clients only.** A browser-launched connector cannot keep a secret, so
   there is no ``client_secret`` anywhere; PKCE with S256 is mandatory and is what
@@ -32,12 +30,13 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models import OAuthClient, OAuthCode, OAuthToken, User, as_utc, utcnow
 from app.services.auth import LAST_USED_REFRESH, Actor
 
 #: Everything this authorization server understands. "write" implies "read".
 SCOPES = ("read", "write")
-DEFAULT_SCOPE = "write"
+DEFAULT_SCOPE = "read"
 
 CODE_TTL = timedelta(minutes=5)
 ACCESS_TTL = timedelta(hours=1)
@@ -75,8 +74,19 @@ class OAuthError(Exception):
 # --------------------------------------------------------------------------- #
 
 
+def resource_url() -> str:
+    return f"{get_settings().mcp_origin}/mcp"
+
+
+def validate_resource(resources: list[str]) -> None:
+    # Clients omitting resource target this deployment's only protected resource.
+    if resources and resources != [resource_url()]:
+        raise OAuthError("invalid_target", "Use the MCP resource URL advertised by this server.")
+
+
 def _hash(plaintext: str) -> str:
-    return hashlib.sha256(plaintext.encode()).hexdigest()
+    # Bind codes and both token types to this origin; never accept legacy unbound hashes.
+    return hashlib.sha256(f"{resource_url()}\0{plaintext}".encode()).hexdigest()
 
 
 def _secret() -> str:
@@ -89,25 +99,25 @@ def _secret() -> str:
 
 
 def normalize_scope(requested: str | None) -> str:
-    """Reduce a space-separated scope request to exactly "read" or "write".
-
-    Unknown scope values are dropped rather than rejected: MCP clients routinely
-    ask for vendor-specific extras, and failing the whole authorization over one
-    unrecognized word would break the connector for no security gain. A request
-    that names nothing we know (including no scope at all) gets the documented
-    default, ``write``.
-    """
-    wanted = {value for value in (requested or "").split() if value in SCOPES}
+    """Allow client-specific extras only alongside a supported scope."""
+    wanted = set((requested or "").split())
+    if not wanted:
+        return DEFAULT_SCOPE
     if "write" in wanted:
         return "write"
     if "read" in wanted:
         return "read"
-    return DEFAULT_SCOPE
+    raise OAuthError("invalid_scope", "Request read or write access.")
+
+
+def consent_scope(requested: str, role: str) -> str:
+    scope = normalize_scope(requested)
+    return scope if role == "admin" else "read"
 
 
 def effective_role(scope: str, user_role: str) -> str:
     """The role a grant acts with: never wider than the user's own."""
-    return "viewer" if scope == "read" else user_role
+    return user_role if scope == "write" else "viewer"
 
 
 # --------------------------------------------------------------------------- #
@@ -122,7 +132,14 @@ def validate_redirect_uri(uri: str) -> None:
     (they open a throwaway listener on 127.0.0.1); everything else must be TLS,
     because the code travels in the query string.
     """
-    parts = urlsplit(uri)
+    try:
+        parts = urlsplit(uri)
+        _ = parts.port  # Validate the port before displaying the callback host.
+    except ValueError as exc:
+        raise OAuthError("invalid_redirect_uri", "Invalid callback URL.") from exc
+    if (parts.username is not None or "#" in uri or "\\" in uri or len(uri) > 500
+            or any(c.isspace() or ord(c) < 32 for c in uri)):
+        raise OAuthError("invalid_redirect_uri", "Invalid callback URL.")
     if parts.scheme == "https" and parts.hostname:
         return
     if parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1"):
@@ -280,7 +297,9 @@ def exchange_code(
     return pair
 
 
-def refresh(db: Session, *, refresh_token: str, client_id: str | None = None) -> TokenPair:
+def refresh(
+    db: Session, *, refresh_token: str, client_id: str | None = None, scope: str | None = None,
+) -> TokenPair:
     """Rotate a refresh token: invalidate the old row, issue a fresh pair.
 
     Replaying an already-rotated (or revoked) refresh token is the classic sign
@@ -307,8 +326,11 @@ def refresh(db: Session, *, refresh_token: str, client_id: str | None = None) ->
     if as_utc(row.refresh_expires_at) <= utcnow():
         raise OAuthError("invalid_grant", "The refresh token has expired; sign in again.")
 
+    granted = normalize_scope(scope) if scope else row.scope
+    if granted == "write" and row.scope != "write":
+        raise OAuthError("invalid_scope", "Refresh cannot increase access.")
     row.revoked_at = utcnow()
-    pair = _issue(db, row.client_id, row.user_id, row.scope)
+    pair = _issue(db, row.client_id, row.user_id, granted)
     db.commit()
     return pair
 
@@ -469,7 +491,9 @@ def list_grants(db: Session) -> list[Grant]:
                 active=live,
             )
             continue
-        grant.scope = token.scope  # the newest rotation wins
+        # A read-only reconnection does not revoke another session's write grant.
+        if not grant.active or (live and token.scope == "write"):
+            grant.scope = token.scope
         grant.active = grant.active or live
         if token.last_used_at is not None and (
             grant.last_used_at is None or token.last_used_at > grant.last_used_at

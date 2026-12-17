@@ -27,13 +27,15 @@ services:
       # labels when an asset has no company set.
       # ORG_NAME: Acme Inc
       #
-      # Built-in MCP connector at https://<your-host>/mcp for Claude and other
-      # MCP clients. Off by default; every request needs an API token and the
-      # token's role decides read-only (viewer) vs. read-write (admin).
+      # MCP is off by default. For Claude, set both MCP_ENABLED and the public
+      # HTTPS origin; OAuth clients register automatically and sign in, while
+      # static API tokens can also authenticate. See README for the discovery
+      # matrix, public DNS/HTTPS, proxy routing and external checks. After
+      # changing Compose environment, run: docker compose up -d --force-recreate app
       # MCP_ENABLED: "true"
       #
-      # Behind a reverse proxy terminating TLS, set the public URL + host
-      # allowlist, and trust the proxy's forwarded scheme/host headers:
+      # Preserve public Host and Authorization and the WWW-Authenticate
+      # response header; trust forwarded headers only from your proxy IPs:
       # BASE_URL: https://assets.example.com
       # ALLOWED_HOSTS: assets.example.com
       # FORWARDED_ALLOW_IPS: "127.0.0.1"

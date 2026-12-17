@@ -89,6 +89,70 @@ def test_placeholder_secret_key_rejected_in_production(monkeypatch):
         get_settings.cache_clear()
 
 
+@pytest.mark.parametrize(
+    ("base_url", "allowed_hosts", "warning"),
+    [
+        ("http://localhost:8080", "", "HTTPS"),
+        ("https://localhost", "", "Localhost"),
+        ("https://127.0.0.1", "", "not public"),
+        ("https://bad_host.example", "", "invalid hostname"),
+        ("https://assets.example.com/path", "", "without a path"),
+        ("https://assets.example.com?query=1", "", "without a path"),
+        ("https://assets.example.com#fragment", "", "without a path"),
+        ("https://assets.example.com:8443", "", "port 443"),
+        ("https://assets.example.com:bad", "", "invalid host or port"),
+        ("https://assets.example.com", "other.example.com", "ALLOWED_HOSTS"),
+        ("https://user@assets.example.com", "", "without credentials"),
+    ],
+)
+def test_mcp_public_configuration_warnings(base_url, allowed_hosts, warning):
+    settings = Settings(base_url=base_url, allowed_hosts=allowed_hosts)
+    assert any(warning in item for item in settings.mcp_configuration_warnings())
+
+
+def test_mcp_origin_and_valid_public_configuration():
+    settings = Settings(base_url="https://assets.example.com/", allowed_hosts="*.example.com")
+    assert settings.mcp_origin == "https://assets.example.com"
+    assert settings.mcp_configuration_warnings() == []
+    assert Settings(base_url="http://localhost:8080/").mcp_origin == "http://localhost:8080"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "origin"),
+    [
+        ("HTTPS://user:secret@Assets.Example.COM:443/path?token=secret#fragment", "https://assets.example.com"),
+        ("http://LOCALHOST:80/", "http://localhost"),
+        ("http://[::1]:8080/", "http://[::1]:8080"),
+        ("https://assets.example.com:8443", "https://assets.example.com:8443"),
+        ("https://assets.example.com:bad", ""),
+    ],
+)
+def test_mcp_origin_sanitizes_and_normalizes(base_url, origin):
+    assert Settings(base_url=base_url).mcp_origin == origin
+
+
+@pytest.mark.parametrize(
+    ("enabled", "base_url", "message"),
+    [
+        (False, "http://localhost:8080", "connector is disabled"),
+        (True, "http://localhost:8080", "not configured for public use"),
+        (True, "https://assets.example.com/", "Configuration does not verify public reachability"),
+    ],
+)
+def test_admin_mcp_configuration_status(admin_client, monkeypatch, enabled, base_url, message):
+    from app.web import admin
+
+    settings = Settings(mcp_enabled=enabled, base_url=base_url)
+    monkeypatch.setattr(admin, "get_settings", lambda: settings)
+    response = admin_client.get("/admin?tab=tokens")
+    assert response.status_code == 200
+    assert message in response.text
+    if enabled and not settings.mcp_configuration_warnings():
+        assert f'{settings.mcp_origin}/mcp' in response.text
+    elif enabled:
+        assert "MCP connector URL" not in response.text
+
+
 def test_placeholder_secret_key_allowed_in_development(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("SECRET_KEY", PLACEHOLDER_SECRET_KEY)

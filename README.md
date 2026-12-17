@@ -125,7 +125,7 @@ All configuration is via environment variables (or a local `.env` file in develo
 | `LOG_LEVEL` | `info` | Log verbosity (structured logs to stdout). |
 | `ADMIN_EMAIL` | `admin@localhost` | Email of the admin account created on first run (only when no users exist). Its password is always generated and logged once to stdout, never taken from an environment variable. |
 | `ALLOWED_HOSTS` | — (no restriction) | Comma-separated host allowlist. Requests whose `Host` header isn't listed get a `400`. Entries may include a scheme/port/path (only the hostname is used); wildcards like `*.example.com` are supported. Leave empty to accept any host. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse-proxy IP(s) trusted to set `X-Forwarded-Proto`/`X-Forwarded-Host`. uvicorn runs with `--proxy-headers`; set this to the proxy's IP (or `*` within a trusted network) so the app sees the real HTTPS scheme and host behind TLS termination. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Trusted proxy IPs for Uvicorn's `X-Forwarded-Proto` and `X-Forwarded-For` processing. The proxy must preserve the public `Host` header. |
 | `ENVIRONMENT` | `production` (image) / `development` (local) | Controls dev conveniences (schema bootstrap, auto secret). |
 | `WEB_WORKERS` | `1` | Number of uvicorn workers in the container. |
 | `UPDATE_CHECK` | `true` | Check GitHub Releases for a newer version and show it in the sidebar footer. Set `false` to disable (zero HTTP calls). |
@@ -247,9 +247,8 @@ set three variables so links, the Secure cookie flag, and host validation all wo
 
 - `BASE_URL` — the public HTTPS URL, e.g. `https://assets.example.com`.
 - `ALLOWED_HOSTS` — the public domain(s), e.g. `assets.example.com`.
-- `FORWARDED_ALLOW_IPS` — the proxy's IP, or `*` if the app is only reachable from a
-  trusted network. This lets uvicorn honor the proxy's `X-Forwarded-Proto`/`-Host`
-  headers so the app knows it is being served over HTTPS.
+- `FORWARDED_ALLOW_IPS` — the trusted proxy IPs. Uvicorn uses `X-Forwarded-Proto` for the
+  scheme, not `X-Forwarded-Host` for the hostname. Preserve the public `Host` header.
 
 ### JumpCloud sync safeguards
 
@@ -463,17 +462,34 @@ other MCP client) can search the inventory, look people up, create and update as
 them out and take them back, read dashboard stats, and work through lost/stolen reports.
 There is nothing to install on the client side: it is one URL on the deployment itself.
 
-Turn it on with a single environment variable and restart:
+For public access, point public DNS (including IPv4) at an HTTPS endpoint on port 443.
+Configure TLS and a reverse proxy to route `/mcp`, `/.well-known/`, `/oauth/`, and
+browser sign-in paths to the app. Preserve the public `Host` and `Authorization` request
+headers and the `WWW-Authenticate` response header. Trust forwarded headers only from
+known proxy IPs; set `FORWARDED_ALLOW_IPS` accordingly. Do not expose HTTP credentials.
+
+Set both variables on the Compose **app service** (a `.env` value alone is not passed
+through unless referenced by the service):
 
 ```yaml
-# docker-compose.yml
 environment:
   MCP_ENABLED: "true"
+  BASE_URL: https://assets.example.com
+  # ALLOWED_HOSTS: assets.example.com  # if restricting hosts
+  # FORWARDED_ALLOW_IPS: <trusted-proxy-ip>
 ```
 
-The connector URL is then **`https://your-host/mcp`** (streamable HTTP). With
-`MCP_ENABLED` unset or `false` nothing is mounted and the path — along with the OAuth
-endpoints below — simply 404s.
+Use the public HTTPS origin, without a path or trailing slash. If `ALLOWED_HOSTS` is set,
+it must include the public hostname. Recreate the container during a maintenance window
+(`restart` alone does not apply changed Compose environment settings):
+
+```sh
+docker compose up -d --force-recreate app
+docker compose exec -T app printenv MCP_ENABLED BASE_URL
+```
+
+The canonical connector URL is **`https://assets.example.com/mcp`** (streamable HTTP).
+Configuration alone does not establish public reachability.
 
 Authentication is the app's own, in two flavours — a request with neither is refused:
 
@@ -481,16 +497,21 @@ Authentication is the app's own, in two flavours — a request with neither is r
   identity provider to set up. A client that hits `/mcp` without credentials is pointed at
   the deployment's sign-in page, and after you approve the connector it holds a token tied
   to *your* account: it acts as you, with your role, and its changes are audited under your
-  name.
+  name. Clients register automatically using OAuth dynamic client registration and PKCE;
+  no client secret is issued. OAuth access and refresh tokens are bearer credentials, not
+  client secrets. Access defaults to read; write requires explicit approval by an admin.
 - **An API token.** Create one under **Admin → API tokens** (shown once) and send it as
   `Authorization: Bearer <api-token>`. The token's role is the permission model: an
   **admin** token unlocks the write tools, a **viewer** token gives a read-only connector
-  where the write tools come back with a permission error and everything else keeps working.
+  where write tools return a permission error. Lost/stolen reports are admin-only even
+  for reads. Direct REST bearer access requires a static API token, not an MCP OAuth token
+  (browser sessions also work).
 
 **Claude.ai / Claude Desktop** — add a *custom connector* with the URL
-`https://assets.example.com/mcp` and **sign in when prompted**. Their connector UI has no
-field for a custom header, so OAuth is the way in; a browser window opens on your own
-deployment, you sign in (2FA included) and approve, and that is the whole setup.
+`https://assets.example.com/mcp` and **sign in when prompted**. Choose OAuth with automatic
+registration (DCR) when asked. Sign in to your own deployment, verify the callback host
+and approve the access needed. OAuth preserves individual attribution. Where static
+bearer authentication is offered, sharing an API token also shares its permissions.
 
 **Claude Code** — either works:
 
@@ -503,9 +524,41 @@ claude mcp add --transport http assets https://assets.example.com/mcp \
   --header "Authorization: Bearer your-api-token"
 ```
 
+**Upgrade to 1.3.8:** existing OAuth users must reconnect once because credential digests,
+including refresh-token digests, are bound to the canonical MCP resource. Changing the public
+origin also requires reconnecting. Static API tokens are unaffected.
+
 Connected apps are listed under **Admin → API tokens → Connected apps** — one row per app
 and user, with a **Revoke** button that disconnects it immediately (the app then has to be
 reconnected and approved again).
+
+### Check from outside the private network
+
+Without credentials or redirect following, compare the responses to this verified baseline
+(the enabled column uses `https://assets.example.com`):
+
+| Request | Default settings | MCP enabled, public HTTPS BASE_URL |
+|---|---|---|
+| POST `/mcp` (JSON-RPC initialize) | 404 HTML | 401 with Bearer `resource_metadata` URL |
+| GET `/mcp` | 404 HTML | 405, no event stream |
+| POST `/mcp/` | 404 HTML | 307 to `/mcp` |
+| GET `/.well-known/oauth-protected-resource/mcp` | 404 HTML | 200 JSON |
+| GET `/.well-known/oauth-protected-resource` | 404 HTML | 200 JSON |
+| GET `/.well-known/oauth-authorization-server` | 404 HTML | 200 JSON |
+
+```sh
+origin=https://assets.example.com
+curl -sS -i "$origin/mcp" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup-check","version":"1"}}}'
+curl -sS -i "$origin/.well-known/oauth-protected-resource/mcp"
+curl -sS -i "$origin/.well-known/oauth-authorization-server"
+```
+
+Compare status, content type, challenge and advertised origins. Redirects, HTML challenges,
+TLS errors or mismatched origins point to routing or configuration problems. Do not share
+credentials, authorization codes or full logs. A matching baseline is not proof of a
+successful Claude connection.
 
 Notes:
 
@@ -525,7 +578,7 @@ and multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
 ```sh
 docker pull ghcr.io/armtch-dev/asset-manager:latest
 # or pin a version:
-docker pull ghcr.io/armtch-dev/asset-manager:1.3.7
+docker pull ghcr.io/armtch-dev/asset-manager:1.3.8
 ```
 
 ## Backups (SQLite)

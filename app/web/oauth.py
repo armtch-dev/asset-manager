@@ -26,6 +26,7 @@ parse the error simply retries forever.
 """
 
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -53,7 +54,7 @@ NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def _base_url() -> str:
     """Public origin of this deployment, without a trailing slash."""
-    return get_settings().base_url.rstrip("/")
+    return get_settings().mcp_origin
 
 
 def resource_metadata_url() -> str:
@@ -79,7 +80,7 @@ def protected_resource_metadata() -> Response:
     base = _base_url()
     return JSONResponse(
         {
-            "resource": f"{base}{MCP_PATH}",
+            "resource": oauth_service.resource_url(),
             "authorization_servers": [base],
             "scopes_supported": list(SCOPES),
             "bearer_methods_supported": ["header"],
@@ -240,7 +241,11 @@ def authorize_page(
             "Only code_challenge_method=S256 is supported.", state,
         )
 
-    normalized = oauth_service.normalize_scope(scope)
+    try:
+        oauth_service.validate_resource(request.query_params.getlist("resource"))
+        normalized = oauth_service.consent_scope(scope, user.role)
+    except OAuthError as exc:
+        return _error_redirect(redirect_uri, exc.error, exc.description, state)
     return templates.TemplateResponse(
         request,
         "oauth_consent.html",
@@ -250,7 +255,9 @@ def authorize_page(
             "redirect_uri": redirect_uri,
             "state": state,
             "scope": normalized,
-            "scope_description": oauth_service.SCOPE_DESCRIPTIONS[normalized],
+            "descriptions": oauth_service.SCOPE_DESCRIPTIONS,
+            "callback_host": urlsplit(redirect_uri).hostname,
+            "resource": oauth_service.resource_url(),
             "code_challenge": code_challenge,
             "code_challenge_method": code_challenge_method,
             "user": user,
@@ -270,6 +277,7 @@ def authorize_submit(
     code_challenge: Annotated[str, Form()] = "",
     code_challenge_method: Annotated[str, Form()] = "",
     decision: Annotated[str, Form()] = "deny",
+    resource: Annotated[list[str] | None, Form()] = None,
 ) -> Response:
     """Record the consent decision and redirect back to the client.
 
@@ -296,11 +304,16 @@ def authorize_submit(
             "PKCE is required: send code_challenge with code_challenge_method=S256.", state,
         )
 
+    try:
+        oauth_service.validate_resource(resource or [])
+        granted = oauth_service.consent_scope(scope, user.role)
+    except OAuthError as exc:
+        return _error_redirect(redirect_uri, exc.error, exc.description, state)
     code = oauth_service.create_authorization_code(
         db,
         client,
         user,
-        scope=oauth_service.normalize_scope(scope),
+        scope=granted,
         code_challenge=code_challenge,
         redirect_uri=redirect_uri,
     )
@@ -337,9 +350,12 @@ def token(
     client_id: Annotated[str, Form()] = "",
     code_verifier: Annotated[str, Form()] = "",
     refresh_token: Annotated[str, Form()] = "",
+    resource: Annotated[list[str] | None, Form()] = None,
+    scope: Annotated[str, Form()] = "",
 ) -> Response:
     """Both grants, form-encoded, no client authentication (public clients)."""
     try:
+        oauth_service.validate_resource(resource or [])
         if grant_type == "authorization_code":
             pair = oauth_service.exchange_code(
                 db,
@@ -350,7 +366,7 @@ def token(
             )
         elif grant_type == "refresh_token":
             pair = oauth_service.refresh(
-                db, refresh_token=refresh_token, client_id=client_id or None
+                db, refresh_token=refresh_token, client_id=client_id or None, scope=scope
             )
         else:
             raise OAuthError(

@@ -321,7 +321,8 @@ def _auth_settings(base_url: str):
 
 @pytest.mark.parametrize(
     ("base_url", "expect_secure"),
-    [("https://assets.example.com", True), ("http://localhost:8080", False)],
+    [("https://assets.example.com", True), (" HTTPS://Assets.Example.com/", True),
+     ("http://localhost:8080", False)],
 )
 def test_auth_cookies_secure_flag_follows_base_url(monkeypatch, base_url, expect_secure):
     monkeypatch.setattr(auth_module, "get_settings", lambda: _auth_settings(base_url))

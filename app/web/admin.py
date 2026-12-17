@@ -85,7 +85,8 @@ def _tab_context(db: DbSession, user, tab: str, **extra) -> dict:
         # when MCP_ENABLED is off.
         settings = get_settings()
         context["mcp_enabled"] = settings.mcp_enabled
-        context["mcp_url"] = f"{settings.base_url.rstrip('/')}/mcp"
+        context["mcp_url"] = f"{settings.mcp_origin}/mcp"
+        context["mcp_warnings"] = settings.mcp_configuration_warnings()
     elif tab == "webhooks":
         webhooks = webhook_service.list_webhooks(db)
         context.update(

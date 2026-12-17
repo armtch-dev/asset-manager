@@ -47,7 +47,7 @@ class OAuthCode(Base):
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     client_id: Mapped[int] = mapped_column(ForeignKey("oauth_client.id"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
-    scope: Mapped[str] = mapped_column(String(50), default="write")
+    scope: Mapped[str] = mapped_column(String(50), default="read")
     #: The S256 challenge; the token endpoint recomputes it from the verifier.
     code_challenge: Mapped[str] = mapped_column(String(128))
     #: Echoed back at the token endpoint and compared byte for byte.
@@ -74,7 +74,7 @@ class OAuthToken(Base):
     refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     client_id: Mapped[int] = mapped_column(ForeignKey("oauth_client.id"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
-    scope: Mapped[str] = mapped_column(String(50), default="write")
+    scope: Mapped[str] = mapped_column(String(50), default="read")
     access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     refresh_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

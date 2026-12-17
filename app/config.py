@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import secrets
 from functools import lru_cache
@@ -46,8 +47,8 @@ class Settings(BaseSettings):
 
     # Serve the built-in MCP connector at /mcp (see app/mcp_server.py). Off by
     # default: enabling it publishes an AI-agent entry point to the inventory,
-    # so it is an explicit operator decision. Every request still needs an API
-    # token, and the token's role decides read-only vs. read-write.
+    # so it is an explicit operator decision. Requests require an API token
+    # or an OAuth grant, with access limited by the associated role.
     mcp_enabled: bool = False
 
     # Optional S3-compatible object storage for attachments (uploads, photos,
@@ -81,6 +82,65 @@ class Settings(BaseSettings):
     # must be set together or the Dell warranty connector stays inert.
     dell_api_client_id: str = ""
     dell_api_client_secret: str = ""
+
+    @property
+    def mcp_origin(self) -> str:
+        """Canonical origin for MCP discovery, excluding userinfo, path and query."""
+        try:
+            parts = urlsplit(self.base_url.strip())
+            host, port = parts.hostname, parts.port
+            if parts.scheme.lower() not in ("http", "https") or not host:
+                return ""
+            host = host.lower()
+            if ":" in host:
+                host = f"[{host}]"
+            scheme = parts.scheme.lower()
+            suffix = f":{port}" if port is not None and port != {"http": 80, "https": 443}[scheme] else ""
+            return f"{scheme}://{host}{suffix}"
+        except ValueError:
+            return ""
+
+    def mcp_configuration_warnings(self) -> list[str]:
+        """Describe public connector configuration issues without blocking local use."""
+        value = self.base_url.strip()
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname or ""
+            port = parts.port
+        except ValueError:
+            return ["BASE_URL has an invalid host or port."]
+        warnings = []
+        if parts.scheme != "https":
+            warnings.append("Use HTTPS in BASE_URL for public access.")
+        if parts.username is not None or parts.password is not None or not host:
+            warnings.append("BASE_URL must have a valid hostname without credentials.")
+        else:
+            try:
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                labels = host.split(".")
+                if len(host) > 253 or any(
+                    not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                    for label in labels
+                ):
+                    warnings.append("BASE_URL has an invalid hostname.")
+                if host == "localhost" or host.endswith(".localhost"):
+                    warnings.append("Localhost is not reachable by a remote client.")
+            else:
+                if not address.is_global:
+                    warnings.append("The BASE_URL IP address is not public.")
+        if parts.path not in ("", "/") or parts.query or parts.fragment or "?" in value or "#" in value:
+            warnings.append("BASE_URL must be an origin without a path, query, or fragment.")
+        if port is not None and port != 443:
+            warnings.append("Use public HTTPS port 443 for the connector.")
+        hosts = self.parsed_allowed_hosts()
+        if host and hosts and not any(
+            pattern == "*" or pattern == host or
+            (pattern.startswith("*.") and host.endswith(pattern[1:]))
+            for pattern in hosts
+        ):
+            warnings.append("ALLOWED_HOSTS does not include the BASE_URL hostname.")
+        return warnings
 
     @property
     def files_dir(self) -> Path:

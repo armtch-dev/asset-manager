@@ -15,6 +15,7 @@ narrowing, and the admin screen that revokes a grant.
 
 import base64
 import hashlib
+import json
 import secrets
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -248,6 +249,10 @@ def test_registration_dedupes_identical_clients(oauth_client):
         "ftp://example.com/cb",
         "not-a-uri",
         "https://",  # no host
+        "https://app.example:bad/callback",
+        "https://[invalid/callback",
+        "https://name@app.example/callback",
+        "https://app.example/callback#fragment",
     ],
 )
 def test_registration_rejects_unsafe_redirect_uris(oauth_client, uri):
@@ -321,6 +326,8 @@ def test_full_authorization_code_flow(oauth_client, db):
     assert "Claude wants access to Asset Manager" in consent.text
     assert "Read and write access" in consent.text
     assert ADMIN_EMAIL in consent.text
+    assert 'dir="ltr">claude.ai</strong>' in consent.text
+    assert 'value="read"' in consent.text and ' checked' in consent.text
     assert 'value="approve"' in consent.text and 'value="deny"' in consent.text
 
     # 5d. Approving redirects back to the client with code + the verbatim state.
@@ -365,10 +372,13 @@ def test_full_authorization_code_flow(oauth_client, db):
     assert "search_assets" in {tool["name"] for tool in listed.json()["result"]["tools"]}
 
     # ...and the connector reports the human who approved it, with their role.
-    me = oauth_client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
-    ).json()
-    assert me == {"kind": "user", "id": me["id"], "label": ADMIN_EMAIL, "role": "admin"}
+    result = mcp_rpc(oauth_client, "tools/call", tokens["access_token"],
+                     {"name": "check_connection", "arguments": {}}).json()["result"]
+    me = json.loads(result["content"][0]["text"])
+    assert me["label"] == ADMIN_EMAIL and me["role"] == "admin" and me["can_write"]
+    for path in ("/api/v1/auth/me", "/api/v1/tokens"):
+        response = oauth_client.get(path, headers={"Authorization": f"Bearer {tokens['access_token']}"})
+        assert response.status_code == 401
 
 
 def test_authorization_grant_is_audited(oauth_client, db):
@@ -687,12 +697,51 @@ def test_read_scope_consent_page_says_read_only(oauth_client):
 
 @pytest.mark.parametrize(
     ("requested", "expected"),
-    [(None, "write"), ("", "write"), ("read", "read"), ("read write", "write"),
-     ("claudeai", "write"), ("read offline_access", "read")],
+    [(None, "read"), ("", "read"), ("read", "read"), ("read write", "write"),
+     ("read offline_access", "read")],
 )
 def test_scope_normalization(requested, expected):
     """Unknown scope words are ignored rather than failing the authorization."""
     assert oauth_service.normalize_scope(requested) == expected
+
+
+@pytest.mark.parametrize(("overrides", "error"), [
+    ({"scope": "unknown"}, "invalid_scope"),
+    ({"resource": "https://other.example/mcp"}, "invalid_target"),
+    ({"resource": ["https://other.example/mcp", f"{BASE_URL}/mcp"]}, "invalid_target"),
+])
+def test_consent_rejects_invalid_target_or_scope(oauth_client, overrides, error):
+    login(oauth_client)
+    params = authorize_params(register(oauth_client)["client_id"], pkce()[1], **overrides)
+    for response in (
+        oauth_client.get("/oauth/authorize", params=params, follow_redirects=False),
+        oauth_client.post("/oauth/authorize", data={**params, "decision": "approve"}, follow_redirects=False),
+    ):
+        assert query_of(response.headers["location"])["error"] == [error]
+
+
+def test_resource_binding_and_refresh_cannot_widen_access(oauth_client, monkeypatch):
+    login(oauth_client)
+    client_id = register(oauth_client)["client_id"]
+    verifier, challenge = pkce()
+    url = f"{BASE_URL}/mcp"
+    wrong = "https://other.example/mcp"
+    params = authorize_params(client_id, challenge, resource=url, scope="write")
+    assert oauth_client.get("/oauth/authorize", params=params).is_success
+    code = approve(oauth_client, {**params, "scope": "read"})
+    assert exchange(oauth_client, code, verifier, client_id, resource=wrong).json()["error"] == "invalid_target"
+    pair = exchange(oauth_client, code, verifier, client_id, resource=url).json()
+    assert pair["scope"] == "read"
+    data = {"grant_type": "refresh_token", "refresh_token": pair["refresh_token"]}
+    for extra, error in [({"resource": wrong}, "invalid_target"), ({"scope": "write"}, "invalid_scope")]:
+        assert oauth_client.post("/oauth/token", data={**data, **extra}).json()["error"] == error
+    monkeypatch.setattr(oauth_service, "get_settings", lambda: Settings(base_url="https://other.example"))
+    assert oauth_client.post("/oauth/token", data=data).json()["error"] == "invalid_grant"
+    assert mcp_rpc(oauth_client, "tools/list", pair["access_token"]).status_code == 401
+
+
+def test_viewer_cannot_approve_future_write_access():
+    assert oauth_service.consent_scope("write", "viewer") == "read"
 
 
 def test_effective_role_never_widens_the_user():
@@ -704,6 +753,14 @@ def test_effective_role_never_widens_the_user():
 # --------------------------------------------------------------------------- #
 # Admin -> API tokens -> Connected apps
 # --------------------------------------------------------------------------- #
+
+
+def test_admin_sees_highest_live_access_across_sessions(oauth_client, db):
+    first = grant_tokens(oauth_client, scope="write")
+    grant_tokens(oauth_client, scope="read")
+    assert oauth_service.list_grants(db)[0].scope == "write"
+    assert oauth_service.revoke_token(db, first["access_token"])
+    assert oauth_service.list_grants(db)[0].scope == "read"
 
 
 def test_admin_lists_and_revokes_connected_apps(oauth_client, db):

@@ -78,25 +78,34 @@
   </p>
 
   {% if mcp_enabled %}
+  {% if mcp_warnings %}
+  <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/20 dark:bg-amber-500/10">
+    <p class="text-xs font-medium text-amber-800 dark:text-amber-300">MCP is enabled, but not configured for public use:</p>
+    <ul class="mt-2 list-disc pl-5 text-xs text-amber-800 dark:text-amber-300">
+      {% for warning in mcp_warnings %}<li>{{ warning }}</li>{% endfor %}
+    </ul>
+    <p class="mt-2 text-xs text-amber-800 dark:text-amber-300">Local connections may still work. Check BASE_URL and ALLOWED_HOSTS, then recreate the app.</p>
+  </div>
+  {% else %}
   <div class="mb-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/50"
        x-data="{ copied: false }">
     <p class="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-      MCP connector URL &mdash; paste this when adding the connector to your clients.
+      MCP connector URL &mdash; paste this when adding the connector to your clients. Configuration does not verify public reachability.
     </p>
     <div class="mt-2 flex items-center gap-2">
-      <code class="min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">{{ mcp_url }}</code>
+      <code x-ref="mcpUrl" class="min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">{{ mcp_url }}</code>
       <button type="button" class="btn-secondary shrink-0 !px-3 !py-2 text-xs"
-              @click="navigator.clipboard.writeText('{{ mcp_url }}'); copied = true; setTimeout(() => copied = false, 2000)">
+              @click="navigator.clipboard.writeText($refs.mcpUrl.textContent); copied = true; setTimeout(() => copied = false, 2000)">
         <span x-show="!copied" class="flex items-center gap-1.5">{{ icon('copy', 'h-3.5 w-3.5') }} Copy</span>
         <span x-show="copied" x-cloak class="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">{{ icon('check', 'h-3.5 w-3.5') }} Copied</span>
       </button>
     </div>
   </div>
+  {% endif %}
   {% else %}
   <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/20 dark:bg-amber-500/10">
     <p class="text-xs text-amber-800 dark:text-amber-300">
-      The MCP connector is disabled. Set <code class="font-mono">MCP_ENABLED=true</code> to serve it at
-      <code class="font-mono">{{ mcp_url }}</code>.
+      The MCP connector is disabled. Set <code class="font-mono">MCP_ENABLED=true</code> and a public HTTPS <code class="font-mono">BASE_URL</code>, then recreate the app.
     </p>
   </div>
   {% endif %}

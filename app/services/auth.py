@@ -94,7 +94,7 @@ def _session_max_age() -> int:
 
 def _cookie_secure() -> bool:
     """Mark auth cookies Secure whenever the app is served over HTTPS."""
-    return get_settings().base_url.startswith("https")
+    return get_settings().base_url.strip().lower().startswith("https://")
 
 
 def set_session_cookie(response: Response, user: User) -> None:

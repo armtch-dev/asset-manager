@@ -17,8 +17,7 @@ not care which:
 
 * a static **API token** (Admin -> API tokens), for Claude Code and scripts; and
 * an **OAuth access token** issued by the app's own authorization server
-  (``app/web/oauth.py``), which is the only thing claude.ai and Claude Desktop
-  custom connectors can use — their UI has no header field. The 401 below
+  (``app/web/oauth.py``), recommended for individual attribution. The 401 below
   advertises that flow through ``WWW-Authenticate: … resource_metadata=…``.
 
 ``_McpAuthGuard`` validates the header before a single byte reaches the MCP
@@ -27,6 +26,16 @@ kinds resolve in ``app/api/deps.current_actor``, so the token's role *is* the
 permission model — a viewer token (or a read-scoped OAuth grant) yields a
 read-only connector because the API itself refuses the writes — and the audit
 trail attributes every change to whoever asked for it.
+
+OAuth access tokens are honoured by the API only on these in-process calls. The
+self-calls enter the app through ``_TrustedInProcess``, which sets a private key
+in the ASGI scope (``app.api.deps.TRUSTED_SCOPE_KEY``); that key cannot be
+supplied by a client, so the same token sent straight to ``/api/v1`` is refused.
+
+A request that carries an ``Origin`` header must carry exactly one, equal to
+``Settings.mcp_origin``, otherwise it is refused with 403 before authentication.
+Clients that send no ``Origin`` (Claude's servers, Claude Code, scripts) are
+unaffected.
 
 Tools do not talk to the API over the network. They call this very FastAPI app
 in-process through ``httpx.ASGITransport``, which keeps full parity with the
@@ -53,6 +62,7 @@ from starlette.datastructures import Headers
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from app.api.deps import TRUSTED_SCOPE_KEY, TRUSTED_SCOPE_VALUE
 from app.errors import _problem_response
 from app.version import app_version
 
@@ -87,6 +97,8 @@ CALLER_SCOPE_KEY = "asset_manager_mcp_caller"
 
 #: Asset statuses accepted by the API (``app/constants.py`` ASSET_STATUSES).
 AssetStatus = Literal["in_stock", "assigned", "in_repair", "retired", "disposed", "lost"]
+#: ``assigned`` is refused by POST /assets (assignment goes through assign_asset).
+CreateAssetStatus = Literal["in_stock", "in_repair", "retired", "disposed", "lost"]
 #: Asset conditions accepted by the API (ASSET_CONDITIONS).
 AssetCondition = Literal["new", "good", "fair", "poor"]
 #: Where a record came from (SOURCES): hand-entered, or pulled by a connector.
@@ -137,10 +149,32 @@ mcp = MCPServer(
         "it is assigned to, and lost/stolen device reports. Start with "
         "list_categories_and_lookups to learn the category/location/vendor/company ids the "
         "other tools take, and search_assets or search_people to resolve names to ids. "
-        "Write tools require an admin-role API token; with a viewer token they return a "
-        "permission error and everything else still works."
+        "Write tools, and the lost/stolen report tools (even listing), require an admin role; "
+        "with a viewer-role or read-scoped connection they return a permission error and "
+        "everything else still works."
     ),
 )
+
+
+# --------------------------------------------------------------------------- #
+# Trust boundaries: in-process marker and Origin
+# --------------------------------------------------------------------------- #
+
+
+class _TrustedInProcess:
+    """ASGI wrapper that marks a request as coming from this module's own tools.
+
+    ``httpx.ASGITransport`` cannot add scope entries, so the marker is set here,
+    on the server-controlled scope. Wire requests never pass through this class.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            scope[TRUSTED_SCOPE_KEY] = TRUSTED_SCOPE_VALUE
+        await self._app(scope, receive, send)
 
 
 # --------------------------------------------------------------------------- #
@@ -152,8 +186,9 @@ mcp = MCPServer(
 class Caller:
     """Everything a tool needs to call the API back in-process, per request."""
 
-    #: The FastAPI app to re-enter. Injected by the guard, never imported, so
-    #: this module has no import-time dependency on ``app.main``.
+    #: The FastAPI app to re-enter, wrapped in ``_TrustedInProcess``. Injected by
+    #: the guard, never imported, so this module has no import-time dependency on
+    #: ``app.main``.
     app: Any
     #: Scheme + host for the self-call, e.g. "http://assets.example.com".
     base_url: str
@@ -244,9 +279,10 @@ def _raise_for_status(response: httpx.Response) -> None:
         )
     if status == 403:
         raise ToolError(
-            f"{detail} This operation needs admin-level write access: an admin-role API "
-            "token, or an OAuth connection approved by an admin with write scope. This "
-            "connector is viewer-role / read-only. Read tools still work."
+            f"{detail} This operation needs an admin role (write tools and the lost/stolen "
+            "report tools): an admin-role API token, or an OAuth connection approved by an "
+            "admin with write scope. This connector is viewer-role / read-only; the "
+            "inventory read tools still work."
         )
     if status == 404:
         raise ToolError(
@@ -502,8 +538,9 @@ async def search_assets(
         Field(
             default=None,
             description=(
-                "Free-text search over asset tag, name, serial number, brand and model "
-                "(e.g. 'macbook', 'AT-1A2B3C4D', 'C02XK1'). Omit to browse with filters only."
+                "Case-insensitive substring search over asset tag, name, serial number, "
+                "model and synced hostname (e.g. 'macbook', 'AT-1A2B3C4D', 'C02XK1'). It does "
+                "not search brand: use the brand filter. Omit to browse with filters only."
             ),
             max_length=200,
         ),
@@ -545,7 +582,11 @@ async def search_assets(
     ] = None,
     brand: Annotated[
         str | None,
-        Field(default=None, description="Exact brand match, e.g. 'Apple'.", max_length=100),
+        Field(
+            default=None,
+            description="Case-insensitive substring match on brand, e.g. 'Apple'.",
+            max_length=100,
+        ),
     ] = None,
     include_deleted: Annotated[
         bool,
@@ -556,8 +597,9 @@ async def search_assets(
         Field(
             default="-updated_at",
             description=(
-                "Sort field, '-' prefix for descending. Useful: '-updated_at', 'name', "
-                "'asset_tag', 'end_of_life_date', '-cost'."
+                "Sort field, '-' prefix for descending. Only these are accepted: "
+                "'updated_at', 'created_at', 'asset_tag', 'name', 'status' "
+                "(e.g. '-updated_at', 'name'); anything else is a 422."
             ),
         ),
     ] = "-updated_at",
@@ -568,7 +610,8 @@ async def search_assets(
 ) -> str:
     """Search and filter the hardware inventory; the main way to find assets and their ids.
 
-    Every filter is ANDed. Results are trimmed to the columns that matter for
+    Every filter is ANDed. ``q`` matches tag, name, serial, model and hostname
+    (not brand; use ``brand``). Results are trimmed to the columns that matter for
     identifying an asset — call ``get_asset`` for the full record (cost,
     warranty, purchase date, notes, custom fields, connector metadata).
 
@@ -601,11 +644,13 @@ async def search_assets(
         - Use when: "Which laptops are unassigned?" -> category_id=<Laptop>, status="in_stock".
         - Use when: "What does Dana have?" -> resolve with search_people, then assigned_to=<id>.
         - Use when: "Find serial C02XK1" -> q="C02XK1".
+        - Use when: "All Apple hardware" -> brand="Apple".
         - Don't use when: you already have an asset id and need full detail (use get_asset).
 
     Error Handling:
         - 401/403 -> token problem; run check_connection.
-        - Unknown sort field -> the API's validation message is surfaced verbatim.
+        - Unsupported sort field -> 422 listing the rejected value; use updated_at,
+          created_at, asset_tag, name or status.
     """
     payload = await _request(
         "GET",
@@ -741,44 +786,58 @@ async def create_asset(
         Field(
             default=None,
             description=(
-                "Inventory tag. Leave unset to let the instance generate one "
-                "(e.g. 'AT-1A2B3C4D'); must be unique if given."
+                "Inventory tag, 1-50 characters. Leave unset to let the instance "
+                "generate one (e.g. 'AT-1A2B3C4D'); must be unique if given."
             ),
-            max_length=100,
+            min_length=1,
+            max_length=50,
         ),
     ] = None,
     serial_number: Annotated[
         str | None,
         Field(
             default=None,
-            description="Manufacturer serial; must be unique if given.",
-            max_length=200,
+            description="Manufacturer serial, 1-100 characters; unique if given.",
+            min_length=1,
+            max_length=100,
         ),
     ] = None,
     status: Annotated[
-        AssetStatus,
+        CreateAssetStatus,
         Field(
             default="in_stock",
-            description="Initial lifecycle status. Use assign_asset to hand it to a person.",
+            description=(
+                "Initial lifecycle status. 'assigned' is not accepted at creation: "
+                "create the asset, then call assign_asset."
+            ),
         ),
     ] = "in_stock",
     condition: Annotated[
         AssetCondition | None, Field(default=None, description="Physical condition.")
     ] = None,
     brand: Annotated[
-        str | None, Field(default=None, description="Brand, e.g. 'Apple'.", max_length=100)
+        str | None,
+        Field(default=None, description="Brand, e.g. 'Apple'.", min_length=1, max_length=100),
     ] = None,
     model: Annotated[
-        str | None, Field(default=None, description="Model, e.g. 'A2918'.", max_length=100)
+        str | None,
+        Field(default=None, description="Model, e.g. 'A2918'.", min_length=1, max_length=150),
     ] = None,
     purchase_date: Annotated[
         str | None, Field(default=None, description="Purchase date, 'YYYY-MM-DD'.")
     ] = None,
     cost: Annotated[
-        float | None, Field(default=None, description="Purchase cost.", ge=0)
+        float | None,
+        Field(default=None, description="Purchase cost, 0 to 9999999999.99.", ge=0,
+              le=9999999999.99, allow_inf_nan=False),
     ] = None,
     currency: Annotated[
-        str, Field(default="USD", description="ISO currency code for 'cost'.", max_length=8)
+        str,
+        Field(
+            default="USD",
+            description="Three-letter uppercase ISO currency code for 'cost', e.g. 'EUR'.",
+            pattern=r"^[A-Z]{3}$",
+        ),
     ] = "USD",
     warranty_expires: Annotated[
         str | None, Field(default=None, description="Warranty end date, 'YYYY-MM-DD'.")
@@ -862,7 +921,8 @@ async def create_asset(
     annotations=ToolAnnotations(
         title="Update Asset",
         readOnlyHint=False,
-        destructiveHint=False,
+        # custom_fields is written wholesale, so a careless call can erase keys.
+        destructiveHint=True,
         idempotentHint=True,
         openWorldHint=True,
     ),
@@ -878,11 +938,21 @@ async def update_asset(
     ] = None,
     asset_tag: Annotated[
         str | None,
-        Field(default=None, description="New inventory tag; must stay unique.", max_length=100),
+        Field(
+            default=None,
+            description="New inventory tag, 1-50 characters; must stay unique.",
+            min_length=1,
+            max_length=50,
+        ),
     ] = None,
     serial_number: Annotated[
         str | None,
-        Field(default=None, description="New serial; must stay unique.", max_length=200),
+        Field(
+            default=None,
+            description="New serial, 1-100 characters; must stay unique.",
+            min_length=1,
+            max_length=100,
+        ),
     ] = None,
     status: Annotated[
         AssetStatus | None,
@@ -898,17 +968,26 @@ async def update_asset(
         AssetCondition | None, Field(default=None, description="New condition.")
     ] = None,
     brand: Annotated[
-        str | None, Field(default=None, description="New brand.", max_length=100)
+        str | None, Field(default=None, description="New brand.", min_length=1, max_length=100)
     ] = None,
     model: Annotated[
-        str | None, Field(default=None, description="New model.", max_length=100)
+        str | None, Field(default=None, description="New model.", min_length=1, max_length=150)
     ] = None,
     purchase_date: Annotated[
         str | None, Field(default=None, description="'YYYY-MM-DD'.")
     ] = None,
-    cost: Annotated[float | None, Field(default=None, description="New cost.", ge=0)] = None,
+    cost: Annotated[
+        float | None,
+        Field(default=None, description="New cost, 0 to 9999999999.99.", ge=0,
+              le=9999999999.99, allow_inf_nan=False),
+    ] = None,
     currency: Annotated[
-        str | None, Field(default=None, description="New currency code.", max_length=8)
+        str | None,
+        Field(
+            default=None,
+            description="New three-letter uppercase ISO currency code, e.g. 'EUR'.",
+            pattern=r"^[A-Z]{3}$",
+        ),
     ] = None,
     warranty_expires: Annotated[
         str | None, Field(default=None, description="'YYYY-MM-DD'.")
@@ -933,8 +1012,8 @@ async def update_asset(
         Field(
             default=None,
             description=(
-                "REPLACES the whole custom_fields object — it is not merged key by key. "
-                "To change one key, call get_asset first and send the merged dict; to "
+                "DESTRUCTIVE: REPLACES the whole custom_fields object — it is not merged "
+                "key by key, so any key you omit is deleted. To change one key, call get_asset first and send the merged dict; to "
                 "leave custom fields alone, omit this parameter entirely."
             ),
         ),
@@ -944,8 +1023,9 @@ async def update_asset(
 
     Mirrors ``PATCH /api/v1/assets/{id}``: omitted parameters are left untouched,
     so this is a true partial update. The one field that does not behave
-    incrementally is ``custom_fields``, which is written wholesale — read the
-    current value with ``get_asset``, merge locally, and send the result.
+    incrementally is ``custom_fields``, which is written wholesale and can
+    delete keys you leave out (hence the destructive hint) — read the current
+    value with ``get_asset``, merge locally, and send the result.
 
     Changing who holds an asset is NOT done here: ``status="assigned"`` would
     leave the assignment history empty. Use ``assign_asset``, ``return_asset``
@@ -1434,10 +1514,11 @@ class _McpAuthGuard:
     """ASGI wrapper that authenticates /mcp before the MCP machinery sees it.
 
     The token is checked by asking the app itself (``GET /api/v1/auth/me``),
-    which runs the same ``current_actor`` -> ``resolve_api_token`` path as every
-    other bearer request: one code path for token lookup, expiry, and
-    last-used bookkeeping. A session cookie cannot be used here — the header is
-    mandatory — so /mcp is reachable only with a real API token.
+    which runs the same ``current_actor`` path as every other bearer request,
+    entered through ``_TrustedInProcess`` so OAuth access tokens resolve too:
+    one code path for token lookup, expiry, and last-used bookkeeping. A session
+    cookie cannot be used here — the header is mandatory — so /mcp is reachable
+    only with a real API token or OAuth access token.
 
     On success the caller (target app, self-call host, and the untouched
     Authorization header) is placed in the request scope for the tools to pick
@@ -1445,12 +1526,18 @@ class _McpAuthGuard:
     """
 
     def __init__(
-        self, mcp_app: Any, app: FastAPI, base_url: str, resource_metadata_url: str
+        self,
+        mcp_app: Any,
+        app: FastAPI,
+        base_url: str,
+        resource_metadata_url: str,
+        origin: str,
     ) -> None:
         self._mcp_app = mcp_app
-        self._app = app
+        self._app = _TrustedInProcess(app)
         self._base_url = base_url
         self._resource_metadata_url = resource_metadata_url
+        self._origin = origin
 
     def _unauthorized(self, detail: str):
         # RFC 9728: the resource_metadata pointer is how an MCP client discovers
@@ -1468,6 +1555,16 @@ class _McpAuthGuard:
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Origin is only sent by browsers; absent is fine (server-to-server
+        # clients), present must be ours. Checked before anything else so a
+        # foreign page learns nothing about tokens.
+        origins = Headers(scope=scope).getlist("origin")
+        if origins and (len(origins) > 1 or not self._origin or origins[0] != self._origin):
+            await _problem_response(
+                403, "Origin not allowed for this MCP endpoint."
+            )(scope, receive, send)
+            return
+
         if scope["method"] != "POST":
             # Stateless + JSON responses means there is no server-initiated
             # channel to hang a GET stream on and no session for DELETE to end,
@@ -1510,10 +1607,10 @@ def mount_mcp(app: FastAPI, settings: Settings) -> None:
         streamable_http_path=MCP_PATH,
         json_response=True,
         stateless_http=True,
-        # DNS-rebinding protection defaults to a localhost-only allowlist, which
+        # The SDK's DNS-rebinding protection is a localhost-only allowlist, which
         # would reject the deployment's real Host. Host checking is the job of
-        # ALLOWED_HOSTS/TrustedHostMiddleware here, and every request must carry
-        # an API token regardless of Origin.
+        # ALLOWED_HOSTS/TrustedHostMiddleware here and Origin is validated by
+        # _McpAuthGuard against Settings.mcp_origin; every request also needs a token.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     app.state.mcp_session_manager = mcp.session_manager
@@ -1531,6 +1628,7 @@ def mount_mcp(app: FastAPI, settings: Settings) -> None:
                 app,
                 f"http://{self_call_host(settings)}",
                 resource_metadata_url(),
+                settings.mcp_origin,
             ),
         )
     )

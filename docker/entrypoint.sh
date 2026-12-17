@@ -12,9 +12,8 @@ DATA_DIR="${DATA_DIR:-/data}"
 mkdir -p "$DATA_DIR"
 python -c "import secrets; print(secrets.token_hex(16))" > "$DATA_DIR/.boot_id"
 
-# --proxy-headers honors X-Forwarded-Proto/Host from a trusted reverse proxy so
-# the app sees the real (https) scheme and host — needed for the Secure cookie
-# flag and correct url_for links behind TLS termination. FORWARDED_ALLOW_IPS
-# lists the proxy IP(s) permitted to set those headers (uvicorn default 127.0.0.1).
+# Trust X-Forwarded-Proto only from proxy IPs in FORWARDED_ALLOW_IPS (default
+# 127.0.0.1). The proxy must preserve the public Host and Authorization headers
+# and WWW-Authenticate responses. See README for MCP routes and recreation.
 exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers "${WEB_WORKERS:-1}" \
     --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
